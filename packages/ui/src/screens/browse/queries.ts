@@ -47,7 +47,12 @@ export function useHideNsfw() {
   const query = useQuery({ queryKey: keys.hideNsfw, queryFn: () => core.settings.get('hideNsfw') });
   const set = useMutation({
     mutationFn: (value: boolean) => core.settings.set('hideNsfw', value),
-    onSuccess: (_d, value) => client.setQueryData(keys.hideNsfw, value),
+    onSuccess: (_d, value) => {
+      client.setQueryData(keys.hideNsfw, value);
+      // Lists that were fetched under the old value: catalogues do not hold the setting in their key.
+      void client.invalidateQueries({ queryKey: ['catalogue'] });
+      void client.invalidateQueries({ queryKey: ['library'] });
+    },
   });
   return { value: query.data, ready: query.isSuccess, settled: query.isSuccess || query.isError, set: set.mutate };
 }

@@ -28,12 +28,12 @@ async function setup(count = 1, handler: Handler = () => page('a')) {
 
   const calls: Call[] = [];
   const info = async (): Promise<SourceInfo[]> => {
-    const rows = await db.query<{ id: number; source_pkg_id: number; key: string; name: string; lang: string; pinned: number; enabled: number }>(
-      'SELECT s.id, s.source_pkg_id, s.key, s.name, s.lang, s.pinned, p.enabled FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id ORDER BY s.id',
+    const rows = await db.query<{ id: number; source_pkg_id: number; key: string; name: string; lang: string; pinned: number; enabled: number; warning: 'safe' | 'mixed' | 'nsfw' }>(
+      'SELECT s.id, s.source_pkg_id, s.key, s.name, s.lang, s.pinned, p.enabled, p.content_warning AS warning FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id ORDER BY s.id',
     );
     return rows.map((r) => ({
       id: r.id, pkgRowId: r.source_pkg_id, key: r.key, name: r.name, lang: r.lang, homeUrl: null, message: null, pinned: r.pinned === 1,
-      contentType: 'manga', contentWarning: 'safe', enabled: r.enabled === 1,
+      contentType: 'manga', contentWarning: r.warning, enabled: r.enabled === 1,
     }));
   };
   const sources: Pick<SourceService, 'invoke' | 'listSources'> = {
@@ -44,8 +44,18 @@ async function setup(count = 1, handler: Handler = () => page('a')) {
       return handler(call);
     }) as SourceService['invoke'],
   };
-  const browse = createBrowseService(ports, { sources, library: core.library });
+  const browse = createBrowseService(ports, { sources, library: core.library, settings: core.settings });
   return { ports, db, core, calls, browse };
+}
+
+/** Moves a source into a package of its own with the given content warning. */
+async function warn(env: Awaited<ReturnType<typeof setup>>, sourceId: number, warning: 'mixed' | 'nsfw') {
+  const id = 100 + sourceId;
+  await env.db.exec(
+    "INSERT INTO source_pkg(id,repo_id,pkg_id,version,sdk,sha256,content_type,content_warning,domains_json,perms_json,signing_key) VALUES (?,1,?,1,1,?,'manga',?,'[]','[]',?)",
+    [id, `com.example.w${id}`, 'c'.repeat(64), warning, KEY],
+  );
+  await env.db.exec('UPDATE source SET source_pkg_id = ? WHERE id = ?', [id, sourceId]);
 }
 
 async function collect(it: AsyncIterable<GlobalSearchEvent>): Promise<GlobalSearchEvent[]> {
@@ -319,5 +329,66 @@ describe('BrowseService on the real invoker', () => {
     const events = await collect(h.core.browse.globalSearch('q'));
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ sourceId: h.sourceId, status: 'error' });
+  });
+});
+
+describe('BrowseService and the hideNsfw setting', () => {
+  it('globalSearch skips mixed and nsfw sources while hideNsfw is on (the default)', async () => {
+    const env = await setup(4);
+    await warn(env, 2, 'mixed');
+    await warn(env, 3, 'nsfw');
+    await collect(env.browse.globalSearch('q'));
+    expect(env.calls.map((c) => c.sourceId).sort()).toEqual([1, 4]);
+  });
+
+  it('globalSearch searches every source when hideNsfw is off, and the change applies at once', async () => {
+    const env = await setup(3);
+    await warn(env, 2, 'mixed');
+    await warn(env, 3, 'nsfw');
+    await env.core.settings.set('hideNsfw', false);
+    await collect(env.browse.globalSearch('q'));
+    expect(env.calls.map((c) => c.sourceId).sort()).toEqual([1, 2, 3]);
+    env.calls.length = 0;
+    await env.core.settings.set('hideNsfw', true);
+    await collect(env.browse.globalSearch('q'));
+    expect(env.calls.map((c) => c.sourceId)).toEqual([1]);
+  });
+
+  it('popular, latest and search of a hidden source return an empty page and never call the source', async () => {
+    const env = await setup(2);
+    await warn(env, 2, 'nsfw');
+    const empty = { items: [], hasNext: false };
+    expect(await env.browse.popular(2, 1)).toEqual(empty);
+    expect(await env.browse.latest(2, 1)).toEqual(empty);
+    expect(await env.browse.search(2, 1, 'x', {})).toEqual(empty);
+    expect(env.calls).toHaveLength(0);
+    expect((await env.browse.popular(1, 1)).items).toHaveLength(1);
+  });
+
+  it('a hidden source is browsable again when hideNsfw is off', async () => {
+    const env = await setup(2);
+    await warn(env, 2, 'mixed');
+    await env.core.settings.set('hideNsfw', false);
+    expect((await env.browse.popular(2, 1)).items).toHaveLength(1);
+    expect(env.calls[0]?.sourceId).toBe(2);
+  });
+
+  it('filters() of a hidden source still answers (the screen that asks is already closed by the empty list)', async () => {
+    const env = await setup(2, () => [{ type: 'toggle', key: 'raw', label: 'Raw' }]);
+    await warn(env, 2, 'mixed');
+    expect(await env.browse.filters(2)).toHaveLength(1);
+  });
+
+  it('createCore wires the setting: a mixed source is hidden without any runner', async () => {
+    const ports = createFakePorts();
+    const core = await createCore(ports);
+    await ports.db.exec('INSERT INTO repo(id,url,name,signing_key,added_at,consented_at) VALUES (1,?,?,?,1,1)', ['https://r.example.invalid/x', 'R', KEY]);
+    await ports.db.exec(
+      "INSERT INTO source_pkg(id,repo_id,pkg_id,version,sdk,sha256,content_type,content_warning,domains_json,perms_json,signing_key,trusted_at) VALUES (1,1,'com.example.m',1,1,?,'manga','mixed','[]','[]',?,1)",
+      ['c'.repeat(64), KEY],
+    );
+    await ports.db.exec("INSERT INTO source(id,source_pkg_id,key,name,lang) VALUES (1,1,'en','S','en')");
+    expect(await core.browse.popular(1, 1)).toEqual({ items: [], hasNext: false });
+    expect(await collect(core.browse.globalSearch('q'))).toEqual([]);
   });
 });

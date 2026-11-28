@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { Logo } from '../../brand/Logo';
 import { usePlatform } from '../../platform/Platform';
 import { browseRoutes, moreRoutes } from '../../routes';
+import { useHideNsfw } from '../browse/queries';
 
 const ROWS: { to: string; label: string; detail: string; Icon: LucideIcon }[] = [
   { to: browseRoutes.sources, label: 'Sources', detail: 'Installed sources and repositories', Icon: Compass },
@@ -15,6 +16,7 @@ const ROWS: { to: string; label: string; detail: string; Icon: LucideIcon }[] = 
 /** The More tab (mock 27), minimal for Phase 2: nothing here is an orphan and there is no signing entry. */
 export function More() {
   const { appVersion } = usePlatform();
+  const hideNsfw = useHideNsfw();
   return (
     <main className="screen">
       <div className="app-head">
@@ -24,6 +26,17 @@ export function More() {
           <div className="app-head__sub">Version {appVersion} · all data stays on this device</div>
         </div>
       </div>
+      <ul className="list">
+        <li className="row">
+          <span className="grow">
+            <label className="t" htmlFor="hide-nsfw">
+              Hide NSFW content
+            </label>
+            <span className="s">Hides sources and series marked mixed or adult</span>
+          </span>
+          <input id="hide-nsfw" type="checkbox" className="switch" checked={hideNsfw.value ?? true} disabled={!hideNsfw.ready} onChange={(e) => hideNsfw.set(e.target.checked)} />
+        </li>
+      </ul>
       <ul className="list">
         {ROWS.map(({ to, label, detail, Icon }) => (
           <li key={to}>
