@@ -1,7 +1,7 @@
 import { Info } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { RepoPreview as Preview } from '@ostrel/core';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { ScreenBar } from '../../components/ScreenBar';
 import { looksLikeHttpsUrl } from '../../lib/format';
 import { browseRoutes } from '../../routes';
@@ -15,7 +15,9 @@ import { RepoPreview } from './RepoPreview';
  */
 export function AddRepository() {
   const navigate = useNavigate();
-  const [url, setUrl] = useState('');
+  // Only a restored backup hands an address over (its own user's data); the default screen is always empty.
+  const handed = (useLocation().state as { url?: unknown } | null)?.url;
+  const [url, setUrl] = useState(typeof handed === 'string' ? handed : '');
   const [previewed, setPreviewed] = useState<{ url: string; preview: Preview } | null>(null);
   const previewRepo = usePreviewRepo();
   const addRepo = useAddRepo();

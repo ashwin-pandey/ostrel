@@ -6,8 +6,11 @@ import { BrowseTabs } from '../screens/browse/BrowseTabs';
 import { Repositories } from '../screens/browse/Repositories';
 import { RepoSources } from '../screens/browse/RepoSources';
 import { SourcesList } from '../screens/browse/SourcesList';
+import { About } from '../screens/settings/About';
 import { Advanced } from '../screens/settings/Advanced';
+import { Backup } from '../screens/settings/Backup';
 import { InstallStatus } from '../screens/settings/InstallStatus';
+import { More } from '../screens/settings/More';
 import { browseRoutes, moreRoutes, routes } from '../routes';
 import { AppShell } from './AppShell';
 
@@ -26,7 +29,9 @@ export function AppRoutes() {
         </Route>
         <Route path={browseRoutes.add} element={<AddRepository />} />
         <Route path={`${browseRoutes.repositories}/:repoId`} element={<RepoSources />} />
-        <Route path={routes.more} element={<TabScreen title="More" message="Settings will be here." />} />
+        <Route path={routes.more} element={<More />} />
+        <Route path={moreRoutes.backup} element={<Backup />} />
+        <Route path={moreRoutes.about} element={<About />} />
         <Route path={moreRoutes.advanced} element={<Advanced />} />
         <Route path={moreRoutes.installStatus} element={<InstallStatus />} />
         <Route path="*" element={<Navigate to={routes.library} replace />} />
