@@ -279,6 +279,11 @@ export interface ImageService {
   load(req: ImageRequest, signal?: AbortSignal): Promise<LoadedImage>;
   /** Low priority, bounded concurrency; failures are ignored. */
   prefetch(reqs: ImageRequest[]): void;
+  /**
+   * Pinned images (library covers) are never evicted. Pinning an image that is not cached yet is remembered: it is
+   * pinned as soon as it is first loaded. `clear` removes files but keeps the pins.
+   */
+  pin(reqs: Pick<ImageRequest, 'sourceId' | 'url' | 'imageUrl'>[], pinned: boolean): Promise<void>;
   clear(): Promise<void>;
   usage(): Promise<{ bytes: number; count: number }>;
 }
@@ -361,7 +366,7 @@ export const CORE_API_SURFACE = {
   manga: ['get', 'refresh', 'setReadingMode', 'url'],
   chapters: ['pages', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
   history: ['record', 'list', 'remove', 'clear'],
-  images: ['load', 'prefetch', 'clear', 'usage'],
+  images: ['load', 'prefetch', 'pin', 'clear', 'usage'],
   settings: ['get', 'set', 'subscribe'],
   backup: ['export', 'restore'],
 } as const satisfies Surface;

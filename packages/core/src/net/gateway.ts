@@ -48,23 +48,29 @@ function headerValues(headers: Record<string, string[]>, name: string): string[]
  * The only way a source reaches the network. Core-side checks (permission, domains on every hop, redirects, headers,
  * cookies, budgets, rate); the HttpPort adapter adds the private-address block.
  */
-export function createGateway(ports: Ports): Gateway {
+export type GatewayOptions = {
+  /** Per-source request rate; defaults to `RATE`. Only trusted core callers (the image loader) set it; sources always get `RATE`. */
+  rate?: { requests: number; perMs: number };
+};
+
+export function createGateway(ports: Ports, options: GatewayOptions = {}): Gateway {
   const { clock } = ports;
+  const rate = options.rate ?? RATE;
   const startedAt = new Map<number, number[]>();
 
-  /** At most RATE.requests start per source in any RATE.perMs period; others wait. Times in the future (clock moved back) are forgotten. */
+  /** At most rate.requests start per source in any rate.perMs period; others wait. Times in the future (clock moved back) are forgotten. */
   async function rateLimit(sourceId: number, signal: AbortSignal | undefined): Promise<void> {
     for (;;) {
       const now = clock.now().getTime();
-      const times = (startedAt.get(sourceId) ?? []).filter((t) => t > now - RATE.perMs && t <= now);
-      if (times.length < RATE.requests) {
+      const times = (startedAt.get(sourceId) ?? []).filter((t) => t > now - rate.perMs && t <= now);
+      if (times.length < rate.requests) {
         times.push(now);
         startedAt.set(sourceId, times);
         return;
       }
       startedAt.set(sourceId, times);
       try {
-        await clock.sleep(Math.max(1, (times[0] as number) + RATE.perMs - now), signal);
+        await clock.sleep(Math.max(1, (times[0] as number) + rate.perMs - now), signal);
       } catch {
         throw aborted();
       }

@@ -60,6 +60,13 @@ function validateResult(method: SourceMethod, value: unknown): unknown {
       if (!parsed.success) throw new SourceResultError('the result is not a valid title');
       return parsed.data;
     }
+    case 'getMangaUrl':
+    case 'getChapterUrl':
+    case 'getImageUrl': {
+      // Same rule as the https url fields in the shared schemas (not exported there): a string up to 2048 characters.
+      if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('https://')) throw new SourceResultError(`${method} did not return an https address`);
+      return value;
+    }
     case 'getNovelChapter': {
       const parsed = NovelChapterContentSchema.safeParse(value);
       if (!parsed.success) throw new SourceResultError('the result is not a valid novel chapter');
@@ -172,6 +179,10 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       raw = await runner.call({ code, sourceKey: source.key, method, args, host });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      // An optional method the source never defined is not a fault of the source: no error is counted for it.
+      if (!state.breach && e instanceof SandboxError && !(e instanceof SandboxTimeout) && !(e instanceof SandboxMemory) && /source has no method/.test(message)) {
+        throw new SourceError(message, { code: 'NO_METHOD', causeName: e.name, logs, cause: e });
+      }
       if (state.breach || e instanceof SandboxError) await recordError(pkg.id, state.breach ? `limit reached: ${state.breach}` : message);
       if (state.breach) throw new SourceError(`the source went over its per-call limit (${state.breach})`, { code: state.breach, logs, cause: e });
       if (e instanceof SandboxTimeout || e instanceof SandboxMemory) throw e;

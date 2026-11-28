@@ -1,6 +1,9 @@
-import type { ChapterService, SettingsService } from '../core-api';
+import type { SChapter } from '@ostrel/shared';
+import type { ChapterService, SettingsService, SourceService } from '../core-api';
 import type { Ports } from '../ports';
-import { ChapterNotFoundError, InvalidValueError } from '../library/errors';
+import { ChapterNotFoundError, InvalidValueError, NoPagesError } from '../library/errors';
+import type { ChapterRow } from '../library/rows';
+import { NoRunnerError, SourceError } from '../sources/errors';
 
 /** Ids per statement: well under SQLite's variable limit (999 on older builds). */
 const CHUNK = 500;
@@ -8,13 +11,32 @@ const CHUNK = 500;
 export type ChapterOptions = {
   /** Read for `incognito` and `incognitoSavesProgress`. Without it incognito never applies. */
   settings?: Pick<SettingsService, 'get'>;
+  /** Source calls (`SourceService.invoke`). Without it `pages`, `novelContent` and `url` throw NoRunnerError. */
+  invoke?: SourceService['invoke'];
 };
 
-/** The parts of ChapterService that only need the database. `pages`, `novelContent` and `url` come with the invoker. */
-export type ChapterStateService = Pick<ChapterService, 'setRead' | 'setBookmark' | 'saveProgress'>;
-
-export function createChapterService(ports: Pick<Ports, 'db'>, options: ChapterOptions = {}): ChapterStateService {
+export function createChapterService(ports: Pick<Ports, 'db'>, options: ChapterOptions = {}): ChapterService {
   const { db } = ports;
+
+  /** The chapter as the source knows it, plus the source it belongs to. */
+  async function forSource(chapterId: number): Promise<{ sourceId: number; chapter: SChapter }> {
+    const [r] = await db.query<ChapterRow & { source_id: number }>('SELECT c.*, m.source_id AS source_id FROM chapter c JOIN manga m ON m.id = c.manga_id WHERE c.id = ?', [chapterId]);
+    if (!r) throw new ChapterNotFoundError(chapterId);
+    return {
+      sourceId: r.source_id,
+      chapter: {
+        key: r.remote_key,
+        name: r.name,
+        ...(r.number !== null ? { number: r.number } : {}),
+        ...(r.scanlator ? { scanlator: r.scanlator } : {}),
+        ...(r.uploaded_at !== null ? { uploadedAt: r.uploaded_at } : {}),
+      },
+    };
+  }
+  const invoke = (): NonNullable<ChapterOptions['invoke']> => {
+    if (!options.invoke) throw new NoRunnerError();
+    return options.invoke;
+  };
 
   /** Runs `sql` (with one `IN (...)` placeholder list at the end) over the ids in chunks, in one transaction. */
   async function forIds(ids: readonly number[], sql: (placeholders: string) => string, lead: unknown[]): Promise<void> {
@@ -28,6 +50,33 @@ export function createChapterService(ports: Pick<Ports, 'db'>, options: ChapterO
   }
 
   return {
+    async pages(chapterId) {
+      const call = invoke();
+      const { sourceId, chapter } = await forSource(chapterId);
+      const pages = await call<Awaited<ReturnType<ChapterService['pages']>>>(sourceId, 'getPages', [chapter]);
+      if (pages.length === 0) throw new NoPagesError(chapterId);
+      return pages;
+    },
+
+    async novelContent(chapterId) {
+      const call = invoke();
+      const { sourceId, chapter } = await forSource(chapterId);
+      const content = await call<Awaited<ReturnType<ChapterService['novelContent']>>>(sourceId, 'getNovelChapter', [chapter]);
+      if (content.blocks.length === 0) throw new NoPagesError(chapterId);
+      return content;
+    },
+
+    async url(chapterId) {
+      const call = invoke();
+      const { sourceId, chapter } = await forSource(chapterId);
+      try {
+        return await call<string>(sourceId, 'getChapterUrl', [chapter]);
+      } catch (e) {
+        if (e instanceof SourceError && e.code === 'NO_METHOD') return null;
+        throw e;
+      }
+    },
+
     setRead: (ids, read) =>
       read
         ? forIds(ids, (p) => `UPDATE chapter SET read = 1 WHERE id IN (${p})`, [])

@@ -14,7 +14,7 @@ describe('frozen Core API surface', () => {
       manga: ['get', 'refresh', 'setReadingMode', 'url'],
       chapters: ['pages', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
       history: ['record', 'list', 'remove', 'clear'],
-      images: ['load', 'prefetch', 'clear', 'usage'],
+      images: ['load', 'prefetch', 'pin', 'clear', 'usage'],
       settings: ['get', 'set', 'subscribe'],
       backup: ['export', 'restore'],
     });
@@ -46,7 +46,7 @@ describe('createCore returns the full Core shape', () => {
     const core: Core = await createCore(createFakePorts());
     expect(await core.repos.list()).toEqual([]);
     expect(await core.sources.list()).toEqual([]);
-    expect(() => core.chapters.pages(1)).toThrow(NotImplementedError); // needs the invoker (T1.7)
+    expect(() => core.backup.export()).toThrow(NotImplementedError); // BackupService is built in T2.12; swap for another stub when it lands
   });
 });
 

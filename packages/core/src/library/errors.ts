@@ -54,3 +54,11 @@ export class InvalidValueError extends Error {
     this.name = 'InvalidValueError';
   }
 }
+
+/** The source answered, but with no pages (or no text) for the chapter. */
+export class NoPagesError extends Error {
+  constructor(chapterId: number) {
+    super(`the source returned nothing to read for chapter ${chapterId}`);
+    this.name = 'NoPagesError';
+  }
+}
