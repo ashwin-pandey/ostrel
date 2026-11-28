@@ -1,11 +1,16 @@
 import type { SManga } from '@ostrel/shared';
-import type { LibraryService } from '../core-api';
+import type { LibraryService, SettingsService } from '../core-api';
 import type { Ports } from '../ports';
 import { CategoryNotFoundError, MangaNotFoundError, SourceNotFoundError } from './errors';
 import { buildLibraryQuery } from './query';
 import { toLibraryItem, toManga, type LibraryRow, type MangaRow } from './rows';
 
-export function createLibraryService(ports: Pick<Ports, 'db' | 'clock'>): LibraryService {
+export type LibraryOptions = {
+  /** When given, a query that leaves `hideNsfw` unset takes it from the `hideNsfw` setting. */
+  settings?: Pick<SettingsService, 'get'>;
+};
+
+export function createLibraryService(ports: Pick<Ports, 'db' | 'clock'>, options: LibraryOptions = {}): LibraryService {
   const { db, clock } = ports;
 
   return {
@@ -69,7 +74,8 @@ export function createLibraryService(ports: Pick<Ports, 'db' | 'clock'>): Librar
       }),
 
     async list(query) {
-      const { sql, params } = buildLibraryQuery(query);
+      const hideNsfw = query.hideNsfw ?? (await options.settings?.get('hideNsfw'));
+      const { sql, params } = buildLibraryQuery({ ...query, hideNsfw });
       return (await db.query<LibraryRow>(sql, params)).map(toLibraryItem);
     },
   };

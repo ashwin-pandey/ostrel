@@ -23,11 +23,12 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   await runMigrations(ports.db, ports.clock, options.migrations ?? MIGRATIONS);
   await recoverInstalls(ports);
   // Services not built yet come from the stub and throw NotImplementedError until their task replaces them.
+  const settings = createSettingsService(ports);
   return createStubCore({
     repos: createRepoManager(ports),
     sources: createSourceInstaller(ports, options),
-    library: createLibraryService(ports),
+    library: createLibraryService(ports, { settings }),
     categories: createCategoryService(ports),
-    settings: createSettingsService(ports),
+    settings,
   });
 }
