@@ -1,5 +1,7 @@
 import {
-  newQuickJSWASMModule,
+  newQuickJSWASMModuleFromVariant,
+  newVariant,
+  RELEASE_SYNC,
   type QuickJSContext,
   type QuickJSDeferredPromise,
   type QuickJSHandle,
@@ -18,10 +20,30 @@ export interface SandboxOptions {
   signal?: { aborted: boolean; addEventListener(type: 'abort', listener: () => void): void };
 }
 
+// Only the corner of the WebAssembly API used here; this package must not depend on DOM or Node typings.
+declare const WebAssembly: { Memory: new (descriptor: { initial: number; maximum: number }) => { readonly buffer: { readonly byteLength: number } } };
+
+const WASM_PAGE = 65536;
+const WASM_INITIAL_PAGES = 256; // 16 MB, what the engine starts with
+/** Room the engine itself needs on top of the guest heap limit (runtime, stack, allocator overhead). */
+const WASM_OVERHEAD_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The hard cap on a sandbox's WASM linear memory: the QuickJS heap limit plus 32 MB, page aligned. It is enforced by
+ * the allocator (a WebAssembly.Memory with a `maximum`), so growth past it fails inside the engine as an ordinary
+ * "out of memory" error. QuickJS's own heap limit and the interrupt handler can both be stepped over by a single
+ * native call (measured: a loop of 8 MB ArrayBuffers reached 2 GB under a 64 MB limit), this cannot.
+ */
+export function wasmMemoryCapBytes(memoryBytes: number): number {
+  return Math.ceil((memoryBytes + WASM_OVERHEAD_BYTES) / WASM_PAGE) * WASM_PAGE;
+}
+
 export interface Sandbox {
   call(method: string, args: unknown[]): Promise<unknown>;
   /** True once a fatal fault (host RangeError, WASM trap) discarded the WASM module. */
   readonly broken: boolean;
+  /** Size of the WASM linear memory of the most recent module. It only ever grows, so after a call it is that call's peak. */
+  readonly wasmBytes: number;
   dispose(): void;
 }
 
@@ -42,7 +64,14 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
   let disposed = false;
   let busy = false;
 
-  const ensure = async (): Promise<QuickJSWASMModule> => (mod ??= await newQuickJSWASMModule());
+  let memory: { readonly buffer: { readonly byteLength: number } } | undefined;
+  const ensure = async (): Promise<QuickJSWASMModule> => {
+    if (!mod) {
+      memory = new WebAssembly.Memory({ initial: WASM_INITIAL_PAGES, maximum: wasmMemoryCapBytes(limits.memoryBytes) / WASM_PAGE });
+      mod = await newQuickJSWASMModuleFromVariant(newVariant(RELEASE_SYNC, { wasmMemory: memory as never }));
+    }
+    return mod;
+  };
 
   const discard = () => {
     broken = true;
@@ -60,6 +89,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
     const wasmHeap = () => (quickjs as unknown as { module: { HEAPU8: { byteLength: number } } }).module.HEAPU8.byteLength;
     const heapBase = wasmHeap();
     const heapGrowth = () => wasmHeap() - heapBase;
+    const atHardCap = () => (memory?.buffer.byteLength ?? 0) >= wasmMemoryCapBytes(limits.memoryBytes) - WASM_PAGE * 16;
     let cpuUsed = 0;
     let segmentStart = 0;
     let interruptedFor: 'timeout' | 'memory' | undefined;
@@ -94,7 +124,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
       installHost(ctx, opts.host, guest, rt, pending, opts.signal, (e) => (fatalErr ??= e), () => ended);
 
       const mod = guest(() => ctx.evalCode(opts.code, 'index.js', { type: 'module' }));
-      const exports = unwrap(ctx, mod, () => interruptedFor, () => heapGrowth() >= limits.memoryBytes);
+      const exports = unwrap(ctx, mod, () => interruptedFor, () => heapGrowth() >= limits.memoryBytes, atHardCap);
       const def = ctx.getProp(exports, 'default');
       exports.dispose();
       ctx.setProp(ctx.global, '__src', def);
@@ -124,6 +154,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
         ),
         () => interruptedFor,
         () => heapGrowth() >= limits.memoryBytes,
+        atHardCap,
       );
 
       const settled = ctx.resolvePromise(promiseH);
@@ -131,7 +162,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
       runJobs(guest, rt);
       const result = await settled;
       if (fatalErr !== undefined) throw new FatalFault(fatalErr instanceof Error ? fatalErr.message : String(fatalErr));
-      const valueH = unwrap(ctx, result, () => interruptedFor, () => heapGrowth() >= limits.memoryBytes);
+      const valueH = unwrap(ctx, result, () => interruptedFor, () => heapGrowth() >= limits.memoryBytes, atHardCap);
       const json = ctx.getString(valueH);
       valueH.dispose();
       // Let queued jobs finish so the runtime can be freed without leaked objects.
@@ -158,6 +189,9 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
   return {
     get broken() {
       return broken;
+    },
+    get wasmBytes() {
+      return memory?.buffer.byteLength ?? 0;
     },
     async call(method, args) {
       if (disposed) throw new SandboxError('sandbox is disposed');
@@ -198,7 +232,13 @@ function runJobs(guest: <T>(fn: () => T) => T, rt: QuickJSRuntime): number {
 type Result = { value: QuickJSHandle; error?: undefined } | { error: QuickJSHandle; value?: undefined };
 
 /** Returns the value handle, or throws the guest error mapped to the right class. */
-function unwrap(ctx: QuickJSContext, result: Result, interrupted: () => 'timeout' | 'memory' | undefined, heapIsFull: () => boolean): QuickJSHandle {
+function unwrap(
+  ctx: QuickJSContext,
+  result: Result,
+  interrupted: () => 'timeout' | 'memory' | undefined,
+  heapIsFull: () => boolean,
+  atHardCap: () => boolean,
+): QuickJSHandle {
   if (result.error === undefined) return result.value;
   const err = ctx.dump(result.error) as { name?: string; message?: string } | string;
   result.error.dispose();
@@ -210,6 +250,8 @@ function unwrap(ctx: QuickJSContext, result: Result, interrupted: () => 'timeout
     if (heapIsFull()) throw new SandboxMemory();
     throw new SandboxTimeout('source call exceeded its CPU budget');
   }
+  // When the allocator itself is exhausted even building the error object can fail, leaving a blank message.
+  if (atHardCap()) throw new SandboxMemory();
   throw new SandboxError(typeof err === 'string' ? err : (err?.message ?? message));
 }
 
