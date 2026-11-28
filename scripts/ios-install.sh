@@ -33,5 +33,5 @@ echo "5/5 install and launch"
 xcrun devicectl device install app --device "$OSTREL_DEVICE" "$DERIVED/Build/Products/Debug-iphoneos/App.app" >/dev/null
 # OSTREL_LAUNCH_ARGS: extra launch arguments, for example "-ostrel-fixture host=ip:port" (DEBUG builds only act on it).
 # shellcheck disable=SC2086
-xcrun devicectl device process launch --terminate-existing --device "$OSTREL_DEVICE" "$BUNDLE_ID" ${OSTREL_LAUNCH_ARGS:-}
+xcrun devicectl device process launch --terminate-existing --device "$OSTREL_DEVICE" "$BUNDLE_ID" -- ${OSTREL_LAUNCH_ARGS:-}
 echo "installed and launched $BUNDLE_ID"
