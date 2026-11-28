@@ -7,6 +7,27 @@ export const MAX_HTML_CHARS = 5 * 1024 * 1024;
 export const MAX_SELECT_RESULTS = 10_000;
 export const MAX_HANDLES_PER_CALL = 50_000;
 
+/**
+ * Deepest element nesting a source may parse (browsers cap theirs at 512 too). Parsing deeply nested markup is
+ * quadratic and `text()` overflows the stack, so the depth is checked with a linear scan before parsing starts.
+ */
+export const MAX_HTML_DEPTH = 512;
+
+/** Elements that never take children, and elements whose end tag is optional (so repeats do not nest in HTML). */
+const NO_NESTING = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr', 'p', 'li', 'dt', 'dd', 'tr', 'td', 'th', 'thead', 'tbody', 'tfoot', 'option', 'optgroup', 'rt', 'rp', 'colgroup']);
+
+function tooDeep(doc: string): boolean {
+  let depth = 0;
+  for (const m of doc.matchAll(/<(!--[\s\S]*?--|\/?)([a-zA-Z][^\s/>]*)?/g)) {
+    if (m[1] !== '' && m[1] !== '/') continue; // a comment
+    const name = m[2]?.toLowerCase();
+    if (!name) continue;
+    if (m[1] === '/') depth = Math.max(0, depth - 1);
+    else if (!NO_NESTING.has(name) && ++depth > MAX_HTML_DEPTH) return true;
+  }
+  return false;
+}
+
 /** What cheerio accepts as an element (its node type comes from a transitive package, so it is derived here). */
 type CheerioNode = Exclude<Parameters<CheerioAPI>[0], string | null | undefined>;
 type Entry = { $: CheerioAPI; node: CheerioNode | null };
@@ -54,6 +75,7 @@ export function createHtmlHost(): () => HostApi {
           live(ctx);
           if (typeof doc !== 'string') throw new Error('html.parse needs a string');
           if (doc.length > MAX_HTML_CHARS) throw new Error('html document is too large (limit 5 MB)');
+          if (tooDeep(doc)) throw new Error(`html document is nested too deeply (limit ${MAX_HTML_DEPTH} levels)`);
           return issue({ $: load(doc), node: null });
         },
         select: (ctx, handle: unknown, css: unknown) => {
