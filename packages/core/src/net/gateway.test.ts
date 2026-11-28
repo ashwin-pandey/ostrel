@@ -342,4 +342,21 @@ describe('gateway: limits, rate and abort', () => {
   });
 });
 
+describe('gateway rate option', () => {
+  it('a trusted caller can raise the per-source rate; the default stays 2 per second', async () => {
+    const { ports, ctx } = await setup();
+    ports.http.route(() => true, () => ok());
+    const fast = createGateway(ports, { rate: { requests: 5, perMs: 1000 } });
+    for (let i = 0; i < 5; i++) await call(fast, ctx(), `https://a.example.invalid/${i}`);
+    expect(ports.http.calls).toHaveLength(5); // none of them waited for the fake clock
+    const normal = createGateway(ports);
+    await call(normal, ctx(), 'https://a.example.invalid/x', {}, 2);
+    await call(normal, ctx(), 'https://a.example.invalid/y', {}, 2);
+    let third = false;
+    void call(normal, ctx(), 'https://a.example.invalid/z', {}, 2).then(() => (third = true));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(third).toBe(false);
+  });
+});
+
 export type { FakePorts };

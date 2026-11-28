@@ -5,6 +5,7 @@ import { createStubCore, type Core } from './core-api';
 import { createCategoryService } from './library/categories';
 import { createHistoryService } from './history/history-service';
 import { createLibraryService } from './library/library-service';
+import { createImageLoader } from './images/image-loader';
 import { createChapterService } from './manga/chapter-service';
 import { createMangaService } from './manga/manga-service';
 import type { Ports } from './ports';
@@ -22,6 +23,8 @@ export type CoreOptions = InstallerOptions & {
   runner?: Runner;
   /** Source calls running at once across all sources (default 4); the host app may lower it, for example on iOS. */
   maxConcurrentCalls?: number;
+  /** Size cap of the image cache in bytes (default 500 MB). Library covers are pinned and may exceed it. */
+  imageCacheBytes?: number;
 };
 
 /** Opens core on the given ports: turns on foreign keys, runs migrations. Nothing is seeded. */
@@ -33,6 +36,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   const settings = createSettingsService(ports);
   const repos = createRepoManager(ports);
   const invoker = createInvoker(ports, { ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
+  const images = createImageLoader(ports, { ...(options.runner ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
   return createStubCore({
     repos,
     sources: {
@@ -40,7 +44,8 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
       ...createUpdateChecker(ports, repos),
       ...invoker,
     },
-    library: createLibraryService(ports, { settings }),
+    library: createLibraryService(ports, { settings, images }),
+    images,
     categories: createCategoryService(ports),
     history: createHistoryService(ports, { settings }),
     chapters: createChapterService(ports, { settings, invoke: invoker.invoke }),

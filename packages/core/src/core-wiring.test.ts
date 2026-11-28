@@ -29,6 +29,7 @@ describe('createCore wires the implemented services', () => {
   it('services that are not built yet still throw NotImplementedError', async () => {
     const core = await createCore(createFakePorts());
     expect(() => core.browse.popular(1, 1)).toThrow(NotImplementedError);
-    expect(() => core.images.usage()).toThrow(NotImplementedError);
+    expect(() => core.browse.latest(1, 1)).toThrow(NotImplementedError);
+    expect(await core.images.usage()).toEqual({ bytes: 0, count: 0 }); // built in T3.4
   });
 });

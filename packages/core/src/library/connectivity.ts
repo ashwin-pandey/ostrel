@@ -1,4 +1,5 @@
 import { SandboxError, SandboxMemory, SandboxTimeout } from '@ostrel/source-runtime';
+import { ImageError } from '../images/errors';
 import { GatewayError } from '../net/errors';
 import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '../ports';
 import { RepoFetchError, SourceDisabledError, SourceError, SourceResultError, WrongContentTypeError } from '../sources/errors';
@@ -15,7 +16,7 @@ function classifyOne(e: unknown): ErrorClass | null {
   if (e instanceof GatewayError) return BLOCKING_GATEWAY_CODES.has(e.code) ? 'blocked' : e.code === 'ABORTED' ? null : 'source';
   if (e instanceof RepoFetchError) return e.code === 'NETWORK' ? 'offline' : null;
   if (e instanceof SourceResultError || e instanceof SourceError || e instanceof SandboxMemory || e instanceof SandboxError) return 'source';
-  if (e instanceof SourceDisabledError || e instanceof WrongContentTypeError || e instanceof BodyTooLargeError) return 'source';
+  if (e instanceof SourceDisabledError || e instanceof WrongContentTypeError || e instanceof BodyTooLargeError || e instanceof ImageError) return 'source';
   if (typeof e === 'object' && e !== null) {
     const code = (e as { code?: unknown }).code;
     if (typeof code === 'string' && NETWORK_CODES.has(code)) return 'offline';

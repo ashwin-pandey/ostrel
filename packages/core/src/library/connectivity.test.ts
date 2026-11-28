@@ -1,5 +1,6 @@
 import { SandboxError, SandboxMemory, SandboxTimeout } from '@ostrel/source-runtime';
 import { describe, expect, it } from 'vitest';
+import { ImageError } from '../images/errors';
 import { GatewayError } from '../net/errors';
 import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '../ports';
 import { RepoFetchError, SourceDisabledError, SourceError, SourceResultError } from '../sources/errors';
@@ -19,6 +20,7 @@ describe('classifyError', () => {
     expect(classifyError(new SandboxError('x'))).toBe('source');
     expect(classifyError(new SourceDisabledError())).toBe('source');
     expect(classifyError(new BodyTooLargeError())).toBe('source');
+    expect(classifyError(new ImageError('NOT_AN_IMAGE', 'x'))).toBe('source');
   });
 
   it('recognises a lost connection as offline', () => {

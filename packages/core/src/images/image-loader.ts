@@ -1,0 +1,268 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import type { ImageRequest, ImageService, LoadedImage, SourceService } from '../core-api';
+import type { SourcePkgRow } from '../db/schema';
+import { createCallBudget } from '../net/budget';
+import { createGateway, type Gateway } from '../net/gateway';
+import type { DbTx, Ports } from '../ports';
+import { SourceDisabledError, SourceError, SourceNotFoundError } from '../sources/errors';
+import { toSourcePkg } from '../sources/rows';
+import { ImageError } from './errors';
+import { detectMime } from './magic';
+
+export type ImageLoaderOptions = {
+  /** Cache size cap in bytes for unpinned images (default 500 MB). Pinned images may take the cache over it. */
+  maxBytes?: number;
+  /** One image may not be bigger than this (default 10 MB, the bridge cap). */
+  maxImageBytes?: number;
+  /** Source calls, for two-step sources (`getImageUrl`). Without it every url is loaded as it is. */
+  invoke?: SourceService['invoke'];
+  gateway?: Gateway;
+  /** Prefetches running at once (default 2). */
+  prefetchConcurrency?: number;
+};
+
+const DIR = 'cache/images';
+const MAX_QUEUED_PREFETCH = 200;
+/**
+ * Images get their own, higher per-source request rate than source calls (2 a second would make a 200-page chapter
+ * take over a minute and a half). It is still a cap, and loads and prefetches are bounded in number as well.
+ */
+const IMAGE_RATE = { requests: 8, perMs: 1000 } as const;
+
+type Entry = { promise: Promise<LoadedImage>; controller: AbortController; waiters: number };
+type SourceRow = SourcePkgRow & { home_url: string | null };
+
+const abortError = () => Object.assign(new Error('the image load was aborted'), { name: 'AbortError' });
+
+export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 'http' | 'secrets'>, options: ImageLoaderOptions = {}): ImageService {
+  const { db, files, clock } = ports;
+  const maxBytes = options.maxBytes ?? 500 * 1024 * 1024;
+  const maxImageBytes = options.maxImageBytes ?? 10 * 1024 * 1024;
+  const prefetchLimit = Math.max(1, options.prefetchConcurrency ?? 2);
+  const gateway = options.gateway ?? createGateway(ports as Ports, { rate: IMAGE_RATE });
+
+  const inflight = new Map<string, Entry>();
+  const noImageUrlMethod = new Set<string>();
+  let visibleActive = 0;
+  let tmpCounter = 0;
+  let swept: Promise<void> | undefined;
+  const queue: ImageRequest[] = [];
+  let prefetching = 0;
+
+  const keyOf = (r: Pick<ImageRequest, 'sourceId' | 'url' | 'imageUrl'>) => bytesToHex(sha256(utf8ToBytes(`${r.sourceId}\n${r.imageUrl ?? r.url}`)));
+  const pathOf = (key: string) => `${DIR}/${key}`;
+
+  /** Files without a row (a crash between writing and recording) and half-written temp files are removed once. */
+  function sweep(): Promise<void> {
+    return (swept ??= (async () => {
+      const known = new Set((await db.query<{ key: string }>('SELECT key FROM image_cache')).map((r) => r.key));
+      for (const name of await files.list(DIR)) if (name.startsWith('.tmp-') || !known.has(name)) await files.remove(`${DIR}/${name}`);
+    })().catch(() => undefined));
+  }
+
+  async function sourceRow(sourceId: number): Promise<SourceRow> {
+    const [row] = await db.query<SourceRow>('SELECT p.*, s.home_url AS home_url FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id WHERE s.id = ?', [sourceId]);
+    if (!row) throw new SourceNotFoundError(sourceId);
+    if (row.enabled !== 1 || row.trusted_at === null) throw new SourceDisabledError();
+    return row;
+  }
+
+  /** Deletes unpinned rows, oldest first, until the cache is within its cap; returns the keys whose files to delete. */
+  async function evict(tx: DbTx, keep?: string): Promise<string[]> {
+    const [{ total = 0 } = {}] = await tx.query<{ total: number }>('SELECT COALESCE(SUM(size), 0) AS total FROM image_cache');
+    let size = total;
+    const victims: string[] = [];
+    if (size <= maxBytes) return victims;
+    const candidates = await tx.query<{ key: string; size: number }>('SELECT key, size FROM image_cache WHERE pinned = 0 AND key != ? ORDER BY last_used ASC, key ASC', [keep ?? '']);
+    for (const c of candidates) {
+      if (size <= maxBytes) break;
+      await tx.exec('DELETE FROM image_cache WHERE key = ?', [c.key]);
+      size -= c.size;
+      victims.push(c.key);
+    }
+    return victims;
+  }
+  const removeFiles = async (keys: string[]) => {
+    for (const k of keys) await files.remove(pathOf(k)).catch(() => undefined);
+  };
+
+  async function resolveImageUrl(req: ImageRequest, row: SourceRow): Promise<string> {
+    if (req.imageUrl) return req.imageUrl;
+    const memo = `${req.sourceId}:${row.version}`;
+    if (!options.invoke || noImageUrlMethod.has(memo)) return req.url;
+    try {
+      return await options.invoke<string>(req.sourceId, 'getImageUrl', [{ url: req.url, ...(req.headers ? { headers: req.headers } : {}) }]);
+    } catch (e) {
+      if (e instanceof SourceError && e.code === 'NO_METHOD') {
+        noImageUrlMethod.add(memo);
+        return req.url;
+      }
+      throw e;
+    }
+  }
+
+  async function fetchAndStore(req: ImageRequest, key: string, signal: AbortSignal): Promise<LoadedImage> {
+    const row = await sourceRow(req.sourceId);
+    const pkg = toSourcePkg(row);
+    const imageUrl = await resolveImageUrl(req, row);
+    const headers: Record<string, string> = { ...(req.headers ?? {}) };
+    if (row.home_url && !Object.keys(headers).some((h) => h.toLowerCase() === 'referer')) headers['referer'] = row.home_url;
+
+    const tmp = `${DIR}/.tmp-${key.slice(0, 16)}-${++tmpCounter}`;
+    const final = pathOf(key);
+    try {
+      const res = await gateway.request(
+        req.sourceId,
+        { url: imageUrl, headers, saveTo: tmp },
+        { domains: pkg.domains, permissions: pkg.permissions.includes('net') ? pkg.permissions : [...pkg.permissions, 'net'], budget: createCallBudget(), signal },
+      );
+      if (signal.aborted) throw abortError();
+      if (res.status !== 200) throw new ImageError('BAD_STATUS', `the server answered ${res.status}`);
+      const stat = await files.stat(tmp);
+      if (!stat || stat.size === 0) throw new ImageError('NOT_AN_IMAGE', 'the server sent no data');
+      if (stat.size > maxImageBytes) throw new ImageError('TOO_LARGE', `the image is ${stat.size} bytes, over the ${maxImageBytes} byte limit`);
+      const mime = detectMime(await files.readHead(tmp, 16));
+      if (!mime) throw new ImageError('NOT_AN_IMAGE', 'the downloaded file is not a supported image');
+      if (signal.aborted) throw abortError();
+
+      await files.replace(tmp, final);
+      let victims: string[];
+      try {
+        victims = await db.transaction(async (tx) => {
+          await tx.exec(
+            `INSERT INTO image_cache(key, size, mime, last_used, pinned) VALUES (?, ?, ?, ?, EXISTS(SELECT 1 FROM image_pin WHERE key = ?))
+             ON CONFLICT(key) DO UPDATE SET size = excluded.size, mime = excluded.mime, last_used = excluded.last_used`,
+            [key, stat.size, mime, clock.now().getTime(), key],
+          );
+          return evict(tx, key);
+        });
+      } catch (e) {
+        await files.remove(final).catch(() => undefined);
+        throw e;
+      }
+      await removeFiles(victims);
+      return { path: final, size: stat.size, mime };
+    } catch (e) {
+      await files.remove(tmp).catch(() => undefined);
+      throw e;
+    }
+  }
+
+  async function fromCache(key: string): Promise<LoadedImage | null> {
+    const [row] = await db.query<{ size: number; mime: LoadedImage['mime'] }>('SELECT size, mime FROM image_cache WHERE key = ?', [key]);
+    if (!row) return null;
+    if (await files.stat(pathOf(key))) {
+      await db.exec('UPDATE image_cache SET last_used = ? WHERE key = ?', [clock.now().getTime(), key]);
+      return { path: pathOf(key), size: row.size, mime: row.mime };
+    }
+    await db.exec('DELETE FROM image_cache WHERE key = ?', [key]); // the file is gone: forget the row, fetch again
+    return null;
+  }
+
+  /** Shares one fetch between callers; it is cancelled only when every caller has aborted. */
+  function join(key: string, req: ImageRequest, signal: AbortSignal | undefined): Promise<LoadedImage> {
+    let entry = inflight.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const created: Entry = { controller, waiters: 0, promise: undefined as unknown as Promise<LoadedImage> };
+      created.promise = fetchAndStore(req, key, controller.signal).finally(() => {
+        if (inflight.get(key) === created) inflight.delete(key);
+      });
+      created.promise.catch(() => undefined);
+      inflight.set(key, created);
+      entry = created;
+    }
+    const e = entry;
+    e.waiters++;
+    return new Promise<LoadedImage>((resolve, reject) => {
+      let done = false;
+      const onAbort = () => {
+        if (done) return;
+        done = true;
+        if (--e.waiters === 0) e.controller.abort();
+        reject(abortError());
+      };
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener('abort', onAbort, { once: true });
+      e.promise.then(
+        (v) => {
+          if (done) return;
+          done = true;
+          signal?.removeEventListener('abort', onAbort);
+          resolve(v);
+        },
+        (err: unknown) => {
+          if (done) return;
+          done = true;
+          signal?.removeEventListener('abort', onAbort);
+          reject(err);
+        },
+      );
+    });
+  }
+
+  async function load(req: ImageRequest, signal: AbortSignal | undefined): Promise<LoadedImage> {
+    if (signal?.aborted) throw abortError();
+    await sweep();
+    const key = keyOf(req);
+    return (await fromCache(key)) ?? (await join(key, req, signal));
+  }
+
+  function pump(): void {
+    while (prefetching < prefetchLimit && visibleActive === 0 && queue.length > 0) {
+      const next = queue.shift() as ImageRequest;
+      prefetching++;
+      void load(next, undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          prefetching--;
+          pump();
+        });
+    }
+  }
+
+  return {
+    async load(req, signal) {
+      visibleActive++;
+      try {
+        return await load(req, signal);
+      } finally {
+        visibleActive--;
+        pump();
+      }
+    },
+
+    prefetch(reqs) {
+      queue.push(...reqs);
+      if (queue.length > MAX_QUEUED_PREFETCH) queue.splice(0, queue.length - MAX_QUEUED_PREFETCH);
+      pump();
+    },
+
+    async pin(reqs, pinned) {
+      if (reqs.length === 0) return;
+      const keys = [...new Set(reqs.map(keyOf))];
+      const victims = await db.transaction(async (tx) => {
+        for (const k of keys) {
+          if (pinned) await tx.exec('INSERT OR IGNORE INTO image_pin(key) VALUES (?)', [k]);
+          else await tx.exec('DELETE FROM image_pin WHERE key = ?', [k]);
+          await tx.exec('UPDATE image_cache SET pinned = ? WHERE key = ?', [pinned ? 1 : 0, k]);
+        }
+        return pinned ? [] : evict(tx);
+      });
+      await removeFiles(victims);
+    },
+
+    async clear() {
+      await sweep();
+      const keys = (await db.query<{ key: string }>('SELECT key FROM image_cache')).map((r) => r.key);
+      await db.exec('DELETE FROM image_cache');
+      await removeFiles(keys);
+    },
+
+    async usage() {
+      const [row] = await db.query<{ bytes: number; count: number }>('SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS count FROM image_cache');
+      return { bytes: row?.bytes ?? 0, count: row?.count ?? 0 };
+    },
+  };
+}
