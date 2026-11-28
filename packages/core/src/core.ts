@@ -2,13 +2,11 @@ import type { Permission } from '@ostrel/shared';
 import { runMigrations, type Migration } from './db/migrate';
 import { MIGRATIONS } from './db/migrations';
 import type { RepoRow, SourcePkgRow } from './db/schema';
+import { createStubCore, type Core } from './core-api';
 import type { Repo, SourcePkg } from './model';
 import type { Ports } from './ports';
 
-export interface Core {
-  repos: { list(): Promise<Repo[]> };
-  sources: { list(): Promise<SourcePkg[]> };
-}
+export type { Core } from './core-api';
 
 export type CoreOptions = { migrations?: readonly Migration[] };
 
@@ -51,12 +49,13 @@ const toSourcePkg = (r: SourcePkgRow): SourcePkg => ({
 export async function createCore(ports: Ports, options: CoreOptions = {}): Promise<Core> {
   await ports.db.exec('PRAGMA foreign_keys = ON');
   await runMigrations(ports.db, ports.clock, options.migrations ?? MIGRATIONS);
-  return {
+  // Services not built yet come from the stub and throw NotImplementedError until their task replaces them.
+  return createStubCore({
     repos: {
       list: async () => (await ports.db.query<RepoRow>('SELECT * FROM repo ORDER BY id')).map(toRepo),
     },
     sources: {
       list: async () => (await ports.db.query<SourcePkgRow>('SELECT * FROM source_pkg ORDER BY id')).map(toSourcePkg),
     },
-  };
+  });
 }
