@@ -269,7 +269,7 @@ export function createSourceInstaller(
       return index.sources.map((s) => {
         const row = installed.find((r) => r.pkg_id === s.id);
         const state: AvailablePackage['state'] = !row ? 'available' : row.version < s.version ? 'update' : 'installed';
-        return { pkgId: s.id, name: s.name, version: s.version, contentType: s.contentType, contentWarning: s.contentWarning, domains: s.domains, sources: s.sources, icon: s.icon ?? null, state, installedVersion: row?.version ?? null };
+        return { pkgId: s.id, name: s.name, version: s.version, contentType: s.contentType, contentWarning: s.contentWarning, domains: s.domains, sources: s.sources, icon: s.icon ?? null, state, installedVersion: row?.version ?? null, pkgRowId: row?.id ?? null };
       });
     },
 

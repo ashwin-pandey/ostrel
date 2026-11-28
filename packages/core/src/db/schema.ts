@@ -10,6 +10,7 @@ export type RepoRow = {
   enabled: number;
   last_refreshed_at: number | null;
   key_changed: number;
+  served_signing_key: string | null;
 };
 
 export type SourcePkgRow = {

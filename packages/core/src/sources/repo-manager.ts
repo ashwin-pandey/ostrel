@@ -24,6 +24,7 @@ export const toRepo = (r: RepoRow): Repo => ({
   enabled: r.enabled === 1,
   lastRefreshedAt: r.last_refreshed_at,
   keyChanged: r.key_changed === 1,
+  servedSigningKey: r.served_signing_key,
 });
 
 const cachePath = (id: number) => `repos/${id}/catalog.json`;
@@ -100,11 +101,11 @@ export function createRepoManager(ports: Ports): RepoService {
       if (!row) throw new RepoNotFoundError(id);
       const fetched = await fetchIndex(parseStrictUrl(row.url));
       if (!canRefreshTo(row.signing_key, fetched.index.signingKey)) {
-        await db.exec('UPDATE repo SET key_changed = 1 WHERE id = ?', [id]);
+        await db.exec('UPDATE repo SET key_changed = 1, served_signing_key = ? WHERE id = ?', [fetched.index.signingKey, id]);
         return 'key-changed';
       }
       await files.write(cachePath(id), fetched.bytes);
-      await db.exec('UPDATE repo SET name = ?, badge_label = ?, last_refreshed_at = ?, key_changed = 0 WHERE id = ?', [
+      await db.exec('UPDATE repo SET name = ?, badge_label = ?, last_refreshed_at = ?, key_changed = 0, served_signing_key = NULL WHERE id = ?', [
         fetched.index.name,
         fetched.index.badgeLabel ?? null,
         clock.now().getTime(),

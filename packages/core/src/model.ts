@@ -12,6 +12,8 @@ export type Repo = {
   lastRefreshedAt: number | null;
   /** The repository's URL now serves a different signing key; its sources stay hidden until it is re-added. */
   keyChanged: boolean;
+  /** The key the repository's URL serves now, when it differs from `signingKey`; otherwise null. */
+  servedSigningKey: string | null;
 };
 
 export type SourcePkg = {
