@@ -10,6 +10,9 @@ export type InstallStatusInfo = {
   method: 'profile' | 'stored' | 'unknown';
 };
 
+/** Whether the phone has a network connection (`@capacitor/network` on device). Core never needs it; only screens do. */
+export type Connectivity = { online(): boolean; subscribe(fn: (online: boolean) => void): () => void };
+
 export type PickedFile = { name: string; bytes: Uint8Array };
 
 /**
@@ -32,6 +35,7 @@ export interface Platform {
   releaseFileUrl(url: string): void;
   /** Keeps the screen on while reading (a Capacitor plugin on device). Pass false to release. */
   keepAwake(on: boolean): Promise<void>;
+  connectivity: Connectivity;
   /** Opens an https address in the system browser (never inside the app's own web view). */
   openUrl(url: string): Promise<void>;
 }
@@ -48,6 +52,7 @@ export const noPlatform: Platform = {
   fileUrl: (path) => path,
   releaseFileUrl: () => undefined,
   keepAwake: async () => undefined,
+  connectivity: { online: () => true, subscribe: () => () => undefined },
   openUrl: async (url) => {
     window.open(url, '_blank', 'noopener,noreferrer');
   },

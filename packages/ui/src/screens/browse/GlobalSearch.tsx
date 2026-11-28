@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { Loader } from '../../brand/Loader';
 import { Cover } from '../../components/Cover';
 import { ScreenBar } from '../../components/ScreenBar';
+import { useOnline } from '../../lib/connectivity';
 import { browseRoutes, mangaRoutes } from '../../routes';
 import { useCore } from '../../shell/CoreProvider';
 import { useSourceEntries } from './queries';
@@ -15,6 +16,7 @@ const MAX_PER_SOURCE = 20;
  * own error row and never blocks the rest; leaving the screen stops the search.
  */
 export function GlobalSearch() {
+  const online = useOnline();
   const core = useCore();
   const entries = useSourceEntries();
   const [text, setText] = useState('');
@@ -90,7 +92,7 @@ export function GlobalSearch() {
             </h2>
             {event.status === 'error' ? (
               <div className="note note--err" role="alert">
-                <span>This source could not be searched.</span>
+                <span>{online ? 'This source could not be searched.' : "You're offline."}</span>
               </div>
             ) : event.items.length === 0 ? (
               <p className="screen__hint">No results</p>

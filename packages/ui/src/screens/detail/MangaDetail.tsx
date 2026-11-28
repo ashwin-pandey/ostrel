@@ -8,6 +8,7 @@ import { Loader } from '../../brand/Loader';
 import { Chip, type ChipTone } from '../../components/Chip';
 import { InlineError } from '../../components/InlineError';
 import { ScreenBar } from '../../components/ScreenBar';
+import { useErrorKind } from '../../lib/connectivity';
 import { languageTag } from '../../lib/format';
 import { usePlatform } from '../../platform/Platform';
 import { mangaRoutes, routes } from '../../routes';
@@ -44,6 +45,7 @@ export function MangaDetail() {
   const detail = useManga(mangaId);
   const sources = useSourceEntries();
   const refresh = useRefreshManga(mangaId);
+  const refreshKind = useErrorKind(refresh.error);
   const actions = useChapterActions(mangaId);
   const setInLibrary = useSetInLibrary(mangaId);
 
@@ -155,7 +157,7 @@ export function MangaDetail() {
             </button>
           </div>
 
-          {refresh.isError ? <InlineError message="Could not refresh. The chapter list below is unchanged." onRetry={() => refresh.mutate()} /> : null}
+          {refresh.isError ? <InlineError message={refreshKind === 'offline' ? "You're offline. The chapter list below is from your last refresh." : 'Could not refresh. The chapter list below is unchanged.'} onRetry={() => refresh.mutate()} /> : null}
           {openInBrowser.isError ? <InlineError message="This series has no web page to open." /> : null}
           {setInLibrary.isError ? <InlineError message="Could not update your library. Try again." /> : null}
           {refresh.isSuccess ? (
