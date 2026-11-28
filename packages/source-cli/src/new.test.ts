@@ -43,6 +43,6 @@ describe('new', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 60_000); // spawns tsc and the guard; slow on a loaded machine
 });
 

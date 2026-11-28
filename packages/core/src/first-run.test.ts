@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MIGRATIONS } from './db/migrations';
 import { createCore } from './core';
+import { MIGRATIONS } from './db/migrations';
 import { createFakePorts } from './testing/fakes';
 
 describe('first run', () => {
