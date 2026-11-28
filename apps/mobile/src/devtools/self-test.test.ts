@@ -1,4 +1,4 @@
-import { createFakeDb } from '@ostrel/core/testing';
+import { createFakeDb, createFakeSecrets } from '@ostrel/core/testing';
 import { describe, expect, it } from 'vitest';
 import { runSelfTest, summarize } from './self-test';
 
@@ -9,6 +9,13 @@ describe('runSelfTest', () => {
     expect(results.every((r) => r.suite.startsWith('DbPort contract'))).toBe(true);
     const failed = results.filter((r) => !r.ok);
     expect(failed).toEqual([]);
+  });
+
+  it('also runs the secret suite when a secret store factory is given', async () => {
+    const results = await runSelfTest({ makeDb: async () => createFakeDb(), makeSecrets: async () => createFakeSecrets() });
+    const secret = results.filter((r) => r.suite.startsWith('SecretPort contract'));
+    expect(secret.length).toBeGreaterThanOrEqual(6);
+    expect(results.filter((r) => !r.ok)).toEqual([]);
   });
 
   it('reports a failing adapter as failures, not as a crash', async () => {

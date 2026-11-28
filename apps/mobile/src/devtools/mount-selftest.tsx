@@ -2,7 +2,9 @@ import { CapacitorSQLite } from '@capacitor-community/sqlite';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { SecretPort } from '@ostrel/core';
 import { createIosDb } from '../adapters/db';
+import { createIosSecrets } from '../adapters/secrets';
 import { runSelfTest, summarize } from './self-test';
 import type { TestResult } from './test-runner';
 
@@ -11,17 +13,33 @@ import type { TestResult } from './test-runner';
 const RESULT_DIR = 'Application Support/ostrel/selftest';
 const RESULT_PATH = `${RESULT_DIR}/result.json`;
 
+function namespaced(inner: SecretPort, prefix: string, used: string[]): SecretPort {
+  return {
+    get: (k) => inner.get(prefix + k),
+    set: (k, v) => {
+      used.push(prefix + k);
+      return inner.set(prefix + k, v);
+    },
+    delete: (k) => inner.delete(prefix + k),
+  };
+}
+
 async function execute(): Promise<TestResult[]> {
   await Filesystem.deleteFile({ path: RESULT_PATH, directory: Directory.Library }).catch(() => undefined);
   const runId = Date.now();
   const names: string[] = [];
+  const secrets = createIosSecrets();
+  const secretKeys: string[] = [];
   const results = await runSelfTest({
     makeDb: () => {
       const name = `selftest-${runId}-${names.length}`;
       names.push(name);
       return createIosDb({ name });
     },
+    // Real Keychain, one key namespace per test so tests cannot see each other's values; cleaned up below.
+    makeSecrets: async () => namespaced(secrets, `selftest-${runId}-${secretKeys.length}-`, secretKeys),
   });
+  for (const key of secretKeys) await secrets.delete(key).catch(() => undefined);
   for (const database of names) {
     await CapacitorSQLite.closeConnection({ database, readonly: false }).catch(() => undefined);
     await CapacitorSQLite.deleteDatabase({ database, readonly: false }).catch(() => undefined);
