@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Builds the Ostrel iOS app, signs it with your own Apple team, installs it on a connected iPhone and launches it.
+#   OSTREL_TEAM_ID   your Apple development team id (Xcode > Settings > Accounts; never committed)
+#   OSTREL_DEVICE    the iPhone's UDID, name or CoreDevice id (xcrun devicectl list devices)
+#   DEVELOPER_DIR    defaults to /Applications/Xcode-26.5.0.app/Contents/Developer
+# The phone must be unlocked, trusted, and in Developer Mode. Nothing here stores or needs an Apple password.
+set -euo pipefail
+
+: "${OSTREL_TEAM_ID:?set OSTREL_TEAM_ID to your Apple team id}"
+: "${OSTREL_DEVICE:?set OSTREL_DEVICE to your iPhone UDID or name}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-26.5.0.app/Contents/Developer}"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/true
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MOBILE="$ROOT/apps/mobile"
+DERIVED="${OSTREL_DERIVED_DATA:-${TMPDIR:-/tmp}/ostrel-derived-data}"
+BUNDLE_ID="$(node -e "import('$MOBILE/capacitor.config.ts').then(m => console.log(m.default.appId))" 2>/dev/null || true)"
+[ -n "$BUNDLE_ID" ] || BUNDLE_ID="$(grep -oE "appId: '[^']+'" "$MOBILE/capacitor.config.ts" | cut -d"'" -f2)"
+
+echo "1/5 web build";           (cd "$ROOT" && pnpm --filter @ostrel/mobile build >/dev/null)
+echo "2/5 copy web assets";     (cd "$MOBILE" && npx cap copy ios >/dev/null)
+echo "3/5 vendored Swift pkg";  bash "$ROOT/scripts/ios-vendor-capacitor.sh" >/dev/null
+echo "4/5 build and sign";      (cd "$MOBILE/ios/App" && xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+                                  -destination "platform=iOS,id=$OSTREL_DEVICE" -derivedDataPath "$DERIVED" \
+                                  DEVELOPMENT_TEAM="$OSTREL_TEAM_ID" -allowProvisioningUpdates build >"$DERIVED.log" 2>&1) \
+                                  || { echo "build failed; see $DERIVED.log" >&2; grep -E "error:" "$DERIVED.log" | head -8 >&2; exit 1; }
+echo "5/5 install and launch"
+xcrun devicectl device install app --device "$OSTREL_DEVICE" "$DERIVED/Build/Products/Debug-iphoneos/App.app" >/dev/null
+xcrun devicectl device process launch --terminate-existing --device "$OSTREL_DEVICE" "$BUNDLE_ID"
+echo "installed and launched $BUNDLE_ID"

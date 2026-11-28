@@ -4,3 +4,6 @@ coverage
 *.log
 .DS_Store
 .env*
+
+# Vendored Capacitor Swift package (recreated by scripts/ios-vendor-capacitor.sh)
+apps/mobile/ios/vendor/
