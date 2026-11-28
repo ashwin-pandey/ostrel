@@ -227,6 +227,9 @@ importers:
       '@ostrel/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@ostrel/source-runtime':
+        specifier: workspace:*
+        version: link:../../packages/source-runtime
       '@ostrel/ui':
         specifier: workspace:*
         version: link:../../packages/ui
