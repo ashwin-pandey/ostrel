@@ -8,7 +8,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { noPlatform, PlatformProvider } from '../../platform/Platform';
 import { AppRoutes } from '../../shell/AppRoutes';
 import { CoreProvider } from '../../shell/CoreProvider';
-import { renderWithCore } from '../../testing/test-utils';
+import { renderWithCore, sourceInfo } from '../../testing/test-utils';
+import { SourceCatalogue } from '../browse/SourceCatalogue';
 import { AddRepository } from '../browse/AddRepository';
 import { About } from './About';
 import { Backup } from './Backup';
@@ -51,6 +52,77 @@ describe('More', () => {
 
   it('has no accessibility violations', async () => {
     const { container } = renderWithCore(<More />);
+    expect(await a11y(container)).toEqual([]);
+  });
+});
+
+describe('More: Hide NSFW', () => {
+  const settings = (stored: Record<string, unknown> = {}) => ({
+    get: vi.fn(async (key: string) => (key in stored ? stored[key] : key === 'hideNsfw' ? true : undefined)),
+    set: vi.fn(async (key: string, value: unknown) => {
+      stored[key] = value;
+    }),
+    subscribe: () => () => undefined,
+  });
+
+  it('shows a Hide NSFW content switch that is on by default', async () => {
+    renderWithCore(<More />, { overrides: { settings: settings() } as never });
+    const toggle = await screen.findByRole('checkbox', { name: /Hide NSFW content/ });
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(screen.getByText(/mixed or adult/i)).toBeInTheDocument();
+  });
+
+  it('turning it off saves hideNsfw false, and on again saves true', async () => {
+    const s = settings();
+    renderWithCore(<More />, { overrides: { settings: s } as never });
+    const toggle = await screen.findByRole('checkbox', { name: /Hide NSFW content/ });
+    await waitFor(() => expect(toggle).toBeChecked());
+    await userEvent.click(toggle);
+    await waitFor(() => expect(s.set).toHaveBeenCalledWith('hideNsfw', false));
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    await userEvent.click(toggle);
+    await waitFor(() => expect(s.set).toHaveBeenLastCalledWith('hideNsfw', true));
+  });
+
+  it('reflects a stored false', async () => {
+    renderWithCore(<More />, { overrides: { settings: settings({ hideNsfw: false }) } as never });
+    const toggle = await screen.findByRole('checkbox', { name: /Hide NSFW content/ });
+    await waitFor(() => expect(toggle).not.toBeChecked());
+  });
+
+  it('is disabled until the setting has loaded, so a tap cannot save a guess', async () => {
+    const s = settings();
+    s.get.mockImplementation(() => new Promise(() => undefined));
+    renderWithCore(<More />, { overrides: { settings: s } as never });
+    expect(await screen.findByRole('checkbox', { name: /Hide NSFW content/ })).toBeDisabled();
+  });
+
+  it('a mounted catalogue is fetched again after the change (its query key does not hold the setting)', async () => {
+    const popular = vi.fn(async () => ({ items: [], hasNext: false }));
+    renderWithCore(
+      <Routes>
+        <Route
+          path="/browse/source/:sourceId"
+          element={
+            <>
+              <More />
+              <SourceCatalogue />
+            </>
+          }
+        />
+      </Routes>,
+      { path: '/browse/source/70', overrides: { settings: settings(), browse: { popular }, sources: { listSources: async () => [sourceInfo({ id: 70 })] } } as never },
+    );
+    await waitFor(() => expect(popular).toHaveBeenCalledTimes(1));
+    const toggle = await screen.findByRole('checkbox', { name: /Hide NSFW content/ });
+    await waitFor(() => expect(toggle).toBeChecked());
+    await userEvent.click(toggle);
+    await waitFor(() => expect(popular).toHaveBeenCalledTimes(2));
+  });
+
+  it('has no accessibility violations', async () => {
+    const { container } = renderWithCore(<More />, { overrides: { settings: settings() } as never });
+    await screen.findByRole('checkbox', { name: /Hide NSFW content/ });
     expect(await a11y(container)).toEqual([]);
   });
 });
