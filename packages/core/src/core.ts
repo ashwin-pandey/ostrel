@@ -2,10 +2,11 @@ import type { Permission } from '@ostrel/shared';
 import type { Runner } from '@ostrel/source-runtime';
 import { runMigrations, type Migration } from './db/migrate';
 import { MIGRATIONS } from './db/migrations';
-import type { RepoRow, SourcePkgRow } from './db/schema';
+import type { SourcePkgRow } from './db/schema';
 import { createStubCore, type Core } from './core-api';
-import type { Repo, SourcePkg } from './model';
+import type { SourcePkg } from './model';
 import type { Ports } from './ports';
+import { createRepoManager } from './sources/repo-manager';
 
 export type { Core } from './core-api';
 
@@ -14,19 +15,6 @@ export type CoreOptions = {
   /** Sandbox runner used for source calls; absent in tests that never call a source. */
   runner?: Runner;
 };
-
-const toRepo = (r: RepoRow): Repo => ({
-  id: r.id,
-  url: r.url,
-  name: r.name,
-  badgeLabel: r.badge_label,
-  signingKey: r.signing_key,
-  addedAt: r.added_at,
-  consentedAt: r.consented_at,
-  enabled: r.enabled === 1,
-  lastRefreshedAt: r.last_refreshed_at,
-  keyChanged: r.key_changed === 1,
-});
 
 function parseList<T>(json: string, what: string): T[] {
   const value: unknown = JSON.parse(json);
@@ -58,9 +46,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   await runMigrations(ports.db, ports.clock, options.migrations ?? MIGRATIONS);
   // Services not built yet come from the stub and throw NotImplementedError until their task replaces them.
   return createStubCore({
-    repos: {
-      list: async () => (await ports.db.query<RepoRow>('SELECT * FROM repo ORDER BY id')).map(toRepo),
-    },
+    repos: createRepoManager(ports),
     sources: {
       list: async () => (await ports.db.query<SourcePkgRow>('SELECT * FROM source_pkg ORDER BY id')).map(toSourcePkg),
     },

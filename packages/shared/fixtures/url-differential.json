@@ -1,0 +1,180 @@
+[
+  {
+    "input": "https://repo.example.invalid/a/catalog.json",
+    "expected": {
+      "scheme": "https",
+      "host": "repo.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/a/catalog.json"
+    }
+  },
+  {
+    "input": "https://repo.example.invalid",
+    "expected": {
+      "scheme": "https",
+      "host": "repo.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/"
+    }
+  },
+  {
+    "input": "https://repo.example.invalid?x=1",
+    "expected": {
+      "scheme": "https",
+      "host": "repo.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/?x=1"
+    }
+  },
+  {
+    "input": "  https://repo.example.invalid/x  ",
+    "expected": {
+      "scheme": "https",
+      "host": "repo.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/x"
+    }
+  },
+  {
+    "input": "HTTPS://Repo.Example.Invalid/Path",
+    "expected": {
+      "scheme": "https",
+      "host": "repo.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/Path"
+    }
+  },
+  {
+    "input": "https://REPO.example.invalid./x",
+    "expected": {
+      "scheme": "https",
+      "host": "repo.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/x"
+    }
+  },
+  {
+    "input": "https://repo.example.invalid:443/x",
+    "expected": {
+      "scheme": "https",
+      "host": "repo.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/x"
+    }
+  },
+  {
+    "input": "https://repo.example.invalid/x#frag",
+    "expected": {
+      "scheme": "https",
+      "host": "repo.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/x"
+    }
+  },
+  {
+    "input": "https://repo.example.invalid/x?q=1#frag",
+    "expected": {
+      "scheme": "https",
+      "host": "repo.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/x?q=1"
+    }
+  },
+  {
+    "input": "https://bücher.example.invalid/x",
+    "expected": {
+      "scheme": "https",
+      "host": "xn--bcher-kva.example.invalid",
+      "port": 443,
+      "pathAndQuery": "/x"
+    }
+  },
+  {
+    "input": "https://a.invalid\\@b.invalid/",
+    "expected": "reject"
+  },
+  {
+    "input": "https://repo.example.invalid\\x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://user@repo.example.invalid/",
+    "expected": "reject"
+  },
+  {
+    "input": "https://user:pw@repo.example.invalid/",
+    "expected": "reject"
+  },
+  {
+    "input": "https://repo.example.invalid:8443/x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://repo.example.invalid:/x",
+    "expected": "reject"
+  },
+  {
+    "input": "http://repo.example.invalid/x",
+    "expected": "reject"
+  },
+  {
+    "input": "//repo.example.invalid/x",
+    "expected": "reject"
+  },
+  {
+    "input": "repo.example.invalid/x",
+    "expected": "reject"
+  },
+  {
+    "input": "ftp://repo.example.invalid/x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://[::1]/x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://127.0.0.1/x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://10.0.0.1/x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://localhost/x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://repo.example.invalid/\tx",
+    "expected": "reject"
+  },
+  {
+    "input": "https://repo.exa\tmple.invalid/x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://repo.example.invalid/x\ny",
+    "expected": "reject"
+  },
+  {
+    "input": "https:///x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://.example.invalid/x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://*.example.invalid/x",
+    "expected": "reject"
+  },
+  {
+    "input": "https://repo.example.invalid/a b",
+    "expected": "reject"
+  },
+  {
+    "input": "",
+    "expected": "reject"
+  }
+]

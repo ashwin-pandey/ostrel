@@ -83,7 +83,8 @@ describe('createRunner', () => {
     const t0 = Date.now();
     await expect(runner.call({ code, method: 'getPopular', args: [1], host: {} })).rejects.toBeInstanceOf(SandboxTimeout);
     expect(Date.now() - t0).toBeLessThan(400 + 1000);
-    expect(await runner.call({ code, method: 'getPopular', args: [1], host: {} })).toBe('ok');
+    // A fresh worker has to start QuickJS (WASM) again; give that call its own budget so a loaded machine cannot trip the 400 ms watchdog.
+    expect(await runner.call({ code, method: 'getPopular', args: [1], host: {}, budgetMs: 15_000 })).toBe('ok');
     expect(spawned()).toBe(2);
     runner.dispose();
   });
