@@ -1,0 +1,184 @@
+import XCTest
+@testable import NetCore
+
+/// A tiny HTTP/1.1 server on 127.0.0.1 (POSIX sockets) so the real URLSession transport is exercised end to end.
+final class LocalServer: @unchecked Sendable {
+    private var fd: Int32 = -1
+    private(set) var port: Int = 0
+    private(set) var requests: [String] = []
+    private let lock = NSLock()
+
+    func start() throws {
+        fd = socket(AF_INET, SOCK_STREAM, 0)
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_port = 0
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard bound == 0, listen(fd, 16) == 0 else { throw NetError(.network, "server bind failed") }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) } }
+        port = Int(UInt16(bigEndian: addr.sin_port))
+        let listener = fd
+        Thread.detachNewThread { [self] in
+            while true {
+                let client = accept(listener, nil, nil)
+                if client < 0 { return }
+                Thread.detachNewThread { self.serve(client) }
+            }
+        }
+    }
+
+    func stop() { close(fd) }
+
+    private func serve(_ client: Int32) {
+        defer { close(client) }
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 65536)
+        var expected = Int.max
+        while data.count < expected {
+            let n = read(client, &buf, buf.count)
+            if n <= 0 { break }
+            data.append(contentsOf: buf[0..<n])
+            if let end = data.range(of: Data("\r\n\r\n".utf8)) {
+                let head = String(decoding: data[..<end.lowerBound], as: UTF8.self).lowercased()
+                let length = head.split(separator: "\r\n").first { $0.hasPrefix("content-length:") }.flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
+                expected = end.upperBound + length
+            }
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        lock.withLock { requests.append(text) }
+        let path = text.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+        let bodyStart = data.range(of: Data("\r\n\r\n".utf8))?.upperBound ?? data.count
+        func send(_ status: String, _ headers: [String], _ body: Data) {
+            var out = Data("HTTP/1.1 \(status)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n".utf8)
+            for h in headers { out.append(Data("\(h)\r\n".utf8)) }
+            out.append(Data("\r\n".utf8))
+            out.append(body)
+            out.withUnsafeBytes { p in
+                var sent = 0
+                while sent < p.count {
+                    let n = write(client, p.baseAddress! + sent, p.count - sent)
+                    if n <= 0 { return }
+                    sent += n
+                }
+            }
+        }
+        switch path {
+        case "/plain": send("200 OK", ["Content-Type: text/plain"], Data("hello".utf8))
+        case "/redirect": send("302 Found", ["Location: https://elsewhere.example.invalid/x"], Data())
+        case "/cookies": send("200 OK", ["Set-Cookie: a=1; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "Set-Cookie: b=2; Secure; HttpOnly"], Data("c".utf8))
+        case "/echo": send("200 OK", [], Data(text.utf8))
+        case "/echo-body": send("200 OK", [], data[bodyStart...])
+        case "/bytes": send("200 OK", [], Data((0..<256).map { UInt8($0) }))
+        case "/big": send("200 OK", [], Data(count: 11 * 1024 * 1024))
+        case "/slow": Thread.sleep(forTimeInterval: 1.5); send("200 OK", [], Data("late".utf8))
+        default: send("404 Not Found", [], Data("nope".utf8))
+        }
+    }
+}
+
+#if DEBUG
+final class URLSessionTransportTests: XCTestCase {
+    var server: LocalServer!
+    var root: URL!
+    var client: NetClient!
+
+    override func setUpWithError() throws {
+        server = LocalServer()
+        try server.start()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("transport-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        client = NetClient(resolver: SystemResolver(), transport: URLSessionTransport(), root: root, fixture: FixtureOverride(hostname: "fixture.example.invalid", ip: "127.0.0.1", port: server.port))
+    }
+
+    override func tearDownWithError() throws {
+        server.stop()
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func req(_ path: String, id: String = UUID().uuidString, method: String = "GET", headers: [String: String] = [:], body: Data? = nil, timeoutMs: Int = 5000, saveTo: String? = nil) -> NetRequest {
+        NetRequest(id: id, components: RequestComponents(scheme: "https", host: "fixture.example.invalid", port: 443, pathAndQuery: path), method: method, headers: headers, body: body, timeoutMs: timeoutMs, saveTo: saveTo)
+    }
+
+    func testGetReturnsStatusHeadersAndBody() async throws {
+        let res = try await client.request(req("/plain"))
+        XCTAssertEqual(res.status, 200)
+        XCTAssertEqual(String(decoding: res.body, as: UTF8.self), "hello")
+        XCTAssertEqual(res.headers["content-type"], ["text/plain"])
+    }
+
+    func testARealRedirectIsNotFollowed() async throws {
+        let res = try await client.request(req("/redirect"))
+        XCTAssertEqual(res.status, 302)
+        XCTAssertEqual(res.headers["location"], ["https://elsewhere.example.invalid/x"])
+        XCTAssertEqual(server.requests.count, 1)
+    }
+
+    func testSeveralSetCookieHeadersStaySeparateValues() async throws {
+        let res = try await client.request(req("/cookies"))
+        XCTAssertEqual(res.headers["set-cookie"], ["a=1; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "b=2; Secure; HttpOnly"])
+    }
+
+    func testTheServerSeesTheFixtureHostAndNoCookieOrCallerHost() async throws {
+        let res = try await client.request(req("/echo", headers: ["X-Probe": "yes", "Cookie": "a=b", "Host": "evil.invalid"]))
+        let seen = String(decoding: res.body, as: UTF8.self).lowercased()
+        XCTAssertTrue(seen.contains("host: fixture.example.invalid"), seen)
+        XCTAssertTrue(seen.contains("x-probe: yes"))
+        XCTAssertFalse(seen.contains("cookie:"))
+        XCTAssertFalse(seen.contains("evil.invalid"))
+    }
+
+    func testAPostBodyArrivesIntactBinaryIncluded() async throws {
+        let body = Data([0, 1, 2, 250, 251, 255])
+        let res = try await client.request(req("/echo-body", method: "POST", body: body))
+        XCTAssertEqual(res.body, body)
+    }
+
+    func testABodyOverTenMegabytesIsRejected() async {
+        do {
+            _ = try await client.request(req("/big"))
+            XCTFail("expected BODY_TOO_LARGE")
+        } catch { XCTAssertEqual((error as? NetError)?.code, .bodyTooLarge) }
+    }
+
+    func testSaveToStreamsTheBodyToAFileAndReturnsNothing() async throws {
+        let res = try await client.request(req("/bytes", saveTo: "cache/images/k1"))
+        XCTAssertEqual(res.body.count, 0)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("cache/images/k1")), Data((0..<256).map { UInt8($0) }))
+    }
+
+    func testASlowServerTimesOut() async {
+        do {
+            _ = try await client.request(req("/slow", timeoutMs: 200))
+            XCTFail("expected TIMEOUT")
+        } catch { XCTAssertEqual((error as? NetError)?.code, .timeout) }
+    }
+
+    func testCancelAbortsASlowRequest() async throws {
+        let pending = Task { try await self.client.request(self.req("/slow", id: "cancel-me")) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        client.cancel(id: "cancel-me")
+        do {
+            _ = try await pending.value
+            XCTFail("expected ABORTED")
+        } catch { XCTAssertEqual((error as? NetError)?.code, .aborted) }
+    }
+
+    func testTheTransportReportsTheAddressThatAnswered() async throws {
+        let t = URLSessionTransport()
+        let res = try await t.send(TransportRequest(id: "m", url: URL(string: "http://127.0.0.1:\(server.port)/plain")!, method: "GET", headers: [:], body: nil, timeout: 5, sink: .memory(limit: 1024)))
+        XCTAssertEqual(res.remoteAddress, "127.0.0.1")
+    }
+
+    func testAnUnreachableAddressIsANetworkError() async {
+        let t = URLSessionTransport()
+        do {
+            _ = try await t.send(TransportRequest(id: "x", url: URL(string: "http://127.0.0.1:1/")!, method: "GET", headers: [:], body: nil, timeout: 3, sink: .memory(limit: 1024)))
+            XCTFail("expected an error")
+        } catch { XCTAssertEqual((error as? NetError)?.code, .network) }
+    }
+}
+#endif

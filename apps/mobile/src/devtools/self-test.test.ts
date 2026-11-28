@@ -1,4 +1,5 @@
 import { createFakeDb, createFakeFiles, createFakeSecrets } from '@ostrel/core/testing';
+import { startFixtureServer } from '@ostrel/core/testing/fixture-server';
 import { describe, expect, it } from 'vitest';
 import { runSelfTest, summarize } from './self-test';
 
@@ -22,6 +23,24 @@ describe('runSelfTest', () => {
     const results = await runSelfTest({ makeDb: async () => createFakeDb(), makeFiles: async () => createFakeFiles() });
     expect(results.some((r) => r.suite.startsWith('FilePort contract'))).toBe(true);
     expect(results.filter((r) => !r.ok)).toEqual([]);
+  });
+
+  it('adds the network suite only when an http factory and fixture env are given', async () => {
+    const without = await runSelfTest({ makeDb: async () => createFakeDb() });
+    expect(without.some((r) => r.suite.startsWith('HttpPort contract'))).toBe(false);
+    const server = await startFixtureServer({});
+    try {
+      const results = await runSelfTest({
+        makeDb: async () => createFakeDb(),
+        http: {
+          make: async () => ({ request: async () => ({ status: 200, headers: {}, body: new Uint8Array() }) }),
+          env: { fixtureHostname: 'fixture.example.invalid', fixtureIp: '127.0.0.1', fixturePort: server.port },
+        },
+      });
+      expect(results.some((r) => r.suite.startsWith('HttpPort contract'))).toBe(true); // a fake that does nothing fails them, but they run
+    } finally {
+      await server.close();
+    }
   });
 
   it('reports a failing adapter as failures, not as a crash', async () => {

@@ -5,7 +5,9 @@ import { createRoot } from 'react-dom/client';
 import type { SecretPort } from '@ostrel/core';
 import { createIosDb } from '../adapters/db';
 import { createIosSecrets } from '../adapters/secrets';
+import { Device } from '../adapters/device';
 import { createIosFiles } from '../adapters/files';
+import { createIosHttp, parseFixtureArgument } from '../adapters/http';
 import { runSelfTest, summarize } from './self-test';
 import type { TestResult } from './test-runner';
 
@@ -32,6 +34,9 @@ async function execute(): Promise<TestResult[]> {
   const secrets = createIosSecrets();
   const secretKeys: string[] = [];
   const fileDirs: string[] = [];
+  // The network suite runs only when launched with `-ostrel-fixture <hostname>=<ip>:<port>` (the native plugin reads
+  // the same argument; see scripts/ios-selftest.sh).
+  const fixture = parseFixtureArgument((await Device.launchArgs().catch(() => ({ args: [] as string[] }))).args);
   const results = await runSelfTest({
     makeDb: () => {
       const name = `selftest-${runId}-${names.length}`;
@@ -41,6 +46,7 @@ async function execute(): Promise<TestResult[]> {
     // Real Keychain, one key namespace per test so tests cannot see each other's values; cleaned up below.
     makeSecrets: async () => namespaced(secrets, `selftest-${runId}-${secretKeys.length}-`, secretKeys),
     // Real Filesystem and Device plugin, one folder per test below the self-test directory; removed below.
+    http: fixture ? { make: async () => createIosHttp(), env: { fixtureHostname: fixture.hostname, fixtureIp: fixture.ip, fixturePort: fixture.port } } : undefined,
     makeFiles: async () => {
       const subdir = `selftest/files-${runId}-${fileDirs.length}`;
       fileDirs.push(subdir);

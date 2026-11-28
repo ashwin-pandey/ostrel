@@ -5,8 +5,9 @@ import Capacitor
 /// native plugins are registered here, in `capacitorDidLoad`, as `bridge?.registerPluginInstance(MyPlugin())`.
 class MainViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
-        // Local plugins are added here as their tasks land (network, signing, backup).
+        // Local plugins are added here as their tasks land (signing, backup).
         bridge?.registerPluginInstance(SecretsPlugin())
         bridge?.registerPluginInstance(DevicePlugin())
+        bridge?.registerPluginInstance(NetPlugin())
     }
 }

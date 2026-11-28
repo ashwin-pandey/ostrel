@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "test:swift": "DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode-26.5.0.app/Contents/Developer} swift test --package-path ios/NetCore"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "8.1.1",

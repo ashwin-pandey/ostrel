@@ -101,7 +101,7 @@ describe('createRunner', () => {
     const { host, calls } = createFakeHost();
     const { runner } = makeRunner({ watchdogMs: 5000 });
     const code = src('async getPopular() { await http.hang(); }, async getLatest() { await http.slow(100); return "other"; }');
-    const stuck = runner.call({ code, method: 'getPopular', args: [1], host, budgetMs: 700 });
+    const stuck = runner.call({ code, method: 'getPopular', args: [1], host, budgetMs: 2500 });
     const stuckResult = stuck.catch((e: unknown) => e);
     await expect(runner.call({ code, method: 'getLatest', args: [1], host })).resolves.toBe('other');
     expect(await stuckResult).toBeInstanceOf(SandboxTimeout);

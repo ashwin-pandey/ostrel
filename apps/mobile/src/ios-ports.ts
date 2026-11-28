@@ -1,6 +1,7 @@
 import type { ClockPort, HttpPort, Ports } from '@ostrel/core';
 import { createIosDb } from './adapters/db';
 import { createIosFiles } from './adapters/files';
+import { createIosHttp } from './adapters/http';
 import { createIosSecrets } from './adapters/secrets';
 
 const realClock: ClockPort = {
@@ -19,19 +20,12 @@ const realClock: ClockPort = {
   },
 };
 
-/** Until the native network plugin is merged (T2.6) every request fails the way a missing connection does. */
-const unavailableHttp: HttpPort = {
-  request: async () => {
-    throw new Error('the network adapter is not installed in this build yet');
-  },
-};
-
 export async function openIosPorts(opts: { http?: HttpPort } = {}): Promise<Ports> {
   return {
     db: await createIosDb({ name: 'ostrel' }),
     files: createIosFiles(),
     secrets: createIosSecrets(),
     clock: realClock,
-    http: opts.http ?? unavailableHttp,
+    http: opts.http ?? createIosHttp(),
   };
 }

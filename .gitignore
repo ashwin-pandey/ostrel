@@ -7,3 +7,6 @@ coverage
 
 # Vendored Capacitor Swift package (recreated by scripts/ios-vendor-capacitor.sh)
 apps/mobile/ios/vendor/
+
+# SwiftPM build output of the network core package (swift test)
+apps/mobile/ios/NetCore/.build/

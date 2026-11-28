@@ -16,9 +16,9 @@ describe('example source', () => {
     expect(m.domains).toEqual(['example.invalid']);
   });
 
-  it('type-checks against Source (tsc --noEmit over src and examples)', () => {
+  it('type-checks against Source (tsc --noEmit over src and examples, not the temporary scaffold check folder)', () => {
     const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc');
-    expect(() => execFileSync(process.execPath, [tsc, '-p', resolve(pkgDir, 'tsconfig.json'), '--noEmit'], { stdio: 'pipe' })).not.toThrow();
+    expect(() => execFileSync(process.execPath, [tsc, '-p', resolve(pkgDir, 'tsconfig.examples.json'), '--noEmit'], { stdio: 'pipe' })).not.toThrow();
   });
 
   it('every method returns data that validates against the shared schemas', async () => {
