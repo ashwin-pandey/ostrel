@@ -1,0 +1,10 @@
+{
+  "id": "com.example.httpsource",
+  "name": "Example (network)",
+  "version": 1,
+  "sdk": 1,
+  "contentWarning": "safe",
+  "domains": ["fixture.example.invalid"],
+  "permissions": ["net"],
+  "sources": [{ "key": "en", "name": "Example (network)", "lang": "en", "homeUrl": "https://fixture.example.invalid/" }]
+}

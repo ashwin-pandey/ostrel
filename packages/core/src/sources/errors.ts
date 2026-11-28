@@ -146,3 +146,64 @@ export class PkgNotFoundError extends Error {
     this.name = 'PkgNotFoundError';
   }
 }
+
+export class NoRunnerError extends Error {
+  readonly code = 'NO_RUNNER';
+  constructor() {
+    super('no source runner is configured: pass `runner` to createCore to run sources');
+    this.name = 'NoRunnerError';
+  }
+}
+
+export class SourceNotFoundError extends Error {
+  readonly code = 'SOURCE_NOT_FOUND';
+  constructor(id: number) {
+    super(`no source with id ${id}`);
+    this.name = 'SourceNotFoundError';
+  }
+}
+
+/** The source is disabled, revoked or not trusted. */
+export class SourceDisabledError extends Error {
+  readonly code = 'SOURCE_DISABLED';
+  constructor(message = 'this source is disabled or not trusted') {
+    super(message);
+    this.name = 'SourceDisabledError';
+  }
+}
+
+/** `getPages` is for manga sources and `getNovelChapter` for novel sources (amendments M3). */
+export class WrongContentTypeError extends Error {
+  readonly code = 'WRONG_CONTENT_TYPE';
+  constructor(method: string, contentType: string) {
+    super(`${method} is not available for a ${contentType} source`);
+    this.name = 'WrongContentTypeError';
+  }
+}
+
+/** A source call failed inside the sandbox or the gateway. Carries what the source logged during the call. */
+export class SourceError extends Error {
+  readonly code: string;
+  readonly causeName: string;
+  readonly logs: readonly string[];
+  constructor(message: string, opts: { code?: string; causeName?: string; logs?: readonly string[]; cause?: unknown } = {}) {
+    super(message, opts.cause === undefined ? undefined : { cause: opts.cause });
+    this.name = 'SourceError';
+    this.code = opts.code ?? 'SOURCE_ERROR';
+    this.causeName = opts.causeName ?? 'Error';
+    this.logs = opts.logs ?? [];
+  }
+}
+
+/** The source returned data that does not match the schema. `partial` holds the items that did validate. */
+export class SourceResultError extends Error {
+  readonly code = 'SOURCE_RESULT';
+  readonly partial: unknown[];
+  readonly dropped: number;
+  constructor(message: string, partial: unknown[] = [], dropped = 0) {
+    super(message);
+    this.name = 'SourceResultError';
+    this.partial = partial;
+    this.dropped = dropped;
+  }
+}

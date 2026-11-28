@@ -2,6 +2,7 @@ import {
   newQuickJSWASMModuleFromVariant,
   newVariant,
   RELEASE_SYNC,
+  type CustomizeVariantOptions,
   type QuickJSContext,
   type QuickJSDeferredPromise,
   type QuickJSHandle,
@@ -9,9 +10,21 @@ import {
   type QuickJSWASMModule,
 } from 'quickjs-emscripten';
 import { SandboxError, SandboxMemory, SandboxTimeout } from './errors';
+import { HTML_GUEST_PRELUDE } from './html-prelude';
 import { DEFAULT_LIMITS, MAX_RESULT_CHARS, SOURCE_METHODS, type HostApi, type Limits } from './types';
 
+export type WasmMemory = { readonly buffer: { readonly byteLength: number } };
+
+/** Creates the engine on the given bounded memory. The default loader, and the building block for custom ones (`wasmBinary` etc.). */
+export function loadQuickJS(memory: WasmMemory, extra: Omit<CustomizeVariantOptions, 'wasmMemory'> = {}): Promise<QuickJSWASMModule> {
+  return newQuickJSWASMModuleFromVariant(newVariant(RELEASE_SYNC, { ...extra, wasmMemory: memory as never }));
+}
+
 export interface SandboxOptions {
+  /** The sub-source to serve when the default export is a factory function; an object default export ignores it. */
+  sourceKey?: string;
+  /** Replaces the default engine loader; see `loadQuickJS`. A failure is a fatal SandboxError starting "sandbox unavailable:". */
+  loadModule?: (memory: WasmMemory) => Promise<QuickJSWASMModule>;
   /** The package's `index.js`: an ES module whose default export is a Source. */
   code: string;
   limits?: Partial<Limits>;
@@ -64,11 +77,15 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
   let disposed = false;
   let busy = false;
 
-  let memory: { readonly buffer: { readonly byteLength: number } } | undefined;
+  let memory: WasmMemory | undefined;
   const ensure = async (): Promise<QuickJSWASMModule> => {
     if (!mod) {
       memory = new WebAssembly.Memory({ initial: WASM_INITIAL_PAGES, maximum: wasmMemoryCapBytes(limits.memoryBytes) / WASM_PAGE });
-      mod = await newQuickJSWASMModuleFromVariant(newVariant(RELEASE_SYNC, { wasmMemory: memory as never }));
+      try {
+        mod = await (opts.loadModule ? opts.loadModule(memory) : loadQuickJS(memory));
+      } catch (e) {
+        throw new SandboxError(`sandbox unavailable: ${e instanceof Error ? e.message : String(e)}`, { fatal: true, cause: e });
+      }
     }
     return mod;
   };
@@ -130,6 +147,9 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
       ctx.setProp(ctx.global, '__src', def);
       def.dispose();
 
+      const keyH = ctx.newString(opts.sourceKey ?? '');
+      ctx.setProp(ctx.global, '__k', keyH);
+      keyH.dispose();
       const methodH = ctx.newString(method);
       const argsH = ctx.newString(JSON.stringify(args));
       ctx.setProp(ctx.global, '__m', methodH);
@@ -142,9 +162,11 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
         guest(() =>
           ctx.evalCode(
             `(async () => {
-              const fn = __src && __src[__m];
+              const src = typeof __src === 'function' ? __src(__k) : __src;
+              if (src === null || typeof src !== 'object') throw new Error('the package did not export a source');
+              const fn = src[__m];
               if (typeof fn !== 'function') throw new Error('source has no method ' + __m);
-              const r = await fn.apply(__src, JSON.parse(__a));
+              const r = await fn.apply(src, JSON.parse(__a));
               const s = r === undefined ? 'null' : JSON.stringify(r);
               if (s.length > ${MAX_RESULT_CHARS}) throw new Error('result too large');
               return s;
@@ -307,5 +329,14 @@ function installHost(
       throw new SandboxError(`failed to install host api: ${detail}`);
     }
     r.value.dispose();
+  }
+  if (host['html']?.['parse']) {
+    const wrapped = guest(() => ctx.evalCode(HTML_GUEST_PRELUDE, 'html.js'));
+    if (wrapped.error) {
+      const detail = JSON.stringify(ctx.dump(wrapped.error));
+      wrapped.error.dispose();
+      throw new SandboxError(`failed to install the html api: ${detail}`);
+    }
+    wrapped.value.dispose();
   }
 }

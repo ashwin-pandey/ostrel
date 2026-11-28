@@ -130,13 +130,18 @@ export function serveRepo(http: FakeHttp, baseUrl: string, repo: BuiltRepo): voi
   }
 }
 
-/** Bundles a TypeScript or JavaScript source into the package format: an IIFE that defines `__ostrel`. */
-export async function bundleSource(entryFile: string): Promise<string> {
+/**
+ * Bundles a TypeScript or JavaScript source for a package's `index.js`. The sandbox built in T1.5 loads `index.js` as an
+ * ES module and uses its default export, so tests use `format: 'esm'`; the default stays an IIFE that defines `__ostrel`
+ * (the format the first plan draft described).
+ */
+export async function bundleSource(entryFile: string, opts: { format?: 'iife' | 'esm' } = {}): Promise<string> {
+  const format = opts.format ?? 'iife';
   const out = await build({
     entryPoints: [entryFile],
     bundle: true,
-    format: 'iife',
-    globalName: '__ostrel',
+    format,
+    ...(format === 'iife' ? { globalName: '__ostrel' } : {}),
     target: 'es2020',
     write: false,
     logLevel: 'silent',

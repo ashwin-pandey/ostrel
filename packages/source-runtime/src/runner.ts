@@ -19,6 +19,8 @@ export interface RunnerOptions {
 
 export interface CallRequest {
   code: string;
+  /** Which sub-source to serve when the package's default export is a factory function (manifest `sources[].key`). */
+  sourceKey?: string;
   method: string;
   args: unknown[];
   /** Runs on the calling thread; the worker only holds proxies for these functions. */
@@ -117,7 +119,7 @@ export function createRunner(spawn: () => WorkerLike, opts: RunnerOptions = {}):
 
     const hostSpec: Record<string, string[]> = {};
     for (const [ns, fns] of Object.entries(req.host)) hostSpec[ns] = Object.keys(fns);
-    const msg: ToWorker = { t: 'run', id: call.id, code: req.code, method: req.method, args: req.args, limits: req.limits, hostSpec };
+    const msg: ToWorker = { t: 'run', id: call.id, code: req.code, ...(req.sourceKey === undefined ? {} : { sourceKey: req.sourceKey }), method: req.method, args: req.args, limits: req.limits, hostSpec };
     try {
       s.worker.postMessage(msg);
     } catch (e) {
