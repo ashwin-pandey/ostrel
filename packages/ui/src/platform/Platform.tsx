@@ -28,6 +28,8 @@ export interface Platform {
   pickFile(): Promise<PickedFile | null>;
   /** Turns an app-relative file path (from the image service) into a URL an image can show: `Capacitor.convertFileSrc` on device. */
   fileUrl(path: string): string;
+  /** Opens an https address in the system browser (never inside the app's own web view). */
+  openUrl(url: string): Promise<void>;
 }
 
 /** A platform with nothing available: used when no provider is mounted. */
@@ -40,6 +42,9 @@ export const noPlatform: Platform = {
   },
   pickFile: async () => null,
   fileUrl: (path) => path,
+  openUrl: async (url) => {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  },
 };
 
 const PlatformContext = createContext<Platform>(noPlatform);

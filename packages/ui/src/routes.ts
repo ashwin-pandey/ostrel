@@ -29,5 +29,8 @@ export const moreRoutes = {
   categories: '/more/categories',
 } as const;
 
-/** A series' own screen (built in the detail task). */
-export const mangaRoutes = { detail: (id: number) => `/manga/${id}` } as const;
+/** A series' own screen, and the reader for one of its chapters (the reader screen is built in the reader task). */
+export const mangaRoutes = {
+  detail: (id: number) => `/manga/${id}`,
+  read: (mangaId: number, chapterId: number) => `/manga/${mangaId}/read/${chapterId}`,
+} as const;
