@@ -1,10 +1,12 @@
-import { runDbPortContract } from '@ostrel/core/testing/contracts';
-import type { DbPort } from '@ostrel/core';
+import { runDbPortContract, runFilePortContract } from '@ostrel/core/testing/contracts';
+import type { DbPort, FilePort } from '@ostrel/core';
 import { createTestRunner, type TestResult } from './test-runner';
 
 export type SelfTestOptions = {
   /** Returns a fresh, empty database for every test. */
   makeDb: () => Promise<DbPort>;
+  /** Returns a fresh, empty file store for every test. Omitted: the file suite is skipped. */
+  makeFiles?: () => Promise<FilePort>;
 };
 
 /**
@@ -14,6 +16,7 @@ export type SelfTestOptions = {
 export async function runSelfTest(options: SelfTestOptions): Promise<TestResult[]> {
   const { api, run } = createTestRunner();
   runDbPortContract(options.makeDb, api);
+  if (options.makeFiles) runFilePortContract(options.makeFiles, api);
   return run();
 }
 

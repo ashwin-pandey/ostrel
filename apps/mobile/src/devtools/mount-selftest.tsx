@@ -3,6 +3,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createIosDb } from '../adapters/db';
+import { createIosFiles } from '../adapters/files';
 import { runSelfTest, summarize } from './self-test';
 import type { TestResult } from './test-runner';
 
@@ -15,13 +16,21 @@ async function execute(): Promise<TestResult[]> {
   await Filesystem.deleteFile({ path: RESULT_PATH, directory: Directory.Library }).catch(() => undefined);
   const runId = Date.now();
   const names: string[] = [];
+  const fileDirs: string[] = [];
   const results = await runSelfTest({
     makeDb: () => {
       const name = `selftest-${runId}-${names.length}`;
       names.push(name);
       return createIosDb({ name });
     },
+    // Real Filesystem and Device plugin, one folder per test below the self-test directory; removed below.
+    makeFiles: async () => {
+      const subdir = `selftest/files-${runId}-${fileDirs.length}`;
+      fileDirs.push(subdir);
+      return createIosFiles({ subdir });
+    },
   });
+  for (const dir of fileDirs) await Filesystem.rmdir({ path: `Application Support/ostrel/${dir}`, directory: Directory.Library, recursive: true }).catch(() => undefined);
   for (const database of names) {
     await CapacitorSQLite.closeConnection({ database, readonly: false }).catch(() => undefined);
     await CapacitorSQLite.deleteDatabase({ database, readonly: false }).catch(() => undefined);
