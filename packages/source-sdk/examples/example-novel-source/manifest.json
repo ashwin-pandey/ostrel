@@ -1,0 +1,11 @@
+{
+  "id": "com.example.mynovelsource",
+  "name": "Example Novels",
+  "version": 1,
+  "sdk": 1,
+  "contentType": "novel",
+  "contentWarning": "safe",
+  "domains": ["example.invalid"],
+  "permissions": ["net"],
+  "sources": [{ "key": "en", "name": "Example Novels", "lang": "en", "homeUrl": "https://example.invalid/" }]
+}

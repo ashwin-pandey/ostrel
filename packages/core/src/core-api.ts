@@ -1,8 +1,8 @@
 // THE FROZEN CORE API (task T0.6). Every UI and every adapter codes against this file.
 // Changing it needs an "interface-change" commit logged in docs/status/INTERFACE_CHANGES.md and merged by the
 // integration owner first. Ids are numeric row ids everywhere (see amendments, section C).
-// Not frozen here: downloads and the updates feed (Phase 4).
-import type { ContentWarning, FilterDef, FilterValues, MangaStatus, Permission, ReadingMode, SChapter, SManga, Page, SubSource } from '@ostrel/shared';
+// Not frozen here: downloads and the updates feed (Phase 4). Anime is reserved (contentType 'anime') and not built.
+import type { ContentType, ContentWarning, FilterDef, FilterValues, MangaStatus, NovelChapterContent, Permission, ReadingMode, SChapter, SManga, Page, SubSource } from '@ostrel/shared';
 import type { Repo, SourcePkg } from './model';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -47,6 +47,7 @@ export type SourceInfo = {
   homeUrl: string | null;
   message: string | null;
   pinned: boolean;
+  contentType: ContentType;
   contentWarning: ContentWarning;
   enabled: boolean;
 };
@@ -55,6 +56,7 @@ export type AvailablePackage = {
   pkgId: string;
   name: string;
   version: number;
+  contentType: ContentType;
   contentWarning: ContentWarning;
   domains: string[];
   sources: SubSource[];
@@ -68,6 +70,7 @@ export type InstallPlan = {
   pkgId: string;
   name: string;
   version: number;
+  contentType: ContentType;
   contentWarning: ContentWarning;
   domains: string[];
   permissions: Permission[];
@@ -120,15 +123,17 @@ export interface SourceService {
   getMangaUpdate(sourceId: number, manga: SManga, opts: { details: boolean; chapters: boolean }): Promise<{ manga: SManga; chapters: SChapter[] }>;
 }
 
-export type SourceMethod = 'getPopular' | 'getLatest' | 'search' | 'getFilters' | 'getMangaDetails' | 'getChapters' | 'getPages' | 'settings';
+export type SourceMethod = 'getPopular' | 'getLatest' | 'search' | 'getFilters' | 'getMangaDetails' | 'getChapters' | 'getPages' | 'getNovelChapter' | 'settings';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Library, browsing and reading (Phase 3)
 // ---------------------------------------------------------------------------------------------------------------
 
+/** A library title: a manga or a novel (see `contentType`). The name is kept from the first design. */
 export type Manga = {
   id: number;
   sourceId: number;
+  contentType: ContentType;
   remoteKey: string;
   title: string;
   coverUrl: string | null;
@@ -170,6 +175,8 @@ export type LibraryQuery = {
   direction: 'asc' | 'desc';
   search?: string;
   hideNsfw?: boolean;
+  /** Show only manga or only novels; omitted shows both. */
+  contentType?: ContentType;
 };
 
 export type LibraryItem = Manga & { unreadCount: number; downloadedCount: number; lastReadAt: number | null };
@@ -213,10 +220,16 @@ export interface MangaService {
 }
 
 export interface ChapterService {
+  /** Manga chapters only: image pages. Throws WrongContentTypeError for a novel. */
   pages(chapterId: number): Promise<Page[]>;
+  /** Novel chapters only: structured text blocks. Throws WrongContentTypeError for a manga. */
+  novelContent(chapterId: number): Promise<NovelChapterContent>;
   setRead(chapterIds: number[], read: boolean): Promise<void>;
   setBookmark(chapterIds: number[], bookmark: boolean): Promise<void>;
-  /** Marks the chapter read when page >= totalPages - 1. */
+  /**
+   * Marks the chapter read when page >= totalPages - 1. For novels, `page` is the block index at the top of the
+   * screen and `totalPages` is the number of blocks.
+   */
   saveProgress(chapterId: number, page: number, totalPages: number): Promise<void>;
 }
 
@@ -258,12 +271,22 @@ export interface ImageService {
 
 export type ReaderDefaults = { mode: ReadingMode; showPageNumber: boolean; keepAwake: boolean; cropBorders: boolean; doubleTapZoom: boolean };
 
+export type NovelReaderDefaults = {
+  fontSize: number;
+  lineHeight: number;
+  fontFamily: 'serif' | 'sans' | 'mono';
+  theme: 'light' | 'sepia' | 'dark' | 'black';
+  margin: number;
+  align: 'left' | 'justify';
+};
+
 export type SettingsMap = {
   hideNsfw: boolean;
   incognito: boolean;
   incognitoSavesProgress: boolean;
   libraryGridColumns: number;
   readerDefaults: ReaderDefaults;
+  novelReaderDefaults: NovelReaderDefaults;
   /** Owner toggle: show the install-status screen (sideloaded builds only; off by default). */
   installStatusVisible: boolean;
 };
@@ -318,7 +341,7 @@ export const CORE_API_SURFACE = {
   library: ['upsertFromSource', 'setInLibrary', 'list'],
   categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
   manga: ['get', 'refresh', 'setReadingMode'],
-  chapters: ['pages', 'setRead', 'setBookmark', 'saveProgress'],
+  chapters: ['pages', 'novelContent', 'setRead', 'setBookmark', 'saveProgress'],
   history: ['record', 'list', 'remove', 'clear'],
   images: ['load', 'prefetch', 'clear', 'usage'],
   settings: ['get', 'set', 'subscribe'],

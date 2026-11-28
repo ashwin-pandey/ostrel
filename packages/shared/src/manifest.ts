@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  ContentTypeSchema,
   ContentWarningSchema,
   DomainListSchema,
   PackageIdSchema,
@@ -16,6 +17,8 @@ export const ManifestSchema = z
     version: PositiveIntSchema,
     sdk: PositiveIntSchema,
     contentWarning: ContentWarningSchema,
+    /** What the source provides; defaults to manga when omitted. Must match between index and manifest. */
+    contentType: ContentTypeSchema.default('manga'),
     domains: DomainListSchema,
     permissions: z.array(PermissionSchema).max(4),
     sources: SubSourceListSchema,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCore } from './core';
-import { CORE_API_SURFACE, NotImplementedError, createStubCore, type Core } from './core-api';
+import { CORE_API_SURFACE, NotImplementedError, createStubCore, type Core, type LibraryQuery, type Manga, type SettingsMap } from './core-api';
 import { createFakePorts } from './testing/fakes';
 
 describe('frozen Core API surface', () => {
@@ -12,7 +12,7 @@ describe('frozen Core API surface', () => {
       library: ['upsertFromSource', 'setInLibrary', 'list'],
       categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
       manga: ['get', 'refresh', 'setReadingMode'],
-      chapters: ['pages', 'setRead', 'setBookmark', 'saveProgress'],
+      chapters: ['pages', 'novelContent', 'setRead', 'setBookmark', 'saveProgress'],
       history: ['record', 'list', 'remove', 'clear'],
       images: ['load', 'prefetch', 'clear', 'usage'],
       settings: ['get', 'set', 'subscribe'],
@@ -47,5 +47,21 @@ describe('createCore returns the full Core shape', () => {
     expect(await core.repos.list()).toEqual([]);
     expect(await core.sources.list()).toEqual([]);
     expect(() => core.history.clear()).toThrow(NotImplementedError);
+  });
+});
+
+describe('novel support in the frozen API (compile-time and runtime shape)', () => {
+  it('library queries can filter by content type and titles carry one', () => {
+    const q: LibraryQuery = { filters: {}, sort: 'alpha', direction: 'asc', contentType: 'novel' };
+    expect(q.contentType).toBe('novel');
+    const title: Pick<Manga, 'contentType'> = { contentType: 'manga' };
+    expect(title.contentType).toBe('manga');
+  });
+  it('the stub throws for the new novelContent method too', () => {
+    expect(() => createStubCore().chapters.novelContent(1)).toThrow('core.chapters.novelContent');
+  });
+  it('settings have novel reader defaults', () => {
+    const d: SettingsMap['novelReaderDefaults'] = { fontSize: 18, lineHeight: 1.6, fontFamily: 'serif', theme: 'sepia', margin: 16, align: 'left' };
+    expect(d.theme).toBe('sepia');
   });
 });
