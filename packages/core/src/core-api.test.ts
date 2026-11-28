@@ -14,7 +14,7 @@ describe('frozen Core API surface', () => {
       manga: ['get', 'refresh', 'setReadingMode', 'url'],
       chapters: ['pages', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
       history: ['record', 'list', 'remove', 'clear'],
-      images: ['load', 'prefetch', 'clear', 'usage'],
+      images: ['load', 'prefetch', 'pin', 'clear', 'usage'],
       settings: ['get', 'set', 'subscribe'],
       backup: ['export', 'restore'],
     });
