@@ -2,14 +2,17 @@ import { render, type RenderResult } from '@testing-library/react';
 import { createStubCore, type AvailablePackage, type Core, type CoreOverrides, type InstallPlan, type Repo, type RepoPreview, type SourceInfo, type SourcePkg, type UpdatePlan } from '@ostrel/core';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
+import { noPlatform, PlatformProvider, type InstallStatusInfo, type Platform } from '../platform/Platform';
 import { CoreProvider } from '../shell/CoreProvider';
 
 /** Renders a screen with a stub Core (only the methods given in `overrides` work) inside a memory router. */
-export function renderWithCore(ui: ReactElement, opts: { core?: Core; overrides?: CoreOverrides; path?: string } = {}): RenderResult & { core: Core } {
+export function renderWithCore(ui: ReactElement, opts: { core?: Core; overrides?: CoreOverrides; path?: string; platform?: Partial<Platform> } = {}): RenderResult & { core: Core } {
   const core = opts.core ?? createStubCore(opts.overrides);
   const result = render(
     <MemoryRouter initialEntries={[opts.path ?? '/']}>
-      <CoreProvider core={core}>{ui}</CoreProvider>
+      <CoreProvider core={core}>
+        <PlatformProvider platform={{ ...noPlatform, ...opts.platform }}>{ui}</PlatformProvider>
+      </CoreProvider>
     </MemoryRouter>,
   );
   return { core, ...result };
@@ -125,5 +128,16 @@ export const sourceInfo = (o: Partial<SourceInfo> = {}): SourceInfo => ({
   contentType: 'manga',
   contentWarning: 'safe',
   enabled: true,
+  ...o,
+});
+
+export const MS_HOUR = 3_600_000;
+
+export const installInfo = (o: Partial<InstallStatusInfo> = {}): InstallStatusInfo => ({
+  level: 'ok',
+  remainingMs: 3 * 24 * MS_HOUR,
+  installedAt: Date.UTC(2026, 10, 22, 20, 10),
+  expiresAt: Date.UTC(2026, 10, 29, 20, 10),
+  method: 'profile',
   ...o,
 });

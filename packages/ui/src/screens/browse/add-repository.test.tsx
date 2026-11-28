@@ -98,6 +98,20 @@ describe('AddRepository', () => {
   });
 });
 
+describe('AddRepository default', () => {
+  it('opens empty and fetches nothing when no address was handed over (the prefill from a restored backup is tested with Backup)', async () => {
+    const preview = vi.fn();
+    renderWithCore(
+      <Routes>
+        <Route path="/browse/repositories/add" element={<AddRepository />} />
+      </Routes>,
+      { path: '/browse/repositories/add', overrides: { repos: { preview } } },
+    );
+    expect(field().value).toBe('');
+    expect(preview).not.toHaveBeenCalled();
+  });
+});
+
 describe('RepoPreview', () => {
   const noop = () => undefined;
 

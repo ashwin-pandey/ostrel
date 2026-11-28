@@ -16,3 +16,12 @@ export const browseRoutes = {
   add: '/browse/repositories/add',
   repo: (id: number) => `/browse/repositories/${id}`,
 } as const;
+
+/** The More tab and what hangs off it. */
+export const moreRoutes = {
+  root: '/more',
+  backup: '/more/backup',
+  advanced: '/more/advanced',
+  installStatus: '/more/advanced/install-status',
+  about: '/more/about',
+} as const;
