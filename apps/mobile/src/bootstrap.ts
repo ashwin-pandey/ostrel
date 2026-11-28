@@ -1,5 +1,6 @@
 import { createCore, type Core, type Ports } from '@ostrel/core';
 import type { Runner } from '@ostrel/source-runtime';
+import { createErrorLog, instrumentCore } from './diagnostics';
 import { createResilientRunner, type ResilientRunner } from './lifecycle';
 
 /** iOS keeps memory tight: at most two sandbox workers and two source calls at once (amendments K). */
@@ -30,7 +31,7 @@ export function createBootstrap(deps: BootstrapDeps): Bootstrap {
         try {
           const core = await createCore(ports, { runner: r, maxConcurrentCalls: IOS_MAX_WORKERS });
           runner = r;
-          return core;
+          return instrumentCore(core, createErrorLog(ports.files, () => ports.clock.now()));
         } catch (e) {
           r.dispose();
           throw e;
