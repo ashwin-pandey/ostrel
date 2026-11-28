@@ -24,9 +24,11 @@
     "./testing/fixtures": "./src/testing/fixtures.ts",
     "./testing/fixture-server": "./src/testing/fixture-server.ts",
     "./testing/contracts/test-api": "./src/testing/contracts/test-api.ts",
-    "./testing/contracts": "./src/testing/contracts/index.ts"
+    "./testing/contracts": "./src/testing/contracts/index.ts",
+    "./testing/node-runner": "./src/testing/node-runner.ts"
   },
   "devDependencies": {
+    "@ostrel/source-sdk": "workspace:*",
     "@types/sql.js": "1.16.1",
     "esbuild": "0.28.2",
     "sql.js": "1.17.0"

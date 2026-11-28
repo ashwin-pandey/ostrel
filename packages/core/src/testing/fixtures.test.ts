@@ -204,3 +204,12 @@ describe('fixture server', () => {
     }
   });
 });
+
+describe('bundleSource esm', () => {
+  it('format esm keeps the default export as an ES module export', async () => {
+    const entry = fileURLToPath(new URL('./testdata/tiny-source.ts', import.meta.url));
+    const code = await bundleSource(entry, { format: 'esm' });
+    expect(code).toMatch(/export\s*\{[^}]*as default/);
+    expect(code).not.toContain('__ostrel');
+  });
+});
