@@ -1,0 +1,269 @@
+import {
+  newQuickJSWASMModule,
+  type QuickJSContext,
+  type QuickJSDeferredPromise,
+  type QuickJSHandle,
+  type QuickJSRuntime,
+  type QuickJSWASMModule,
+} from 'quickjs-emscripten';
+import { SandboxError, SandboxMemory, SandboxTimeout } from './errors';
+import { DEFAULT_LIMITS, MAX_RESULT_CHARS, SOURCE_METHODS, type HostApi, type Limits } from './types';
+
+export interface SandboxOptions {
+  /** The package's `index.js`: an ES module whose default export is a Source. */
+  code: string;
+  limits?: Partial<Limits>;
+  host: HostApi;
+  /** Aborted when the call ends early (timeout, dispose); passed to host functions. */
+  signal?: { aborted: boolean; addEventListener(type: 'abort', listener: () => void): void };
+}
+
+export interface Sandbox {
+  call(method: string, args: unknown[]): Promise<unknown>;
+  /** True once a fatal fault (host RangeError, WASM trap) discarded the WASM module. */
+  readonly broken: boolean;
+  dispose(): void;
+}
+
+class FatalFault extends Error {}
+
+const isFatalHostError = (e: unknown): boolean =>
+  e instanceof RangeError || (e instanceof Error && (e.name === 'RuntimeError' || /unreachable|memory access out of bounds|call stack size exceeded/i.test(e.message)));
+
+// Stateless contexts: each call gets a fresh runtime and context, so no global survives a call.
+// The WASM module itself is initialised lazily (ensure) and reused for sequential calls of one
+// sandbox; it is never shared between sandboxes, so concurrent calls never share a module.
+export function createSandbox(opts: SandboxOptions): Sandbox {
+  const limits: Limits = { ...DEFAULT_LIMITS, ...opts.limits };
+  if (limits.stackBytes > 256 * 1024) throw new SandboxError('stackBytes must be 256 KB or lower');
+
+  let mod: QuickJSWASMModule | undefined;
+  let broken = false;
+  let disposed = false;
+  let busy = false;
+
+  const ensure = async (): Promise<QuickJSWASMModule> => (mod ??= await newQuickJSWASMModule());
+
+  const discard = () => {
+    broken = true;
+    mod = undefined;
+  };
+
+  async function run(method: string, args: unknown[]): Promise<unknown> {
+    const quickjs = await ensure();
+    const rt = quickjs.newRuntime();
+    rt.setMemoryLimit(limits.memoryBytes);
+    rt.setMaxStackSize(limits.stackBytes);
+
+    // The QuickJS heap limit undercounts incrementally allocated arrays in this build (measured: 1.2 GB used
+    // under a 16 MB limit), so the interrupt handler also watches how far the WASM heap has grown.
+    const wasmHeap = () => (quickjs as unknown as { module: { HEAPU8: { byteLength: number } } }).module.HEAPU8.byteLength;
+    const heapBase = wasmHeap();
+    const heapGrowth = () => wasmHeap() - heapBase;
+    let cpuUsed = 0;
+    let segmentStart = 0;
+    let interruptedFor: 'timeout' | 'memory' | undefined;
+    rt.setInterruptHandler(() => {
+      if (heapGrowth() > limits.memoryBytes * 2) {
+        interruptedFor = 'memory';
+        return true;
+      }
+      if (cpuUsed + (Date.now() - segmentStart) > limits.cpuMs) {
+        interruptedFor = 'timeout';
+        return true;
+      }
+      return false;
+    });
+    // Time only the stretches in which guest code runs.
+    const guest = <T>(fn: () => T): T => {
+      segmentStart = Date.now();
+      try {
+        return fn();
+      } finally {
+        cpuUsed += Date.now() - segmentStart;
+        segmentStart = Date.now();
+      }
+    };
+
+    const ctx = rt.newContext();
+    const pending: QuickJSDeferredPromise[] = [];
+    let fatalErr: unknown;
+    let ended = false;
+    let clean = false;
+    try {
+      installHost(ctx, opts.host, guest, rt, pending, opts.signal, (e) => (fatalErr ??= e), () => ended);
+
+      const mod = guest(() => ctx.evalCode(opts.code, 'index.js', { type: 'module' }));
+      const exports = unwrap(ctx, mod, () => interruptedFor, () => heapGrowth() >= limits.memoryBytes);
+      const def = ctx.getProp(exports, 'default');
+      exports.dispose();
+      ctx.setProp(ctx.global, '__src', def);
+      def.dispose();
+
+      const methodH = ctx.newString(method);
+      const argsH = ctx.newString(JSON.stringify(args));
+      ctx.setProp(ctx.global, '__m', methodH);
+      ctx.setProp(ctx.global, '__a', argsH);
+      methodH.dispose();
+      argsH.dispose();
+
+      const promiseH = unwrap(
+        ctx,
+        guest(() =>
+          ctx.evalCode(
+            `(async () => {
+              const fn = __src && __src[__m];
+              if (typeof fn !== 'function') throw new Error('source has no method ' + __m);
+              const r = await fn.apply(__src, JSON.parse(__a));
+              const s = r === undefined ? 'null' : JSON.stringify(r);
+              if (s.length > ${MAX_RESULT_CHARS}) throw new Error('result too large');
+              return s;
+            })()`,
+            'call.js',
+          ),
+        ),
+        () => interruptedFor,
+        () => heapGrowth() >= limits.memoryBytes,
+      );
+
+      const settled = ctx.resolvePromise(promiseH);
+      promiseH.dispose();
+      runJobs(guest, rt);
+      const result = await settled;
+      if (fatalErr !== undefined) throw new FatalFault(fatalErr instanceof Error ? fatalErr.message : String(fatalErr));
+      const valueH = unwrap(ctx, result, () => interruptedFor, () => heapGrowth() >= limits.memoryBytes);
+      const json = ctx.getString(valueH);
+      valueH.dispose();
+      // Let queued jobs finish so the runtime can be freed without leaked objects.
+      for (let i = 0; i < 100 && runJobs(guest, rt) > 0; i++) {
+        /* drain */
+      }
+      clean = true;
+      return JSON.parse(json) as unknown;
+    } finally {
+      ended = true;
+      if (clean) {
+        for (const p of pending) if (p.alive) p.dispose();
+        ctx.dispose();
+        rt.dispose();
+      } else {
+        // After any failure the runtime may still hold live objects, and freeing it would trip a
+        // QuickJS assertion that aborts the whole WASM module. Drop the module instead (it is
+        // garbage collected) and initialise a new one on the next call.
+        mod = undefined;
+      }
+    }
+  }
+
+  return {
+    get broken() {
+      return broken;
+    },
+    async call(method, args) {
+      if (disposed) throw new SandboxError('sandbox is disposed');
+      if (broken) throw new SandboxError('sandbox was discarded after a fatal fault', { fatal: true });
+      if (busy) throw new SandboxError('sandbox is busy: one concurrent call per sandbox');
+      if (!(SOURCE_METHODS as readonly string[]).includes(method)) throw new SandboxError(`not a source method: ${method}`);
+      busy = true;
+      try {
+        return await run(method, args);
+      } catch (e) {
+        if (e instanceof SandboxError) throw e;
+        if (e instanceof FatalFault || isFatalHostError(e)) {
+          discard();
+          throw new SandboxError(`fatal fault in the sandbox: ${e instanceof Error ? e.message : String(e)}`, { fatal: true, cause: e });
+        }
+        throw new SandboxError(e instanceof Error ? e.message : String(e), { cause: e });
+      } finally {
+        busy = false;
+      }
+    },
+    dispose() {
+      disposed = true;
+      mod = undefined;
+    },
+  };
+}
+
+/** Runs queued promise jobs; returns how many ran. A job that throws is counted as zero (the error is dropped). */
+function runJobs(guest: <T>(fn: () => T) => T, rt: QuickJSRuntime): number {
+  const r = guest(() => rt.executePendingJobs());
+  if (r.error) {
+    r.error.dispose();
+    return 0;
+  }
+  return r.value;
+}
+
+type Result = { value: QuickJSHandle; error?: undefined } | { error: QuickJSHandle; value?: undefined };
+
+/** Returns the value handle, or throws the guest error mapped to the right class. */
+function unwrap(ctx: QuickJSContext, result: Result, interrupted: () => 'timeout' | 'memory' | undefined, heapIsFull: () => boolean): QuickJSHandle {
+  if (result.error === undefined) return result.value;
+  const err = ctx.dump(result.error) as { name?: string; message?: string } | string;
+  result.error.dispose();
+  const message = typeof err === 'string' ? err : `${err?.name ?? 'Error'}: ${err?.message ?? ''}`;
+  const why = interrupted();
+  if (why === 'memory' || /out of memory|string too long/i.test(message)) throw new SandboxMemory();
+  if (why === 'timeout' || /interrupted/i.test(message)) {
+    // A heap that fills slowly makes the allocator thrash, so the CPU budget can run out first.
+    if (heapIsFull()) throw new SandboxMemory();
+    throw new SandboxTimeout('source call exceeded its CPU budget');
+  }
+  throw new SandboxError(typeof err === 'string' ? err : (err?.message ?? message));
+}
+
+/** Exposes `{ ns: { fn(...) -> Promise } }` as globals; arguments and results cross as JSON. */
+function installHost(
+  ctx: QuickJSContext,
+  host: HostApi,
+  guest: <T>(fn: () => T) => T,
+  rt: QuickJSRuntime,
+  pending: QuickJSDeferredPromise[],
+  signal: SandboxOptions['signal'],
+  onFatal: (e: unknown) => void,
+  isEnded: () => boolean,
+): void {
+  const abort = signal ?? { aborted: false, addEventListener: () => undefined };
+  const rawNames: string[] = [];
+  let prelude = '';
+  for (const [ns, fns] of Object.entries(host)) {
+    prelude += `globalThis[${JSON.stringify(ns)}] = {};\n`;
+    for (const [fn, impl] of Object.entries(fns)) {
+      const raw = `__h${rawNames.length}`;
+      rawNames.push(raw);
+      const rawFn = ctx.newFunction(raw, (argsH) => {
+        const deferred = ctx.newPromise();
+        pending.push(deferred);
+        const settle = (finish: () => void) => {
+          if (isEnded() || !deferred.alive) return;
+          finish();
+          runJobs(guest, rt);
+        };
+        (async () => impl({ signal: abort }, ...(JSON.parse(ctx.getString(argsH)) as unknown[])))().then(
+          (v) => settle(() => deferred.resolve(ctx.newString(JSON.stringify(v === undefined ? null : v)))),
+          (e: unknown) => {
+            if (isFatalHostError(e)) onFatal(e);
+            settle(() => deferred.reject(ctx.newString(e instanceof Error ? e.message : String(e))));
+          },
+        );
+        return deferred.handle;
+      });
+      ctx.setProp(ctx.global, raw, rawFn);
+      rawFn.dispose();
+      prelude +=
+        `globalThis[${JSON.stringify(ns)}][${JSON.stringify(fn)}] = ((raw) => (...a) => raw(JSON.stringify(a))` +
+        `.then(JSON.parse, (m) => { throw new Error(typeof m === 'string' ? m : 'host error'); }))(globalThis.${raw});\n`;
+    }
+  }
+  if (prelude) {
+    prelude += rawNames.map((n) => `delete globalThis.${n};`).join('\n');
+    const r = guest(() => ctx.evalCode(prelude, 'host.js'));
+    if (r.error) {
+      const detail = JSON.stringify(ctx.dump(r.error));
+      r.error.dispose();
+      throw new SandboxError(`failed to install host api: ${detail}`);
+    }
+    r.value.dispose();
+  }
+}
