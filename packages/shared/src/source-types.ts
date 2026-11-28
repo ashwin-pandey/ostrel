@@ -105,3 +105,42 @@ export type SettingDef = z.infer<typeof SettingDefSchema>;
 export const READING_MODES = ['paged-ltr', 'paged-rtl', 'vertical', 'webtoon'] as const;
 export type ReadingMode = (typeof READING_MODES)[number];
 export const ReadingModeSchema = z.enum(READING_MODES);
+
+// ---- content types and novels ------------------------------------------------------------------------------------
+
+/** What a source provides. 'anime' is reserved: the schema knows it, the installer rejects it until it is built. */
+export const CONTENT_TYPES = ['manga', 'novel', 'anime'] as const;
+export type ContentType = (typeof CONTENT_TYPES)[number];
+export const ContentTypeSchema = z.enum(CONTENT_TYPES);
+
+export const SUPPORTED_CONTENT_TYPES = ['manga', 'novel'] as const satisfies readonly ContentType[];
+export type SupportedContentType = (typeof SUPPORTED_CONTENT_TYPES)[number];
+export const isSupportedContentType = (t: ContentType): t is SupportedContentType => (SUPPORTED_CONTENT_TYPES as readonly string[]).includes(t);
+
+/**
+ * A novel chapter as structured text, never HTML: the source turns the page into these blocks (it has the host's
+ * html parser for that), so nothing from the network is ever rendered as markup.
+ */
+export const NovelSpanSchema = z.object({
+  text: z.string().min(1).max(20000),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+});
+export type NovelSpan = z.infer<typeof NovelSpanSchema>;
+
+const SpansSchema = z.array(NovelSpanSchema).min(1).max(200);
+
+export const NovelBlockSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('p'), spans: SpansSchema }),
+  z.object({ type: z.literal('h'), level: z.union([z.literal(1), z.literal(2), z.literal(3)]), spans: SpansSchema }),
+  z.object({ type: z.literal('quote'), spans: SpansSchema }),
+  z.object({ type: z.literal('img'), url: HttpsUrlSchema, alt: z.string().max(500).optional() }),
+  z.object({ type: z.literal('hr') }),
+]);
+export type NovelBlock = z.infer<typeof NovelBlockSchema>;
+
+export const NovelChapterContentSchema = z.object({
+  title: z.string().max(500).optional(),
+  blocks: z.array(NovelBlockSchema).max(5000),
+});
+export type NovelChapterContent = z.infer<typeof NovelChapterContentSchema>;

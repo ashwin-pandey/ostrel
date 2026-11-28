@@ -2,6 +2,7 @@ import { Gunzip } from 'fflate';
 import { z } from 'zod';
 import { base64ToBytes, fingerprint, isBase64 } from './fingerprint';
 import {
+  ContentTypeSchema,
   ContentWarningSchema,
   DomainListSchema,
   PackageIdSchema,
@@ -36,6 +37,8 @@ export const IndexSourceSchema = z.object({
   icon: z.string().min(1).max(512).optional(),
   domains: DomainListSchema,
   contentWarning: ContentWarningSchema,
+  /** What the source provides; defaults to manga when omitted. Must match between index and manifest. */
+  contentType: ContentTypeSchema.default('manga'),
   /** base64 ed25519 signature over the signed message (see amendments, section B). Exactly 64 bytes. */
   signature: Base64Schema.refine((s) => base64ToBytes(s).length === 64, 'signature must be 64 bytes'),
   sources: SubSourceListSchema,

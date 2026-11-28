@@ -1,4 +1,4 @@
-import type { FilterDef, FilterValues, MangaPage, Page, SChapter, SManga, SettingDef, Source } from '../../src/index';
+import type { FilterDef, FilterValues, MangaPage, MangaSource, Page, SChapter, SManga, SettingDef } from '../../src/index';
 
 // A self-contained example source: it returns fixed data for example.invalid so
 // the SDK, the manifest schema and the host can be tested without any network.
@@ -17,7 +17,7 @@ function paged(items: SManga[], page: number): MangaPage {
   return { items: items.slice(start, start + PAGE_SIZE), hasNext: start + PAGE_SIZE < items.length };
 }
 
-const source: Source = {
+const source: MangaSource = {
   async getPopular(page: number): Promise<MangaPage> {
     return paged(CATALOGUE, page);
   },
