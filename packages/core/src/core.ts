@@ -8,6 +8,7 @@ import type { Ports } from './ports';
 import { createSettingsService } from './settings/settings-service';
 import { createRepoManager } from './sources/repo-manager';
 import { createSourceInstaller, recoverInstalls, type InstallerOptions } from './sources/installer';
+import { createUpdateChecker } from './sources/update-checker';
 
 export type { Core } from './core-api';
 
@@ -24,9 +25,10 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   await recoverInstalls(ports);
   // Services not built yet come from the stub and throw NotImplementedError until their task replaces them.
   const settings = createSettingsService(ports);
+  const repos = createRepoManager(ports);
   return createStubCore({
-    repos: createRepoManager(ports),
-    sources: createSourceInstaller(ports, options),
+    repos,
+    sources: { ...createSourceInstaller(ports, options), ...createUpdateChecker(ports, repos) },
     library: createLibraryService(ports, { settings }),
     categories: createCategoryService(ports),
     settings,
