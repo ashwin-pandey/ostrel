@@ -247,6 +247,8 @@ export type HistoryItem = {
   id: number;
   chapterId: number;
   mangaId: number;
+  /** The source the series belongs to; needed to load `coverUrl` through the image service. */
+  sourceId: number;
   mangaTitle: string;
   chapterName: string;
   coverUrl: string | null;
