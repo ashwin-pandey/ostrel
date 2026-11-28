@@ -5,6 +5,7 @@ import { createCore } from '../core';
 import { createFakePorts } from '../testing/fakes';
 import { createCategoryService } from './categories';
 import { createLibraryService } from './library-service';
+import { createSettingsService } from '../settings/settings-service';
 
 const KEY = 'a'.repeat(64);
 const Q = (over: Partial<LibraryQuery> = {}): LibraryQuery => ({ filters: {}, sort: 'alpha', direction: 'asc', ...over });
@@ -386,5 +387,35 @@ describe('LibraryService.list', () => {
     const ms = performance.now() - t0;
     expect(items.length).toBe(2000);
     expect(ms).toBeLessThan(100);
+  });
+});
+
+describe('LibraryService.list and the hideNsfw setting', () => {
+  async function withSettings() {
+    const env = await setup();
+    const settings = createSettingsService(env.ports);
+    const library = createLibraryService(env.ports, { settings });
+    await inLib(env, 1, 'safe');
+    await inLib(env, 3, 'mixed');
+    await inLib(env, 4, 'nsfw');
+    return { env, settings, library };
+  }
+
+  it('an unset query uses the setting: hideNsfw defaults to true, so mixed and nsfw are hidden', async () => {
+    const { library } = await withSettings();
+    expect(titles(await library.list(Q()))).toEqual(['Title safe']);
+  });
+
+  it('setting hideNsfw false shows them', async () => {
+    const { library, settings } = await withSettings();
+    await settings.set('hideNsfw', false);
+    expect(titles(await library.list(Q()))).toHaveLength(3);
+  });
+
+  it('an explicit query value wins over the setting', async () => {
+    const { library, settings } = await withSettings();
+    expect(titles(await library.list(Q({ hideNsfw: false })))).toHaveLength(3);
+    await settings.set('hideNsfw', false);
+    expect(titles(await library.list(Q({ hideNsfw: true })))).toEqual(['Title safe']);
   });
 });
