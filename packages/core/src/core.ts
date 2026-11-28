@@ -3,7 +3,9 @@ import { runMigrations, type Migration } from './db/migrate';
 import { MIGRATIONS } from './db/migrations';
 import { createStubCore, type Core } from './core-api';
 import { createCategoryService } from './library/categories';
+import { createHistoryService } from './history/history-service';
 import { createLibraryService } from './library/library-service';
+import { createChapterService } from './manga/chapter-service';
 import type { Ports } from './ports';
 import { createSettingsService } from './settings/settings-service';
 import { createRepoManager } from './sources/repo-manager';
@@ -31,6 +33,8 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     sources: { ...createSourceInstaller(ports, options), ...createUpdateChecker(ports, repos) },
     library: createLibraryService(ports, { settings }),
     categories: createCategoryService(ports),
+    history: createHistoryService(ports, { settings }),
+    chapters: createChapterService(ports, { settings }),
     settings,
   });
 }

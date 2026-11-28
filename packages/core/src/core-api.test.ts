@@ -46,7 +46,7 @@ describe('createCore returns the full Core shape', () => {
     const core: Core = await createCore(createFakePorts());
     expect(await core.repos.list()).toEqual([]);
     expect(await core.sources.list()).toEqual([]);
-    expect(() => core.history.clear()).toThrow(NotImplementedError);
+    expect(() => core.chapters.pages(1)).toThrow(NotImplementedError); // needs the invoker (T1.7)
   });
 });
 
