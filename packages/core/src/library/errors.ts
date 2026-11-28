@@ -39,3 +39,18 @@ export class InvalidCategoryOrderError extends Error {
     this.name = 'InvalidCategoryOrderError';
   }
 }
+
+export class ChapterNotFoundError extends Error {
+  constructor(id: number) {
+    super(`chapter ${id} not found`);
+    this.name = 'ChapterNotFoundError';
+  }
+}
+
+/** A caller passed a number that cannot be stored (negative, fractional where whole is needed, not finite). */
+export class InvalidValueError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidValueError';
+  }
+}

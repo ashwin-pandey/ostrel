@@ -200,6 +200,7 @@ export const historyItem = (o: Partial<HistoryItem> = {}): HistoryItem => ({
   id: 1,
   chapterId: 100,
   mangaId: 1,
+  sourceId: 1,
   mangaTitle: 'Orbit Garden',
   chapterName: 'Chapter 31',
   coverUrl: null,
