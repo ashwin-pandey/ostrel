@@ -183,6 +183,8 @@ export type LibraryQuery = {
   hideNsfw?: boolean;
   /** Show only manga or only novels; omitted shows both. */
   contentType?: ContentType;
+  /** Keep only series whose source language is listed; omitted or empty shows all languages. */
+  languages?: string[];
 };
 
 export type LibraryItem = Manga & { unreadCount: number; downloadedCount: number; lastReadAt: number | null };

@@ -320,6 +320,24 @@ describe('LibraryService.list', () => {
     expect(titles(await env.library.list(Q({ contentType: 'manga' })))).toEqual(['Title m']);
   });
 
+  it('languages keeps only series whose source language is listed', async () => {
+    const env = await setup();
+    await inLib(env, 1, 'en'); // source 1 is en
+    await inLib(env, 2, 'es'); // source 2 is es
+    await inLib(env, 3, 'en2'); // source 3 is en
+    expect(titles(await env.library.list(Q({ languages: ['es'] })))).toEqual(['Title es']);
+    expect(titles(await env.library.list(Q({ languages: ['en', 'es'] })))).toHaveLength(3);
+    expect(titles(await env.library.list(Q({ languages: ['fr'] })))).toEqual([]);
+  });
+
+  it('an empty or missing languages list does not filter', async () => {
+    const env = await setup();
+    await inLib(env, 1, 'en');
+    await inLib(env, 2, 'es');
+    expect(titles(await env.library.list(Q({ languages: [] })))).toHaveLength(2);
+    expect(titles(await env.library.list(Q()))).toHaveLength(2);
+  });
+
   it('categoryId limits to that category; null or undefined means All', async () => {
     const env = await setup();
     const c = await env.categories.create('One');
