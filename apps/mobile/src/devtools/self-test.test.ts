@@ -1,4 +1,4 @@
-import { createFakeDb, createFakeSecrets } from '@ostrel/core/testing';
+import { createFakeDb, createFakeFiles, createFakeSecrets } from '@ostrel/core/testing';
 import { describe, expect, it } from 'vitest';
 import { runSelfTest, summarize } from './self-test';
 
@@ -6,7 +6,7 @@ describe('runSelfTest', () => {
   it('runs the database contract suite against the given factory and reports every test', async () => {
     const results = await runSelfTest({ makeDb: async () => createFakeDb() });
     expect(results.length).toBeGreaterThan(8);
-    expect(results.every((r) => r.suite.startsWith('DbPort contract'))).toBe(true);
+    expect(results.every((r) => r.suite.startsWith('DbPort contract'))).toBe(true); // no file factory: no file suite
     const failed = results.filter((r) => !r.ok);
     expect(failed).toEqual([]);
   });
@@ -15,6 +15,12 @@ describe('runSelfTest', () => {
     const results = await runSelfTest({ makeDb: async () => createFakeDb(), makeSecrets: async () => createFakeSecrets() });
     const secret = results.filter((r) => r.suite.startsWith('SecretPort contract'));
     expect(secret.length).toBeGreaterThanOrEqual(6);
+    expect(results.filter((r) => !r.ok)).toEqual([]);
+  });
+
+  it('runs the file contract suite too when a file factory is given', async () => {
+    const results = await runSelfTest({ makeDb: async () => createFakeDb(), makeFiles: async () => createFakeFiles() });
+    expect(results.some((r) => r.suite.startsWith('FilePort contract'))).toBe(true);
     expect(results.filter((r) => !r.ok)).toEqual([]);
   });
 

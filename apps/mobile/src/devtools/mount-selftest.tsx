@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import type { SecretPort } from '@ostrel/core';
 import { createIosDb } from '../adapters/db';
 import { createIosSecrets } from '../adapters/secrets';
+import { createIosFiles } from '../adapters/files';
 import { runSelfTest, summarize } from './self-test';
 import type { TestResult } from './test-runner';
 
@@ -30,6 +31,7 @@ async function execute(): Promise<TestResult[]> {
   const names: string[] = [];
   const secrets = createIosSecrets();
   const secretKeys: string[] = [];
+  const fileDirs: string[] = [];
   const results = await runSelfTest({
     makeDb: () => {
       const name = `selftest-${runId}-${names.length}`;
@@ -38,8 +40,15 @@ async function execute(): Promise<TestResult[]> {
     },
     // Real Keychain, one key namespace per test so tests cannot see each other's values; cleaned up below.
     makeSecrets: async () => namespaced(secrets, `selftest-${runId}-${secretKeys.length}-`, secretKeys),
+    // Real Filesystem and Device plugin, one folder per test below the self-test directory; removed below.
+    makeFiles: async () => {
+      const subdir = `selftest/files-${runId}-${fileDirs.length}`;
+      fileDirs.push(subdir);
+      return createIosFiles({ subdir });
+    },
   });
   for (const key of secretKeys) await secrets.delete(key).catch(() => undefined);
+  for (const dir of fileDirs) await Filesystem.rmdir({ path: `Application Support/ostrel/${dir}`, directory: Directory.Library, recursive: true }).catch(() => undefined);
   for (const database of names) {
     await CapacitorSQLite.closeConnection({ database, readonly: false }).catch(() => undefined);
     await CapacitorSQLite.deleteDatabase({ database, readonly: false }).catch(() => undefined);
