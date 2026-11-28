@@ -21,7 +21,7 @@ describe('mobile app wiring', () => {
 
   it('accepts any Core, so tests and later builds can pass their own', async () => {
     window.location.hash = '#/history';
-    render(<App core={createStubCore({ repos: { list: async () => [] } })} />);
+    render(<App core={createStubCore({ repos: { list: async () => [] }, history: { list: async () => [] } })} />);
     expect(await screen.findByText('Chapters you read will show up here.')).toBeInTheDocument();
   });
 });
