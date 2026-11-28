@@ -2,7 +2,10 @@ import type { Runner } from '@ostrel/source-runtime';
 import { runMigrations, type Migration } from './db/migrate';
 import { MIGRATIONS } from './db/migrations';
 import { createStubCore, type Core } from './core-api';
+import { createCategoryService } from './library/categories';
+import { createLibraryService } from './library/library-service';
 import type { Ports } from './ports';
+import { createSettingsService } from './settings/settings-service';
 import { createRepoManager } from './sources/repo-manager';
 import { createSourceInstaller, recoverInstalls, type InstallerOptions } from './sources/installer';
 
@@ -23,5 +26,8 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   return createStubCore({
     repos: createRepoManager(ports),
     sources: createSourceInstaller(ports, options),
+    library: createLibraryService(ports),
+    categories: createCategoryService(ports),
+    settings: createSettingsService(ports),
   });
 }

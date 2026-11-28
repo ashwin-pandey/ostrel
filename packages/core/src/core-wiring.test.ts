@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { createCore } from './core';
+import { NotImplementedError } from './core-api';
+import { createFakePorts } from './testing/fakes';
+
+describe('createCore wires the implemented services', () => {
+  it('library lists nothing on a fresh database', async () => {
+    const core = await createCore(createFakePorts());
+    expect(await core.library.list({ filters: {}, sort: 'alpha', direction: 'asc' })).toEqual([]);
+  });
+
+  it('categories can be created and listed', async () => {
+    const core = await createCore(createFakePorts());
+    const created = await core.categories.create('Reading');
+    expect(created.name).toBe('Reading');
+    expect((await core.categories.list()).map((c) => c.name)).toEqual(['Reading']);
+  });
+
+  it('settings return their defaults, accept a change and notify subscribers', async () => {
+    const core = await createCore(createFakePorts());
+    expect(await core.settings.get('hideNsfw')).toBe(true);
+    const seen: boolean[] = [];
+    core.settings.subscribe('hideNsfw', (v) => seen.push(v));
+    await core.settings.set('hideNsfw', false);
+    expect(await core.settings.get('hideNsfw')).toBe(false);
+    expect(seen).toEqual([false]);
+  });
+
+  it('services that are not built yet still throw NotImplementedError', async () => {
+    const core = await createCore(createFakePorts());
+    expect(() => core.browse.popular(1, 1)).toThrow(NotImplementedError);
+    expect(() => core.images.usage()).toThrow(NotImplementedError);
+  });
+});
