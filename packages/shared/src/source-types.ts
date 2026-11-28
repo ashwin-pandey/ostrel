@@ -31,3 +31,73 @@ export const SubSourceListSchema = z
   .min(1)
   .max(100)
   .refine((list) => new Set(list.map((s) => s.key)).size === list.length, 'duplicate source keys');
+
+// ---------------------------------------------------------------------------
+// Source output types (T1.1). Everything a source returns is untrusted and is
+// validated with these schemas before it reaches the database or the UI.
+// ---------------------------------------------------------------------------
+
+const HttpsUrlSchema = z.string().max(2048).startsWith('https://');
+const KeySchema = z.string().min(1).max(512);
+const ShortTextSchema = z.string().max(200);
+
+export const MANGA_STATUSES = ['unknown', 'ongoing', 'completed', 'hiatus', 'cancelled'] as const;
+export type MangaStatus = (typeof MANGA_STATUSES)[number];
+export const MangaStatusSchema = z.enum(MANGA_STATUSES);
+
+export const SMangaSchema = z.object({
+  key: KeySchema,
+  title: z.string().min(1).max(500),
+  coverUrl: HttpsUrlSchema.optional(),
+  author: ShortTextSchema.optional(),
+  artist: ShortTextSchema.optional(),
+  description: z.string().max(10_000).optional(),
+  status: MangaStatusSchema.optional(),
+  genres: z.array(z.string().min(1).max(100)).max(100).optional(),
+});
+export type SManga = z.infer<typeof SMangaSchema>;
+
+export const SChapterSchema = z.object({
+  key: KeySchema,
+  name: z.string().max(500),
+  number: z.number().finite().optional(),
+  scanlator: ShortTextSchema.optional(),
+  /** Milliseconds since the Unix epoch. */
+  uploadedAt: z.number().int().nonnegative().optional(),
+});
+export type SChapter = z.infer<typeof SChapterSchema>;
+
+export const PageSchema = z.object({
+  url: HttpsUrlSchema,
+  headers: z.record(z.string().max(100), z.string().max(2048)).optional(),
+});
+export type Page = z.infer<typeof PageSchema>;
+
+export const MangaPageSchema = z.object({
+  items: z.array(SMangaSchema).max(500),
+  hasNext: z.boolean(),
+});
+export type MangaPage = z.infer<typeof MangaPageSchema>;
+
+const OptionSchema = z.object({ value: z.string().max(200), label: z.string().min(1).max(200) });
+const OptionListSchema = z.array(OptionSchema).min(1).max(200);
+const DefKeySchema = z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/, 'not a valid key');
+const LabelSchema = z.string().min(1).max(200);
+
+export const FilterDefSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('select'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.string().max(200).optional() }),
+  z.object({ type: z.literal('multi'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.array(z.string().max(200)).max(200).optional() }),
+  z.object({ type: z.literal('toggle'), key: DefKeySchema, label: LabelSchema, default: z.boolean().optional() }),
+  z.object({ type: z.literal('text'), key: DefKeySchema, label: LabelSchema, default: z.string().max(500).optional() }),
+]);
+export type FilterDef = z.infer<typeof FilterDefSchema>;
+
+export const FilterValuesSchema = z.record(DefKeySchema, z.union([z.string().max(500), z.array(z.string().max(200)).max(200), z.boolean()]));
+export type FilterValues = z.infer<typeof FilterValuesSchema>;
+
+export const SettingDefSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('toggle'), key: DefKeySchema, label: LabelSchema, default: z.boolean().optional() }),
+  z.object({ type: z.literal('text'), key: DefKeySchema, label: LabelSchema, default: z.string().max(500).optional() }),
+  z.object({ type: z.literal('select'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.string().max(200).optional() }),
+]);
+export type SettingDef = z.infer<typeof SettingDefSchema>;
