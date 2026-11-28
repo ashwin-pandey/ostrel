@@ -196,9 +196,17 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
     } finally {
       ended = true;
       if (clean) {
-        for (const p of pending) if (p.alive) p.dispose();
-        ctx.dispose();
-        rt.dispose();
+        try {
+          for (const p of pending) if (p.alive) p.dispose();
+          ctx.dispose();
+          rt.dispose();
+        } catch (e) {
+          // Freeing a runtime that moved a multi-megabyte value can trip a QuickJS assertion that aborts the WASM module
+          // (security review S1-04). The call's result is already in hand, so the call succeeds; only the module is
+          // dropped and a fresh one starts on the next call. Anything that is not such an abort still surfaces.
+          if (!isFatalHostError(e)) throw e;
+          mod = undefined;
+        }
       } else {
         // After any failure the runtime may still hold live objects, and freeing it would trip a
         // QuickJS assertion that aborts the whole WASM module. Drop the module instead (it is
