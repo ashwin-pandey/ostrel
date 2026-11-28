@@ -1,0 +1,195 @@
+import { Check } from 'lucide-react';
+import { useState } from 'react';
+import type { AvailablePackage } from '@ostrel/core';
+import { Link, useNavigate, useParams } from 'react-router';
+import { Chip, ContentTypeChip, ContentWarningChip } from '../../components/Chip';
+import { InlineError } from '../../components/InlineError';
+import { ScreenBar } from '../../components/ScreenBar';
+import { Loader } from '../../brand/Loader';
+import { languageName, languageTag } from '../../lib/format';
+import { browseRoutes } from '../../routes';
+import { describeError } from './errors';
+import { InstallSheet } from './InstallSheet';
+import { KeyChanged } from './KeyChanged';
+import { useApplyUpdate, useAvailable, useHideNsfw, useInstall, useInstallPlan, usePkgRows, useRemoveRepo, useRepos, useUpdatePlan } from './queries';
+import { SourceRow } from './SourceRow';
+import { UpdateApproval } from './UpdateApproval';
+
+const langsOf = (pkg: AvailablePackage): string[] => [...new Set(pkg.sources.map((s) => s.lang))];
+
+/**
+ * One repository's packages (mock 06). Nothing is preselected and nothing installs without the install
+ * sheet. A repository whose key changed shows the key-changed screen instead and loads no packages.
+ */
+export function RepoSources() {
+  const params = useParams();
+  const repoId = Number(params.repoId);
+  const navigate = useNavigate();
+  const repos = useRepos();
+  const repo = repos.data?.find((r) => r.id === repoId);
+  const keyChanged = repo?.keyChanged ?? false;
+  const available = useAvailable(repoId, repo !== undefined && !keyChanged);
+  const pkgRows = usePkgRows();
+  const hideNsfw = useHideNsfw();
+  const removeRepo = useRemoveRepo();
+
+  const [query, setQuery] = useState('');
+  const [lang, setLang] = useState<string | null>(null);
+  const [installTarget, setInstallTarget] = useState<string | null>(null);
+  const [updateTarget, setUpdateTarget] = useState<number | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
+  const installPlan = useInstallPlan(repoId, installTarget);
+  const install = useInstall();
+  const updatePlan = useUpdatePlan(updateTarget);
+  const applyUpdate = useApplyUpdate();
+
+  if (repos.isError) return <InlineError message={describeError(repos.error)} onRetry={() => void repos.refetch()} />;
+  if (!repos.data) return <Loader />;
+  if (!repo) {
+    return (
+      <main className="screen">
+        <ScreenBar title="Repository" back={{ to: browseRoutes.repositories, label: 'Back' }} />
+        <p className="screen__hint">This repository no longer exists.</p>
+      </main>
+    );
+  }
+  if (repo.keyChanged) {
+    return (
+      <main className="screen">
+        <ScreenBar title={repo.name} back={{ to: browseRoutes.repositories, label: 'Back' }} />
+        <KeyChanged
+          repo={repo}
+          removing={removeRepo.isPending}
+          onKeep={() => navigate(browseRoutes.repositories)}
+          onRemove={() => removeRepo.mutate(repo.id, { onSuccess: () => navigate(browseRoutes.repositories) })}
+        />
+      </main>
+    );
+  }
+
+  const all = available.data ?? [];
+  const languages = [...new Set(all.flatMap(langsOf))].sort();
+  const q = query.trim().toLowerCase();
+  const hide = hideNsfw.value === true;
+  const shown = all.filter(
+    (pkg) =>
+      (!hide || pkg.contentWarning === 'safe') &&
+      (lang === null || langsOf(pkg).includes(lang)) &&
+      (q === '' || pkg.name.toLowerCase().includes(q) || pkg.domains.some((d) => d.toLowerCase().includes(q))),
+  );
+
+  const review = (pkg: AvailablePackage) => {
+    const row = pkgRows.data?.find((r) => r.pkgId === pkg.pkgId && r.repoId === repo.id);
+    if (!row) {
+      setUpdateError('This source is not installed from this repository.');
+      return;
+    }
+    setUpdateError(null);
+    setUpdateTarget(row.id);
+  };
+
+  const closeInstall = () => {
+    install.reset();
+    setInstallTarget(null);
+  };
+  const closeUpdate = () => {
+    applyUpdate.reset();
+    setUpdateTarget(null);
+  };
+
+  return (
+    <main className="screen">
+      <ScreenBar title={repo.name} back={{ to: browseRoutes.repositories, label: 'Back' }} />
+      <input type="search" className="search" aria-label="Search sources" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <div className="chips chips--filters">
+        <button type="button" className="chip-btn" aria-pressed={lang === null} onClick={() => setLang(null)}>
+          All languages
+        </button>
+        {languages.map((code) => (
+          <button key={code} type="button" className="chip-btn" aria-pressed={lang === code} onClick={() => setLang(lang === code ? null : code)}>
+            {languageName(code)}
+          </button>
+        ))}
+        <button type="button" className="chip-btn" aria-pressed={hide} disabled={!hideNsfw.ready} onClick={() => hideNsfw.set(!hide)}>
+          Hide NSFW
+        </button>
+      </div>
+
+      {available.isError ? <InlineError message={describeError(available.error)} onRetry={() => void available.refetch()} /> : null}
+      {installPlan.isError ? <InlineError message={describeError(installPlan.error)} /> : null}
+      {updatePlan.isError ? <InlineError message={describeError(updatePlan.error)} /> : null}
+      {updateError ? <InlineError message={updateError} /> : null}
+      {installPlan.isFetching || updatePlan.isFetching ? (
+        <div className="note note--info" role="status">
+          <Loader size={20} label="Checking the package" />
+          <span>Checking the package…</span>
+        </div>
+      ) : null}
+      {available.isPending ? <Loader /> : null}
+
+      <ul className="list" data-testid="source-list">
+        {shown.map((pkg) => (
+          <SourceRow
+            key={pkg.pkgId}
+            name={pkg.name}
+            subtitle={
+              <>
+                <span>{langsOf(pkg).map(languageTag).join(', ')}</span>
+                <span>{`v${pkg.version}`}</span>
+                <span>{pkg.domains[0] ?? ''}</span>
+              </>
+            }
+            chips={
+              <>
+                <ContentWarningChip warning={pkg.contentWarning} />
+                <ContentTypeChip type={pkg.contentType} />
+                {pkg.state === 'installed' ? (
+                  <>
+                    <Chip tone="blue">Installed</Chip>
+                    <Check size={18} strokeWidth={1.5} aria-hidden="true" />
+                  </>
+                ) : null}
+                {pkg.state === 'update' ? <Chip tone="grid">Update</Chip> : null}
+              </>
+            }
+            action={
+              pkg.state === 'available' ? (
+                <button type="button" className="btn btn--primary btn--sm" aria-label={`Install ${pkg.name}`} onClick={() => setInstallTarget(pkg.pkgId)}>
+                  Install
+                </button>
+              ) : pkg.state === 'update' ? (
+                <button type="button" className="btn btn--primary btn--sm" aria-label={`Review update of ${pkg.name}`} onClick={() => review(pkg)}>
+                  Review
+                </button>
+              ) : null
+            }
+          />
+        ))}
+      </ul>
+      {!available.isPending && shown.length === 0 && !available.isError ? <p className="screen__hint">{all.length === 0 ? 'This repository has no sources.' : 'No sources match.'}</p> : null}
+      <p className="help">
+        Sources can be written by anyone. <Link to={browseRoutes.repositories}>Back to repositories</Link>
+      </p>
+
+      {installPlan.data ? (
+        <InstallSheet
+          plan={installPlan.data}
+          installing={install.isPending}
+          error={install.isError ? describeError(install.error) : null}
+          onCancel={closeInstall}
+          onInstall={() => install.mutate(installPlan.data, { onSuccess: closeInstall })}
+        />
+      ) : null}
+      {updatePlan.data ? (
+        <UpdateApproval
+          plan={updatePlan.data}
+          applying={applyUpdate.isPending}
+          error={applyUpdate.isError ? describeError(applyUpdate.error) : null}
+          onCancel={closeUpdate}
+          onApprove={() => applyUpdate.mutate(updatePlan.data, { onSuccess: closeUpdate })}
+        />
+      ) : null}
+    </main>
+  );
+}
