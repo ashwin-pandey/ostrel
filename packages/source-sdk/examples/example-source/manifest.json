@@ -1,0 +1,10 @@
+{
+  "id": "com.example.mysource",
+  "name": "Example",
+  "version": 1,
+  "sdk": 1,
+  "contentWarning": "safe",
+  "domains": ["example.invalid"],
+  "permissions": ["net"],
+  "sources": [{ "key": "en", "name": "Example", "lang": "en", "homeUrl": "https://example.invalid/" }]
+}

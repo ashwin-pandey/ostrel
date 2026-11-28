@@ -236,7 +236,11 @@ importers:
 
   packages/source-runtime: {}
 
-  packages/source-sdk: {}
+  packages/source-sdk:
+    dependencies:
+      '@ostrel/shared':
+        specifier: workspace:*
+        version: link:../shared
 
 packages:
 
