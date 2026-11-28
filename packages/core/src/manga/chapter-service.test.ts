@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createCore } from '../core';
 import { createSettingsService } from '../settings/settings-service';
 import { createFakePorts } from '../testing/fakes';
+import { ChapterNotFoundError, NoPagesError } from '../library/errors';
+import { NoRunnerError, SourceError, WrongContentTypeError } from '../sources/errors';
 import { createChapterService } from './chapter-service';
 
 const KEY = 'a'.repeat(64);
@@ -134,5 +136,74 @@ describe('ChapterService.setRead and setBookmark', () => {
     await db.exec(`WITH RECURSIVE n(i) AS (SELECT 5 UNION ALL SELECT i + 1 FROM n WHERE i < 2004) INSERT INTO chapter(id,manga_id,remote_key,name,position) SELECT i, 1, 'x' || i, 'X', i FROM n`);
     await chapters.setRead(Array.from({ length: 2000 }, (_, i) => i + 5), true);
     expect((await db.query<{ n: number }>('SELECT COUNT(*) AS n FROM chapter WHERE read = 1'))[0]?.n).toBe(2000);
+  });
+});
+
+describe('ChapterService.pages, novelContent and url (through the invoker)', () => {
+  type Call = { sourceId: number; method: string; args: unknown[] };
+  function withInvoke(result: unknown) {
+    const calls: Call[] = [];
+    const invoke = async (sourceId: number, method: string, args: unknown[]) => {
+      calls.push({ sourceId, method, args });
+      if (result instanceof Error) throw result;
+      return result;
+    };
+    return { calls, invoke: invoke as never };
+  }
+  async function withService(result: unknown) {
+    const s = await setup();
+    const fake = withInvoke(result);
+    return { ...s, ...fake, chapters: createChapterService(s.ports, { settings: s.settings, invoke: fake.invoke }) };
+  }
+
+  it('pages asks the source for the chapter by its remote key and returns the pages', async () => {
+    const pages = [{ url: 'https://i.example.invalid/1.jpg' }, { url: 'https://i.example.invalid/2.jpg', headers: { Referer: 'https://i.example.invalid/' } }];
+    const { chapters, calls, db } = await withService(pages);
+    await db.exec("UPDATE chapter SET number = 2.5, scanlator = 'Team', uploaded_at = 99 WHERE id = 2");
+    expect(await chapters.pages(2)).toEqual(pages);
+    expect(calls).toEqual([{ sourceId: 1, method: 'getPages', args: [{ key: 'c2', name: 'Ch 2', number: 2.5, scanlator: 'Team', uploadedAt: 99 }] }]);
+  });
+
+  it('pages rejects an empty list with NoPagesError', async () => {
+    const { chapters } = await withService([]);
+    await expect(chapters.pages(1)).rejects.toBeInstanceOf(NoPagesError);
+  });
+
+  it('pages for an unknown chapter is ChapterNotFoundError and the source is never called', async () => {
+    const { chapters, calls } = await withService([{ url: 'https://i.example.invalid/1.jpg' }]);
+    await expect(chapters.pages(99)).rejects.toBeInstanceOf(ChapterNotFoundError);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('novelContent returns the blocks and rejects an empty chapter', async () => {
+    const content = { title: 'One', blocks: [{ type: 'paragraph', text: 'Hello' }] };
+    const ok = await withService(content);
+    expect(await ok.chapters.novelContent(1)).toEqual(content);
+    expect(ok.calls[0]?.method).toBe('getNovelChapter');
+    const empty = await withService({ blocks: [] });
+    await expect(empty.chapters.novelContent(1)).rejects.toBeInstanceOf(NoPagesError);
+  });
+
+  it('a wrong content type from the invoker passes through', async () => {
+    const { chapters } = await withService(new WrongContentTypeError('getPages', 'novel'));
+    await expect(chapters.pages(1)).rejects.toBeInstanceOf(WrongContentTypeError);
+  });
+
+  it('url returns the source address, null when the source has no getChapterUrl, and rethrows real failures', async () => {
+    const ok = await withService('https://s.example.invalid/c/c1');
+    expect(await ok.chapters.url(1)).toBe('https://s.example.invalid/c/c1');
+    expect(ok.calls[0]?.method).toBe('getChapterUrl');
+    const none = await withService(new SourceError('source has no method getChapterUrl', { code: 'NO_METHOD' }));
+    expect(await none.chapters.url(1)).toBeNull();
+    const bad = await withService(new SourceError('boom'));
+    await expect(bad.chapters.url(1)).rejects.toBeInstanceOf(SourceError);
+    await expect(ok.chapters.url(99)).rejects.toBeInstanceOf(ChapterNotFoundError);
+  });
+
+  it('without an invoker the three methods say so instead of failing obscurely', async () => {
+    const { chapters } = await setup();
+    await expect(chapters.pages(1)).rejects.toBeInstanceOf(NoRunnerError);
+    await expect(chapters.novelContent(1)).rejects.toBeInstanceOf(NoRunnerError);
+    await expect(chapters.url(1)).rejects.toBeInstanceOf(NoRunnerError);
   });
 });

@@ -46,7 +46,7 @@ describe('createCore returns the full Core shape', () => {
     const core: Core = await createCore(createFakePorts());
     expect(await core.repos.list()).toEqual([]);
     expect(await core.sources.list()).toEqual([]);
-    expect(() => core.chapters.pages(1)).toThrow(NotImplementedError); // needs the invoker (T1.7)
+    expect(() => core.browse.popular(1, 1)).toThrow(NotImplementedError); // T3.2 (BrowseService) is not built yet; swap for another stub when it lands
   });
 });
 

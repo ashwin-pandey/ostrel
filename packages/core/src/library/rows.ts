@@ -1,5 +1,5 @@
 import type { ContentType, MangaStatus, ReadingMode, UpdateStrategy } from '@ostrel/shared';
-import type { LibraryItem, Manga } from '../core-api';
+import type { Chapter, LibraryItem, Manga } from '../core-api';
 
 /** The `manga` table as stored. */
 export type MangaRow = {
@@ -56,4 +56,37 @@ export const toLibraryItem = (r: LibraryRow): LibraryItem => ({
   unreadCount: r.unread_count,
   downloadedCount: r.downloaded_count,
   lastReadAt: r.last_read_at,
+});
+
+/** The `chapter` table as stored. */
+export type ChapterRow = {
+  id: number;
+  manga_id: number;
+  remote_key: string;
+  name: string;
+  number: number | null;
+  scanlator: string | null;
+  uploaded_at: number | null;
+  read: number;
+  bookmark: number;
+  last_page_read: number;
+  downloaded: number;
+  missing: number;
+  position: number;
+};
+
+export const toChapter = (r: ChapterRow): Chapter => ({
+  id: r.id,
+  mangaId: r.manga_id,
+  remoteKey: r.remote_key,
+  name: r.name,
+  number: r.number,
+  scanlator: r.scanlator,
+  uploadedAt: r.uploaded_at,
+  read: r.read === 1,
+  bookmark: r.bookmark === 1,
+  lastPageRead: r.last_page_read,
+  downloaded: r.downloaded === 1,
+  missing: r.missing === 1,
+  position: r.position,
 });

@@ -6,6 +6,7 @@ import { createCategoryService } from './library/categories';
 import { createHistoryService } from './history/history-service';
 import { createLibraryService } from './library/library-service';
 import { createChapterService } from './manga/chapter-service';
+import { createMangaService } from './manga/manga-service';
 import type { Ports } from './ports';
 import { createSettingsService } from './settings/settings-service';
 import { createRepoManager } from './sources/repo-manager';
@@ -31,17 +32,19 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   // Services not built yet come from the stub and throw NotImplementedError until their task replaces them.
   const settings = createSettingsService(ports);
   const repos = createRepoManager(ports);
+  const invoker = createInvoker(ports, { ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
   return createStubCore({
     repos,
     sources: {
       ...createSourceInstaller(ports, options),
       ...createUpdateChecker(ports, repos),
-      ...createInvoker(ports, { ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) }),
+      ...invoker,
     },
     library: createLibraryService(ports, { settings }),
     categories: createCategoryService(ports),
     history: createHistoryService(ports, { settings }),
-    chapters: createChapterService(ports, { settings }),
+    chapters: createChapterService(ports, { settings, invoke: invoker.invoke }),
+    manga: createMangaService(ports, { sources: invoker }),
     settings,
   });
 }

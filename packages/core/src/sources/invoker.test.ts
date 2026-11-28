@@ -198,6 +198,35 @@ describe('invoke: untrusted output', () => {
   });
 });
 
+describe('invoke: optional methods (urls and two-step images)', () => {
+  const withNet = { ...baseManifest, permissions: [], domains: [] };
+
+  it('getMangaUrl, getChapterUrl and getImageUrl return a validated https string', async () => {
+    const h = await harness({
+      code: inline("getMangaUrl(m) { return 'https://s.example.invalid/m/' + m.key; }, getChapterUrl(c) { return 'https://s.example.invalid/c/' + c.key; }, async getImageUrl(p) { return p.url + '.jpg'; }"),
+      manifest: withNet,
+    });
+    expect(await h.invoke('getMangaUrl', [manga('a')])).toBe('https://s.example.invalid/m/a');
+    expect(await h.invoke('getChapterUrl', [{ key: 'c1', name: 'One' }])).toBe('https://s.example.invalid/c/c1');
+    expect(await h.invoke('getImageUrl', [{ url: 'https://s.example.invalid/p/1' }])).toBe('https://s.example.invalid/p/1.jpg');
+  });
+
+  it('a url method returning anything but an https url is a SourceResultError', async () => {
+    const h = await harness({ code: inline("getMangaUrl() { return 'javascript:alert(1)'; }, getChapterUrl() { return 42; }, async getImageUrl() { return 'http://s.example.invalid/x.jpg'; }"), manifest: withNet });
+    for (const [method, args] of [['getMangaUrl', [manga('a')]], ['getChapterUrl', [{ key: 'c', name: 'C' }]], ['getImageUrl', [{ url: 'https://s.example.invalid/p' }]]] as const) {
+      expect(await h.invoke(method, [...args]).catch((e: unknown) => e)).toBeInstanceOf(SourceResultError);
+    }
+  });
+
+  it('a method the source does not implement has code NO_METHOD and does not count as a source error', async () => {
+    const h = await harness({ code: inline('async getPopular() { return { items: [], hasNext: false }; }'), manifest: withNet });
+    const err = (await h.invoke('getMangaUrl', [manga('a')]).catch((e: unknown) => e)) as SourceError;
+    expect(err).toBeInstanceOf(SourceError);
+    expect(err.code).toBe('NO_METHOD');
+    expect((await h.core.sources.list())[0]?.errorCount24h).toBe(0);
+  });
+});
+
 describe('invoke: error accounting and health', () => {
   const failing = inline(`async getPopular() { log.write('info', 'about to fail'); throw new Error('site is down'); }, async getLatest() { return { items: [], hasNext: false }; }`);
 
