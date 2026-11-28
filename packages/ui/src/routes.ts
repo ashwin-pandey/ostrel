@@ -8,3 +8,11 @@ export const routes = {
 } as const;
 
 export type RouteKey = keyof typeof routes;
+
+/** Nested Browse screens (sources, repositories, adding a repository, one repository's packages). */
+export const browseRoutes = {
+  sources: '/browse',
+  repositories: '/browse/repositories',
+  add: '/browse/repositories/add',
+  repo: (id: number) => `/browse/repositories/${id}`,
+} as const;
