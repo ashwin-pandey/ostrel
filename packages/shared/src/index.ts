@@ -6,3 +6,4 @@ export * from './manifest';
 export * from './repo-index';
 export * from './source-types';
 export * from './signed-message';
+export * from './notice';
