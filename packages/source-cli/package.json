@@ -5,9 +5,26 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
+  "bin": {
+    "ostrel-source": "./bin/ostrel-source.mjs"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@noble/ed25519": "3.2.0",
+    "@noble/hashes": "2.4.0",
+    "@ostrel/core": "workspace:*",
+    "@ostrel/shared": "workspace:*",
+    "@ostrel/source-runtime": "workspace:*",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "fflate": "0.8.3",
+    "@ostrel/source-sdk": "workspace:*"
   }
 }
