@@ -11,6 +11,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@noble/ciphers": "2.4.0",
     "@noble/ed25519": "3.2.0",
     "@noble/hashes": "2.4.0",
     "@ostrel/shared": "workspace:*",
@@ -22,7 +23,8 @@
     "./testing": "./src/testing/fakes.ts",
     "./testing/fixtures": "./src/testing/fixtures.ts",
     "./testing/fixture-server": "./src/testing/fixture-server.ts",
-    "./testing/contracts/test-api": "./src/testing/contracts/test-api.ts"
+    "./testing/contracts/test-api": "./src/testing/contracts/test-api.ts",
+    "./testing/contracts": "./src/testing/contracts/index.ts"
   },
   "devDependencies": {
     "@types/sql.js": "1.16.1",

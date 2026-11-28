@@ -262,8 +262,20 @@ importers:
         specifier: 8.4.0
         version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)
 
+  packages/adapters-node:
+    dependencies:
+      '@ostrel/core':
+        specifier: workspace:*
+        version: link:../core
+      '@ostrel/source-runtime':
+        specifier: workspace:*
+        version: link:../source-runtime
+
   packages/core:
     dependencies:
+      '@noble/ciphers':
+        specifier: 2.4.0
+        version: 2.4.0
       '@noble/ed25519':
         specifier: 3.2.0
         version: 3.2.0
@@ -708,6 +720,10 @@ packages:
 
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
+
+  '@noble/ciphers@2.4.0':
+    resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
+    engines: {node: '>= 20.19.0'}
 
   '@noble/ed25519@3.2.0':
     resolution: {integrity: sha512-criDgRlnUA09hchYrTy/JUWPIEap5rZxQe6wDWzRx51oWWpDRcUpuNzlgPxDJaOK6AsW9c0wKcj3rKRv6t+bPQ==}
@@ -2395,6 +2411,8 @@ snapshots:
       keyv: 5.6.0
 
   '@keyv/serialize@1.1.1': {}
+
+  '@noble/ciphers@2.4.0': {}
 
   '@noble/ed25519@3.2.0': {}
 
