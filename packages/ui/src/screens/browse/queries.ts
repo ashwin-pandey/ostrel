@@ -49,7 +49,7 @@ export function useHideNsfw() {
     mutationFn: (value: boolean) => core.settings.set('hideNsfw', value),
     onSuccess: (_d, value) => client.setQueryData(keys.hideNsfw, value),
   });
-  return { value: query.data, ready: query.isSuccess, set: set.mutate };
+  return { value: query.data, ready: query.isSuccess, settled: query.isSuccess || query.isError, set: set.mutate };
 }
 
 /** Core downloads and verifies the package here; the plan is dropped from the cache as soon as it is unused. */

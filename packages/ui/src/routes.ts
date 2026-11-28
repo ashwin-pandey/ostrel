@@ -15,6 +15,8 @@ export const browseRoutes = {
   repositories: '/browse/repositories',
   add: '/browse/repositories/add',
   repo: (id: number) => `/browse/repositories/${id}`,
+  search: '/browse/search',
+  source: (id: number, tab: 'popular' | 'latest' = 'popular') => `/browse/source/${id}?tab=${tab}`,
 } as const;
 
 /** The More tab and what hangs off it. */
@@ -24,4 +26,8 @@ export const moreRoutes = {
   advanced: '/more/advanced',
   installStatus: '/more/advanced/install-status',
   about: '/more/about',
+  categories: '/more/categories',
 } as const;
+
+/** A series' own screen (built in the detail task). */
+export const mangaRoutes = { detail: (id: number) => `/manga/${id}` } as const;

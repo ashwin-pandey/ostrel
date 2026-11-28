@@ -1,5 +1,5 @@
 import { render, type RenderResult } from '@testing-library/react';
-import { createStubCore, type AvailablePackage, type Core, type CoreOverrides, type InstallPlan, type Repo, type RepoPreview, type SourceInfo, type SourcePkg, type UpdatePlan } from '@ostrel/core';
+import { createStubCore, type AvailablePackage, type Category, type Core, type LibraryItem, type CoreOverrides, type InstallPlan, type Repo, type RepoPreview, type SourceInfo, type SourcePkg, type UpdatePlan } from '@ostrel/core';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { noPlatform, PlatformProvider, type InstallStatusInfo, type Platform } from '../platform/Platform';
@@ -141,3 +141,32 @@ export const installInfo = (o: Partial<InstallStatusInfo> = {}): InstallStatusIn
   method: 'profile',
   ...o,
 });
+
+export const libraryItem = (o: Partial<LibraryItem> = {}): LibraryItem => ({
+  id: 1,
+  sourceId: 70,
+  contentType: 'manga',
+  remoteKey: '/series/1',
+  title: 'Orbit Garden',
+  coverUrl: 'https://example.invalid/covers/1.jpg',
+  author: null,
+  artist: null,
+  description: null,
+  status: 'ongoing',
+  genres: [],
+  updateStrategy: 'always',
+  inLibrary: true,
+  addedAt: 1,
+  lastCheckedAt: null,
+  readingMode: null,
+  readerMode: null,
+  unreadCount: 0,
+  downloadedCount: 0,
+  lastReadAt: null,
+  ...o,
+} as LibraryItem);
+
+export const category = (o: Partial<Category> = {}): Category => ({ id: 1, name: 'Reading', sort: 0, hidden: false, ...o });
+
+/** `n` library items with ids 1..n, for windowing tests. */
+export const manyItems = (n: number): LibraryItem[] => Array.from({ length: n }, (_, i) => libraryItem({ id: i + 1, title: `Series ${i + 1}`, remoteKey: `/s/${i + 1}`, coverUrl: null }));

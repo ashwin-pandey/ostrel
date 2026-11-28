@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { Chip, ContentTypeChip, ContentWarningChip } from '../../components/Chip';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
-import { languageTag } from '../../lib/format';
+import { languageName, languageTag } from '../../lib/format';
 import { browseRoutes } from '../../routes';
 import { describeError } from './errors';
 import { SourceRow } from './SourceRow';
@@ -31,6 +31,9 @@ export function SourcesList() {
     );
   }
 
+  const byLang = new Map<string, typeof entries.data>();
+  for (const s of entries.data) byLang.set(s.lang, [...(byLang.get(s.lang) ?? []), s]);
+  const groups = [...byLang.entries()].sort(([a], [b]) => languageName(a).localeCompare(languageName(b)));
   const updateFor = (pkgRowId: number) => updates.data?.find((u) => u.pkgRowId === pkgRowId);
   const close = () => {
     apply.reset();
@@ -39,8 +42,13 @@ export function SourcesList() {
   return (
     <>
       {plan.isError ? <InlineError message={describeError(plan.error)} /> : null}
-      <ul className="list">
-        {entries.data.map((source) => {
+      {groups.map(([lang, sources]) => (
+        <section key={lang} aria-labelledby={`lang-${lang}`}>
+          <h2 className="sh" id={`lang-${lang}`}>
+            {languageName(lang)}
+          </h2>
+          <ul className="list">
+        {sources.map((source) => {
           const update = updateFor(source.pkgRowId);
           return (
             <SourceRow
@@ -56,16 +64,30 @@ export function SourcesList() {
                 </>
               }
               action={
-                update ? (
-                  <button type="button" className="btn btn--primary btn--sm" aria-label={`Review update of ${source.name}`} onClick={() => setTarget(source.pkgRowId)}>
-                    Review
-                  </button>
-                ) : null
+                <>
+                  {source.enabled ? (
+                    <>
+                      <Link to={browseRoutes.source(source.id, 'latest')} className="btn btn--sm">
+                        Latest
+                      </Link>
+                      <Link to={browseRoutes.source(source.id, 'popular')} className="btn btn--primary btn--sm">
+                        Popular
+                      </Link>
+                    </>
+                  ) : null}
+                  {update ? (
+                    <button type="button" className="btn btn--primary btn--sm" aria-label={`Review update of ${source.name}`} onClick={() => setTarget(source.pkgRowId)}>
+                      Review
+                    </button>
+                  ) : null}
+                </>
               }
             />
           );
         })}
-      </ul>
+          </ul>
+        </section>
+      ))}
       {plan.data ? (
         <UpdateApproval
           plan={plan.data}

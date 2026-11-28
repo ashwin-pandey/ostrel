@@ -1,4 +1,4 @@
-import { ChevronRight, Compass, Info, RotateCcw, Wrench, type LucideIcon } from 'lucide-react';
+import { ChevronRight, Compass, FolderOpen, Info, RotateCcw, Wrench, type LucideIcon } from 'lucide-react';
 import { Link } from 'react-router';
 import { Logo } from '../../brand/Logo';
 import { usePlatform } from '../../platform/Platform';
@@ -6,6 +6,7 @@ import { browseRoutes, moreRoutes } from '../../routes';
 
 const ROWS: { to: string; label: string; detail: string; Icon: LucideIcon }[] = [
   { to: browseRoutes.sources, label: 'Sources', detail: 'Installed sources and repositories', Icon: Compass },
+  { to: moreRoutes.categories, label: 'Categories', detail: 'Group your library', Icon: FolderOpen },
   { to: moreRoutes.backup, label: 'Backup and restore', detail: 'Save or restore your library', Icon: RotateCcw },
   { to: moreRoutes.advanced, label: 'Advanced', detail: '', Icon: Wrench },
   { to: moreRoutes.about, label: 'About and legal', detail: '', Icon: Info },
