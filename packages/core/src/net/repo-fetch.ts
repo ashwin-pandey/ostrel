@@ -20,7 +20,7 @@ function headerValue(res: HttpResponse, name: string): string | undefined {
 export async function fetchRepoResource(
   ports: Ports,
   url: HttpUrl,
-  opts: { maxRedirects?: number; maxBytes?: number; accept?: string; signal?: AbortSignal } = {},
+  opts: { maxRedirects?: number; maxBytes?: number; accept?: string; signal?: AbortSignal; /** Called with every redirect target before it is requested; throw to refuse the hop. */ checkHop?: (next: HttpUrl) => void } = {},
 ): Promise<{ finalUrl: HttpUrl; status: number; body: Uint8Array }> {
   const maxRedirects = opts.maxRedirects ?? MAX_REDIRECTS;
   const maxBytes = opts.maxBytes ?? MAX_REPO_BODY_BYTES;
@@ -48,6 +48,7 @@ export async function fetchRepoResource(
       } catch {
         throw new RepoFetchError('HTTP_STATUS', 'redirect to an invalid address');
       }
+      opts.checkHop?.(current);
       continue;
     }
     if (res.status === 404 || res.status === 410) throw new RepoFetchError('NOT_FOUND', `not found (${res.status})`);
