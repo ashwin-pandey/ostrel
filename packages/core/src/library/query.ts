@@ -23,6 +23,10 @@ export function buildLibraryQuery(q: LibraryQuery): BuiltQuery {
     where.push('m.content_type = ?');
     params.push(q.contentType);
   }
+  if (q.languages && q.languages.length > 0) {
+    where.push(`s.lang IN (${q.languages.map(() => '?').join(', ')})`);
+    params.push(...q.languages);
+  }
   if (q.hideNsfw) where.push("p.content_warning = 'safe'");
   if (q.search && q.search !== '') {
     where.push("lower(m.title) LIKE ? ESCAPE '\\'");

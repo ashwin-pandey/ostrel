@@ -2,6 +2,7 @@ import type { Runner } from '@ostrel/source-runtime';
 import { runMigrations, type Migration } from './db/migrate';
 import { MIGRATIONS } from './db/migrations';
 import { createStubCore, type Core } from './core-api';
+import { createBrowseService } from './browse/browse-service';
 import { createCategoryService } from './library/categories';
 import { createHistoryService } from './history/history-service';
 import { createLibraryService } from './library/library-service';
@@ -31,14 +32,18 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   // Services not built yet come from the stub and throw NotImplementedError until their task replaces them.
   const settings = createSettingsService(ports);
   const repos = createRepoManager(ports);
+  const installer = createSourceInstaller(ports, options);
+  const sources = {
+    ...installer,
+    ...createUpdateChecker(ports, repos),
+    ...createInvoker(ports, { ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) }),
+  };
+  const library = createLibraryService(ports, { settings });
   return createStubCore({
     repos,
-    sources: {
-      ...createSourceInstaller(ports, options),
-      ...createUpdateChecker(ports, repos),
-      ...createInvoker(ports, { ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) }),
-    },
-    library: createLibraryService(ports, { settings }),
+    sources,
+    library,
+    browse: createBrowseService(ports, { sources, library }),
     categories: createCategoryService(ports),
     history: createHistoryService(ports, { settings }),
     chapters: createChapterService(ports, { settings }),

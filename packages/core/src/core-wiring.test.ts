@@ -26,9 +26,14 @@ describe('createCore wires the implemented services', () => {
     expect(seen).toEqual([false]);
   });
 
+  it('browse is built: an unknown source is an error from the invoker, not NotImplementedError', async () => {
+    const core = await createCore(createFakePorts());
+    await expect(core.browse.popular(1, 1)).rejects.not.toBeInstanceOf(NotImplementedError);
+  });
+
   it('services that are not built yet still throw NotImplementedError', async () => {
     const core = await createCore(createFakePorts());
-    expect(() => core.browse.popular(1, 1)).toThrow(NotImplementedError);
+    expect(() => core.manga.get(1)).toThrow(NotImplementedError);
     expect(() => core.images.usage()).toThrow(NotImplementedError);
   });
 });
