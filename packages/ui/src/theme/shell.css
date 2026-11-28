@@ -30,6 +30,11 @@ body {
 }
 
 /* ---------- Layout ---------- */
+:root {
+  /* Gap between the floating bar and the screen edge. The safe-area inset already contains the home indicator, so
+     the bar sits just above it (about 18px on an iPhone 15) and never closer than 10px. */
+  --tabbar-bottom: max(10px, calc(env(safe-area-inset-bottom) - 16px));
+}
 .app-shell {
   position: relative;
   height: 100%;
@@ -38,7 +43,7 @@ body {
 .app-shell__body {
   height: 100%;
   overflow-y: auto;
-  padding-bottom: 112px; /* room for the floating tab bar */
+  padding-bottom: calc(96px + var(--tabbar-bottom)); /* room for the floating tab bar */
   padding-top: env(safe-area-inset-top);
 }
 .screen {
@@ -63,7 +68,7 @@ body {
   position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(26px + env(safe-area-inset-bottom));
+  bottom: var(--tabbar-bottom);
   height: 66px;
   border-radius: var(--radius-pill);
   background: rgba(251, 250, 247, 0.82);
