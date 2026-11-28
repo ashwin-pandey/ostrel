@@ -12,3 +12,4 @@ export { DENIED_REQUEST_HEADERS, DENIED_REQUEST_HEADER_PREFIXES, MAX_GATEWAY_RED
 export { isPrivateAddress } from './net/private-address';
 export { fetchRepoResource } from './net/repo-fetch';
 export { formatUrl, hostMatches, parseStrictUrl, resolveUrl } from './net/url';
+export * from './reader/reader-store';

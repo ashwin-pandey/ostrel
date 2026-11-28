@@ -7,6 +7,7 @@ import { Categories } from '../screens/library/Categories';
 import { MangaDetail } from '../screens/detail/MangaDetail';
 import { History } from '../screens/history/History';
 import { Library } from '../screens/library/Library';
+import { ReaderRoute } from '../screens/reader/Reader';
 import { BrowseTabs } from '../screens/browse/BrowseTabs';
 import { Repositories } from '../screens/browse/Repositories';
 import { RepoSources } from '../screens/browse/RepoSources';
@@ -23,6 +24,8 @@ import { AppShell } from './AppShell';
 export function AppRoutes() {
   return (
     <Routes>
+      {/* The reader is full screen: it lives outside the tab shell. */}
+      <Route path="/manga/:mangaId/read/:chapterId" element={<ReaderRoute />} />
       <Route element={<AppShell />}>
         <Route path="/" element={<Navigate to={routes.library} replace />} />
         <Route path={routes.library} element={<Library />} />
