@@ -46,7 +46,7 @@ describe('createCore returns the full Core shape', () => {
     const core: Core = await createCore(createFakePorts());
     expect(await core.repos.list()).toEqual([]);
     expect(await core.sources.list()).toEqual([]);
-    expect(() => core.backup.export()).toThrow(NotImplementedError); // BackupService is built in T2.12; swap for another stub when it lands
+    expect(await core.backup.export()).toBeInstanceOf(Uint8Array); // every service is built now (backup in T2.12)
   });
 });
 
