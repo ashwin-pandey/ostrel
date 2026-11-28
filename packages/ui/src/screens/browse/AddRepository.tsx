@@ -1,0 +1,83 @@
+import { Info } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import type { RepoPreview as Preview } from '@ostrel/core';
+import { useNavigate } from 'react-router';
+import { ScreenBar } from '../../components/ScreenBar';
+import { looksLikeHttpsUrl } from '../../lib/format';
+import { browseRoutes } from '../../routes';
+import { describeError } from './errors';
+import { useAddRepo, usePreviewRepo } from './queries';
+import { RepoPreview } from './RepoPreview';
+
+/**
+ * Add repository (mock 04): an empty field with no placeholder, no suggestions and no example, https only.
+ * Preview fetches and shows the repository but writes nothing; the repository is only stored after consent.
+ */
+export function AddRepository() {
+  const navigate = useNavigate();
+  const [url, setUrl] = useState('');
+  const [previewed, setPreviewed] = useState<{ url: string; preview: Preview } | null>(null);
+  const previewRepo = usePreviewRepo();
+  const addRepo = useAddRepo();
+  const valid = looksLikeHttpsUrl(url);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!valid || previewRepo.isPending) return;
+    const trimmed = url.trim();
+    previewRepo.mutate(trimmed, { onSuccess: (preview) => setPreviewed({ url: trimmed, preview }) });
+  };
+
+  if (previewed) {
+    return (
+      <RepoPreview
+        preview={previewed.preview}
+        adding={addRepo.isPending}
+        error={addRepo.isError ? describeError(addRepo.error) : null}
+        onBack={() => {
+          addRepo.reset();
+          setPreviewed(null);
+        }}
+        onAdd={() => addRepo.mutate(previewed.url, { onSuccess: (repo) => navigate(browseRoutes.repo(repo.id), { replace: true }) })}
+      />
+    );
+  }
+
+  return (
+    <main className="screen">
+      <ScreenBar title="Add repository" back={{ to: browseRoutes.repositories, label: 'Cancel' }} />
+      <form onSubmit={submit}>
+        <label className="sh" htmlFor="repo-url">
+          Index URL
+        </label>
+        <input
+          id="repo-url"
+          className="field"
+          type="text"
+          inputMode="url"
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+        />
+        <p className="help">Paste the address of a repository index. Only https addresses are accepted.</p>
+        <div className="note note--info">
+          <Info size={18} strokeWidth={1.5} aria-hidden="true" />
+          <span>The app fetches the index so you can see what is in it. Nothing is added or installed until you confirm.</span>
+        </div>
+        {previewRepo.isError ? (
+          <div className="note note--err" role="alert">
+            <span>{describeError(previewRepo.error)}</span>
+          </div>
+        ) : null}
+        <div className="pad">
+          <button type="submit" className="btn btn--primary btn--block" disabled={!valid || previewRepo.isPending}>
+            {previewRepo.isPending ? 'Checking…' : 'Preview'}
+          </button>
+        </div>
+      </form>
+    </main>
+  );
+}
