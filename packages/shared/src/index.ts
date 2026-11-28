@@ -1,1 +1,7 @@
 export const packageName = '@ostrel/shared';
+
+export * from './domain';
+export * from './fingerprint';
+export * from './manifest';
+export * from './repo-index';
+export * from './source-types';
