@@ -101,3 +101,7 @@ export const SettingDefSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('select'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.string().max(200).optional() }),
 ]);
 export type SettingDef = z.infer<typeof SettingDefSchema>;
+
+export const READING_MODES = ['paged-ltr', 'paged-rtl', 'vertical', 'webtoon'] as const;
+export type ReadingMode = (typeof READING_MODES)[number];
+export const ReadingModeSchema = z.enum(READING_MODES);
