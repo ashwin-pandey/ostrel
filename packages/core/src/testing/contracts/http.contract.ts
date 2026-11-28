@@ -61,6 +61,17 @@ export function runHttpPortContract(make: (o: { fixture: FixtureOverride }) => P
       expect(values).toEqual(['a=1; Path=/', 'b=2; Path=/x']);
     });
 
+    it('the cookie header set by core is sent, while headers the adapter owns are not (security review S1-02)', async () => {
+      const http = await make({ fixture });
+      const res = await http.request(req('/echo', { headers: { cookie: 'sid=abc; theme=dark', 'x-test': 'yes', 'content-length': '999', 'transfer-encoding': 'chunked', 'proxy-authorization': 'x' } }));
+      const seen = JSON.parse(new TextDecoder().decode(res.body)) as Record<string, string>;
+      expect(seen['cookie']).toBe('sid=abc; theme=dark');
+      expect(seen['x-test']).toBe('yes');
+      expect(seen['transfer-encoding']).toBeUndefined();
+      expect(seen['proxy-authorization']).toBeUndefined();
+      expect(seen['content-length']).not.toBe('999');
+    });
+
     it('a timeout throws HttpTimeoutError', async () => {
       const http = await make({ fixture });
       await expect(http.request(req('/slow?ms=2000', { timeoutMs: 150 }))).rejects.toThrow(HttpTimeoutError);
@@ -93,11 +104,12 @@ export function runHttpPortContract(make: (o: { fixture: FixtureOverride }) => P
       await expect(pending).rejects.toThrow();
     });
 
-    it('Host and Cookie headers supplied by the caller are not forwarded', async () => {
+    // Cookie is deliberately not checked here: core's gateway removes source-supplied cookies before the port sees the
+    // request and adds the jar's own, so the port must forward `cookie` (see the S1-02 test below).
+    it('a Host header supplied by the caller is not forwarded', async () => {
       const http = await make({ fixture });
-      const res = await http.request(req('/echo', { headers: { Host: 'evil.example.invalid', Cookie: 'a=b', 'x-probe': '1' } }));
+      const res = await http.request(req('/echo', { headers: { Host: 'evil.example.invalid', 'x-probe': '1' } }));
       const echoed = JSON.parse(text(res.body)) as Record<string, string>;
-      expect(echoed['cookie']).toBe(undefined);
       expect(String(echoed['host']).includes('evil')).toBe(false);
       expect(echoed['x-probe']).toBe('1');
     });
