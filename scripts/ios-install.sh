@@ -2,6 +2,7 @@
 # Builds the Ostrel iOS app, signs it with your own Apple team, installs it on a connected iPhone and launches it.
 #   OSTREL_TEAM_ID   your Apple development team id (Xcode > Settings > Accounts; never committed)
 #   OSTREL_DEVICE    the iPhone's UDID, name or CoreDevice id (xcrun devicectl list devices)
+#   OSTREL_WEB_MODE  production (default) or selftest
 #   DEVELOPER_DIR    defaults to /Applications/Xcode-26.5.0.app/Contents/Developer
 # The phone must be unlocked, trusted, and in Developer Mode. Nothing here stores or needs an Apple password.
 set -euo pipefail
@@ -14,10 +15,11 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 G
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MOBILE="$ROOT/apps/mobile"
 DERIVED="${OSTREL_DERIVED_DATA:-${TMPDIR:-/tmp}/ostrel-derived-data}"
+WEB_MODE="${OSTREL_WEB_MODE:-production}"   # "selftest" builds the on-device contract-suite runner instead of the app
 BUNDLE_ID="$(node -e "import('$MOBILE/capacitor.config.ts').then(m => console.log(m.default.appId))" 2>/dev/null || true)"
 [ -n "$BUNDLE_ID" ] || BUNDLE_ID="$(grep -oE "appId: '[^']+'" "$MOBILE/capacitor.config.ts" | cut -d"'" -f2)"
 
-echo "1/5 web build";           (cd "$ROOT" && pnpm --filter @ostrel/mobile build >/dev/null)
+echo "1/5 web build ($WEB_MODE)"; (cd "$MOBILE" && npx vite build --mode "$WEB_MODE" >/dev/null)
 echo "2/5 copy web assets";     (cd "$MOBILE" && npx cap copy ios >/dev/null)
 echo "3/5 vendored Swift pkg";  bash "$ROOT/scripts/ios-vendor-capacitor.sh" >/dev/null
 echo "4/5 build and sign";      (cd "$MOBILE/ios/App" && xcodebuild -project App.xcodeproj -scheme App -configuration Debug \

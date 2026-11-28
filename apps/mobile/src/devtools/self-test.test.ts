@@ -1,0 +1,33 @@
+import { createFakeDb } from '@ostrel/core/testing';
+import { describe, expect, it } from 'vitest';
+import { runSelfTest, summarize } from './self-test';
+
+describe('runSelfTest', () => {
+  it('runs the database contract suite against the given factory and reports every test', async () => {
+    const results = await runSelfTest({ makeDb: async () => createFakeDb() });
+    expect(results.length).toBeGreaterThan(8);
+    expect(results.every((r) => r.suite.startsWith('DbPort contract'))).toBe(true);
+    const failed = results.filter((r) => !r.ok);
+    expect(failed).toEqual([]);
+  });
+
+  it('reports a failing adapter as failures, not as a crash', async () => {
+    const broken = createFakeDb();
+    const results = await runSelfTest({
+      makeDb: async () => ({
+        ...broken,
+        // a transaction that never rolls back would break the contract
+        transaction: async (fn) => fn({ exec: broken.exec, query: broken.query, transaction: broken.transaction }),
+      }),
+    });
+    expect(results.some((r) => !r.ok)).toBe(true);
+  });
+
+  it('summarize counts passes and failures and names the failed tests', () => {
+    const s = summarize([
+      { suite: 'A', test: 'one', ok: true },
+      { suite: 'A', test: 'two', ok: false, error: 'bad' },
+    ]);
+    expect(s).toEqual({ total: 2, passed: 1, failed: 1, failures: ['A > two: bad'] });
+  });
+});

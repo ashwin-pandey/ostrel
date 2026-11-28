@@ -1,0 +1,104 @@
+import type { DbPort, DbTx } from '@ostrel/core';
+import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
+
+/** The part of an open @capacitor-community/sqlite connection this adapter uses. */
+export interface SqliteLike {
+  execute(statements: string, transaction: boolean): Promise<unknown>;
+  run(statement: string, values: unknown[], transaction: boolean): Promise<unknown>;
+  query(statement: string, values?: unknown[]): Promise<{ values?: Record<string, unknown>[] }>;
+}
+
+export type IosDbOptions = {
+  name: string;
+  /** Opens the connection. Defaults to the real plugin; tests pass a mock. */
+  open?: (name: string) => Promise<SqliteLike>;
+};
+
+/** Serialises async work: every call waits for the previous one to finish. */
+class Mutex {
+  private tail: Promise<unknown> = Promise.resolve();
+  run<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.tail.then(fn, fn);
+    this.tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+}
+
+/** Opens the named database, reusing a connection that survived a web view reload. */
+async function openReal(name: string): Promise<SqliteLike> {
+  const sqlite = new SQLiteConnection(CapacitorSQLite);
+  const exists = (await sqlite.isConnection(name, false)).result === true;
+  const conn = exists ? await sqlite.retrieveConnection(name, false) : await sqlite.createConnection(name, false, 'no-encryption', 1, false);
+  await conn.open();
+  return conn as unknown as SqliteLike;
+}
+
+const cache = new Map<string, Promise<DbPort>>();
+
+/**
+ * DbPort over SQLite on the device. Spike findings (docs/SPIKE_RESULTS.md, E3) shape every line:
+ * the plugin wraps each call in its own transaction unless told not to, so EVERY call passes `transaction:false`;
+ * transactions are explicit BEGIN/COMMIT/ROLLBACK with SAVEPOINT for nesting; and an unrelated write issued while a
+ * transaction is open would join it, so a mutex serialises everything.
+ */
+export function createIosDb(opts: IosDbOptions): Promise<DbPort> {
+  const existing = cache.get(opts.name);
+  if (existing) return existing;
+  const created = (async (): Promise<DbPort> => {
+    const conn = await (opts.open ?? openReal)(opts.name);
+    const mutex = new Mutex();
+    let savepoints = 0;
+
+    const raw = {
+      exec: async (sql: string, params?: readonly unknown[]): Promise<void> => {
+        if (params && params.length > 0) await conn.run(sql, [...params], false);
+        else await conn.execute(sql, false);
+      },
+      query: async <T>(sql: string, params?: readonly unknown[]): Promise<T[]> => {
+        const res = await conn.query(sql, params ? [...params] : []);
+        // On iOS the plugin can prefix the rows with a column-name marker row.
+        return (res.values ?? []).filter((row) => !('ios_columns' in row)) as T[];
+      },
+    };
+
+    const makeTx = (): DbTx => ({
+      ...raw,
+      transaction: async <T>(fn: (tx: DbTx) => Promise<T>): Promise<T> => {
+        const name = `sp_${++savepoints}`;
+        await conn.execute(`SAVEPOINT ${name}`, false);
+        try {
+          const result = await fn(makeTx());
+          await conn.execute(`RELEASE ${name}`, false);
+          return result;
+        } catch (e) {
+          await conn.execute(`ROLLBACK TO ${name}`, false);
+          await conn.execute(`RELEASE ${name}`, false);
+          throw e;
+        }
+      },
+    });
+
+    return {
+      exec: (sql, params) => mutex.run(() => raw.exec(sql, params)),
+      query: <T>(sql: string, params?: readonly unknown[]) => mutex.run(() => raw.query<T>(sql, params)),
+      transaction: <T>(fn: (tx: DbTx) => Promise<T>) =>
+        mutex.run(async () => {
+          await conn.execute('BEGIN', false);
+          try {
+            const result = await fn(makeTx());
+            await conn.execute('COMMIT', false);
+            return result;
+          } catch (e) {
+            await conn.execute('ROLLBACK', false);
+            throw e;
+          }
+        }),
+    };
+  })();
+  cache.set(opts.name, created);
+  created.catch(() => cache.delete(opts.name));
+  return created;
+}
