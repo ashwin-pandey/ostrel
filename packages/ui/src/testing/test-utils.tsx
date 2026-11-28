@@ -34,6 +34,7 @@ export const repo = (o: Partial<Repo> = {}): Repo => ({
   enabled: true,
   lastRefreshedAt: Date.UTC(2026, 10, 29, 10, 0),
   keyChanged: false,
+  servedSigningKey: null,
   ...o,
 });
 
@@ -61,6 +62,7 @@ export const available = (o: Partial<AvailablePackage> = {}): AvailablePackage =
   icon: null,
   state: 'available',
   installedVersion: null,
+  pkgRowId: null,
   ...o,
 });
 

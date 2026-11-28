@@ -11,6 +11,7 @@ const BASE = 'https://repo.example.invalid/main/';
 const URL_ = `${BASE}catalog.json`;
 const KEY_A = makeKeyPair(new Uint8Array(32).fill(1));
 const KEY_B = makeKeyPair(new Uint8Array(32).fill(2));
+const KEY_C = makeKeyPair(new Uint8Array(32).fill(3));
 
 const manifest = (id: string, contentWarning: 'safe' | 'mixed' | 'nsfw' = 'safe') => ({
   id,
@@ -267,6 +268,28 @@ describe('repos.refresh and remove', () => {
     state.repo = repoFor(KEY_A, 'Back');
     expect(await core.repos.refresh(repo.id)).toBe('ok');
     expect((await core.repos.list())[0]).toMatchObject({ keyChanged: false, name: 'Back' });
+  });
+
+  it('a key-changed refresh records the key now being served, and it survives a restart', async () => {
+    const { ports, core, state, repo } = await added();
+    expect((await core.repos.list())[0]?.servedSigningKey).toBeNull();
+    state.repo = repoFor(KEY_B);
+    await core.repos.refresh(repo.id);
+    expect((await core.repos.list())[0]?.servedSigningKey).toBe(KEY_B.signingKey);
+    const reopened: Core = await createCore(ports);
+    expect((await reopened.repos.list())[0]?.servedSigningKey).toBe(KEY_B.signingKey);
+  });
+
+  it('serving yet another key updates the recorded key, and the original key again clears it', async () => {
+    const { core, state, repo } = await added();
+    state.repo = repoFor(KEY_B);
+    await core.repos.refresh(repo.id);
+    state.repo = repoFor(KEY_C);
+    await core.repos.refresh(repo.id);
+    expect((await core.repos.list())[0]?.servedSigningKey).toBe(KEY_C.signingKey);
+    state.repo = repoFor(KEY_A);
+    expect(await core.repos.refresh(repo.id)).toBe('ok');
+    expect((await core.repos.list())[0]).toMatchObject({ keyChanged: false, servedSigningKey: null });
   });
 
   it('a failed refresh (network or bad index) changes nothing', async () => {

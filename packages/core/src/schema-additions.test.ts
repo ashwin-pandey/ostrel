@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCore } from './core';
-import { CORE_API_SURFACE, createStubCore, type InstallPlan, type Manga, type SourceMethod } from './core-api';
+import { CORE_API_SURFACE, createStubCore, type AvailablePackage, type InstallPlan, type Manga, type SourceMethod } from './core-api';
 import { FileNotFoundError } from './ports';
 import { createFakePorts } from './testing/fakes';
 
@@ -22,6 +22,16 @@ describe('API additions from the Komikku comparison', () => {
     expect(plan.extraHost).toBe('downloads.example.invalid');
     const none: Pick<InstallPlan, 'extraHost'> = { extraHost: null };
     expect(none.extraHost).toBeNull();
+  });
+});
+
+describe('AvailablePackage.pkgRowId (the install screen acts on installed packages by row id)', () => {
+  it('is a number for an installed or updatable package and null for an available one', () => {
+    const base: Omit<AvailablePackage, 'state' | 'installedVersion' | 'pkgRowId'> = { pkgId: 'com.example.s', name: 'S', version: 1, contentType: 'manga', contentWarning: 'safe', domains: [], sources: [], icon: null };
+    const installed: AvailablePackage = { ...base, state: 'installed', installedVersion: 1, pkgRowId: 4 };
+    const available: AvailablePackage = { ...base, state: 'available', installedVersion: null, pkgRowId: null };
+    expect(installed.pkgRowId).toBe(4);
+    expect(available.pkgRowId).toBeNull();
   });
 });
 

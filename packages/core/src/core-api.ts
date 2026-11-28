@@ -63,6 +63,8 @@ export type AvailablePackage = {
   icon: string | null;
   state: 'available' | 'installed' | 'update';
   installedVersion: number | null;
+  /** Row id of the installed package when state is installed or update, otherwise null. */
+  pkgRowId: number | null;
 };
 
 export type InstallPlan = {

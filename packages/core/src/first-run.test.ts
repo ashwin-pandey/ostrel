@@ -18,7 +18,7 @@ describe('first run', () => {
     await createCore(ports);
     await createCore(ports);
     const rows = await ports.db.query<{ n: number }>('SELECT COUNT(*) AS n FROM schema_migration');
-    expect(rows[0]?.n).toBe(2);
+    expect(rows[0]?.n).toBe(3);
   });
 
   it('maps stored rows to Repo and SourcePkg values', async () => {
@@ -35,7 +35,7 @@ describe('first run', () => {
     const [repo] = await core.repos.list();
     expect(repo).toEqual({
       id: 1, url: 'https://repo.example.invalid/x', name: 'My Repo', badgeLabel: 'MR', signingKey: 'a'.repeat(64),
-      addedAt: 1000, consentedAt: 1001, enabled: true, lastRefreshedAt: null, keyChanged: false,
+      addedAt: 1000, consentedAt: 1001, enabled: true, lastRefreshedAt: null, keyChanged: false, servedSigningKey: null,
     });
     const [pkg] = await core.sources.list();
     expect(pkg).toEqual({

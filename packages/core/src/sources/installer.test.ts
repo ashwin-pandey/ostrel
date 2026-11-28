@@ -376,6 +376,22 @@ describe('available', () => {
     ]);
   });
 
+  it('carries the row id of installed and updatable packages and null for available ones', async () => {
+    const a = pkg('com.example.aa'), b = pkg('com.example.bb'), c = pkg('com.example.cc');
+    const { core, repo, serve } = await setup({ packages: [a, b, c] });
+    await planAndInstall(core, repo.id, 'com.example.aa');
+    await planAndInstall(core, repo.id, 'com.example.bb');
+    await serve([a, pkg('com.example.bb', { version: 2 }), c]);
+    const rows = await core.sources.list();
+    const idOf = (pkgId: string) => rows.find((r) => r.pkgId === pkgId)?.id;
+    const list = await core.sources.available(repo.id);
+    expect(list.map((p) => [p.pkgId, p.pkgRowId])).toEqual([
+      ['com.example.aa', idOf('com.example.aa')],
+      ['com.example.bb', idOf('com.example.bb')],
+      ['com.example.cc', null],
+    ]);
+  });
+
   it('is empty while the repository is keyChanged', async () => {
     const { core, repo, serve } = await setup();
     await serve([pkg(ID)], { keys: KEY_B });
