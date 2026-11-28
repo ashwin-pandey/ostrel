@@ -1,0 +1,54 @@
+import { createCore, type Core, type Ports } from '@ostrel/core';
+import type { Runner } from '@ostrel/source-runtime';
+import { createResilientRunner, type ResilientRunner } from './lifecycle';
+
+/** iOS keeps memory tight: at most two sandbox workers and two source calls at once (amendments K). */
+export const IOS_MAX_WORKERS = 2;
+
+export type BootstrapDeps = {
+  /** Opens the database and builds the five ports. Rejects when the database cannot be opened. */
+  openPorts(): Promise<Ports>;
+  /** Builds the sandbox runner (the app passes the Web Worker factory). */
+  createRunner(opts: { maxWorkers: number }): Runner;
+};
+
+export type Bootstrap = {
+  /** One Core per page load; a failed start is forgotten so the next call (Retry) tries again. */
+  bootstrap(): Promise<Core>;
+  /** The runner of the started core, for the resume hook; undefined before a successful start. */
+  runner(): ResilientRunner | undefined;
+};
+
+export function createBootstrap(deps: BootstrapDeps): Bootstrap {
+  let started: Promise<Core> | undefined;
+  let runner: ResilientRunner | undefined;
+  return {
+    bootstrap() {
+      started ??= (async () => {
+        const ports = await deps.openPorts();
+        const r = createResilientRunner(() => deps.createRunner({ maxWorkers: IOS_MAX_WORKERS }));
+        try {
+          const core = await createCore(ports, { runner: r, maxConcurrentCalls: IOS_MAX_WORKERS });
+          runner = r;
+          return core;
+        } catch (e) {
+          r.dispose();
+          throw e;
+        }
+      })();
+      started.catch(() => {
+        started = undefined;
+      });
+      return started;
+    },
+    runner: () => runner,
+  };
+}
+
+/** Text a person can paste into a bug report. No addresses: repository and source URLs are the user's business. */
+export function buildDiagnostics(info: { appVersion: string; osVersion: string; error: unknown }): string {
+  const e = info.error;
+  const name = e instanceof Error ? e.name : typeof e;
+  const message = (e instanceof Error ? e.message : String(e)).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address removed]');
+  return [`Ostrel ${info.appVersion}`, info.osVersion, `${name}: ${message}`].join('\n');
+}

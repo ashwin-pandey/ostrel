@@ -20,11 +20,14 @@ BUNDLE_ID="$(node -e "import('$MOBILE/capacitor.config.ts').then(m => console.lo
 [ -n "$BUNDLE_ID" ] || BUNDLE_ID="$(grep -oE "appId: '[^']+'" "$MOBILE/capacitor.config.ts" | cut -d"'" -f2)"
 
 echo "1/5 web build ($WEB_MODE)"; (cd "$MOBILE" && npx vite build --mode "$WEB_MODE" >/dev/null)
+# One version for the project: the root package.json; the build number is the commit count.
+APP_VERSION="$(node -p "require('$ROOT/package.json').version")"
+APP_BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 echo "2/5 copy web assets";     (cd "$MOBILE" && npx cap copy ios >/dev/null)
 echo "3/5 vendored Swift pkg";  bash "$ROOT/scripts/ios-vendor-capacitor.sh" >/dev/null
 echo "4/5 build and sign";      (cd "$MOBILE/ios/App" && xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
                                   -destination "platform=iOS,id=$OSTREL_DEVICE" -derivedDataPath "$DERIVED" \
-                                  DEVELOPMENT_TEAM="$OSTREL_TEAM_ID" -allowProvisioningUpdates build >"$DERIVED.log" 2>&1) \
+                                  DEVELOPMENT_TEAM="$OSTREL_TEAM_ID" MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" -allowProvisioningUpdates build >"$DERIVED.log" 2>&1) \
                                   || { echo "build failed; see $DERIVED.log" >&2; grep -E "error:" "$DERIVED.log" | head -8 >&2; exit 1; }
 echo "5/5 install and launch"
 xcrun devicectl device install app --device "$OSTREL_DEVICE" "$DERIVED/Build/Products/Debug-iphoneos/App.app" >/dev/null
