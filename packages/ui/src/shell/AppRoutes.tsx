@@ -1,7 +1,10 @@
 import { Navigate, Route, Routes } from 'react-router';
-import { EmptyLibrary } from '../screens/library/EmptyLibrary';
 import { TabScreen } from '../screens/placeholder/TabScreen';
 import { AddRepository } from '../screens/browse/AddRepository';
+import { GlobalSearch } from '../screens/browse/GlobalSearch';
+import { SourceCatalogue } from '../screens/browse/SourceCatalogue';
+import { Categories } from '../screens/library/Categories';
+import { Library } from '../screens/library/Library';
 import { BrowseTabs } from '../screens/browse/BrowseTabs';
 import { Repositories } from '../screens/browse/Repositories';
 import { RepoSources } from '../screens/browse/RepoSources';
@@ -20,7 +23,7 @@ export function AppRoutes() {
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<Navigate to={routes.library} replace />} />
-        <Route path={routes.library} element={<EmptyLibrary />} />
+        <Route path={routes.library} element={<Library />} />
         <Route path={routes.updates} element={<TabScreen title="Updates" message="New chapters will show up here." />} />
         <Route path={routes.history} element={<TabScreen title="History" message="Chapters you read will show up here." />} />
         <Route path={routes.browse} element={<BrowseTabs />}>
@@ -28,10 +31,13 @@ export function AppRoutes() {
           <Route path="repositories" element={<Repositories />} />
         </Route>
         <Route path={browseRoutes.add} element={<AddRepository />} />
+        <Route path={browseRoutes.search} element={<GlobalSearch />} />
+        <Route path="/browse/source/:sourceId" element={<SourceCatalogue />} />
         <Route path={`${browseRoutes.repositories}/:repoId`} element={<RepoSources />} />
         <Route path={routes.more} element={<More />} />
         <Route path={moreRoutes.backup} element={<Backup />} />
         <Route path={moreRoutes.about} element={<About />} />
+        <Route path={moreRoutes.categories} element={<Categories />} />
         <Route path={moreRoutes.advanced} element={<Advanced />} />
         <Route path={moreRoutes.installStatus} element={<InstallStatus />} />
         <Route path="*" element={<Navigate to={routes.library} replace />} />

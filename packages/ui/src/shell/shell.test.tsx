@@ -13,7 +13,7 @@ import { routes } from '../routes';
 function renderApp(path = '/library') {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <CoreProvider core={createStubCore()}>
+      <CoreProvider core={createStubCore({ library: { list: async () => [] }, categories: { list: async () => [] }, sources: { list: async () => [] } })}>
         <AppRoutes />
       </CoreProvider>
     </MemoryRouter>,
@@ -49,14 +49,15 @@ describe('app shell', () => {
     expect(screen.getByRole('link', { name: 'Library' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('first-run Library shows "No sources yet" and an "Add a repository" button', () => {
+  it('first-run Library shows "No sources yet" and an "Add a repository" button', async () => {
     renderApp('/library');
-    expect(screen.getByText('No sources yet')).toBeInTheDocument();
+    expect(await screen.findByText('No sources yet')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add a repository' })).toBeInTheDocument();
   });
 
-  it('first-run text contains no URL and no source name', () => {
+  it('first-run text contains no URL and no source name', async () => {
     const { container } = renderApp('/library');
+    await screen.findByText('No sources yet');
     const text = container.textContent ?? '';
     expect(text).not.toMatch(/https?:\/\//i);
     expect(text).not.toMatch(/index\.json/i);
@@ -75,6 +76,7 @@ describe('app shell', () => {
 
   it('has no accessibility violations on the first-run Library', async () => {
     const { container } = renderApp('/library');
+    await screen.findByText('No sources yet');
     const results = await axe.run(container, { rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } });
     expect(results.violations.map((v) => v.id)).toEqual([]);
   });

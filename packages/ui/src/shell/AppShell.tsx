@@ -7,7 +7,7 @@ import { TabBar } from './TabBar';
 export function AppShell() {
   return (
     <div className="app-shell">
-      <div className="app-shell__body">
+      <div className="app-shell__body" data-scroll-root>
         <ExpiryBanner />
         <ErrorBoundary>
           <Outlet />

@@ -27,6 +27,8 @@ function fakeCore() {
     return row;
   });
   const core = createStubCore({
+    library: { list: async () => [] },
+    categories: { list: async () => [] },
     repos: { list: async () => [...repos], preview: async () => preview(), add },
     sources: {
       available: async () => [...catalogue],
@@ -52,7 +54,7 @@ describe('source management flow (first run to an installed source)', () => {
       </MemoryRouter>,
     );
     // first run: empty Library points the user to Browse
-    expect(screen.getByText('No sources yet')).toBeInTheDocument();
+    expect(await screen.findByText('No sources yet')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Add a repository' }));
 
     // Browse > Sources is empty and points to the repositories

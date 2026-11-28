@@ -26,6 +26,8 @@ export interface Platform {
   shareFile(file: { name: string; mime: string; bytes: Uint8Array }): Promise<void>;
   /** `null` when the user cancels. */
   pickFile(): Promise<PickedFile | null>;
+  /** Turns an app-relative file path (from the image service) into a URL an image can show: `Capacitor.convertFileSrc` on device. */
+  fileUrl(path: string): string;
 }
 
 /** A platform with nothing available: used when no provider is mounted. */
@@ -37,6 +39,7 @@ export const noPlatform: Platform = {
     throw new Error('sharing is not available here');
   },
   pickFile: async () => null,
+  fileUrl: (path) => path,
 };
 
 const PlatformContext = createContext<Platform>(noPlatform);
