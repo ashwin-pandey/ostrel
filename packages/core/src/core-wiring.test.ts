@@ -31,9 +31,9 @@ describe('createCore wires the implemented services', () => {
     await expect(core.browse.popular(1, 1)).rejects.not.toBeInstanceOf(NotImplementedError);
   });
 
-  it('services that are not built yet still throw NotImplementedError', async () => {
+  it('backup is built: it exports a file instead of throwing NotImplementedError', async () => {
     const core = await createCore(createFakePorts());
-    expect(() => core.backup.export()).toThrow(NotImplementedError);
+    expect(await core.backup.export()).toBeInstanceOf(Uint8Array);
     expect(await core.images.usage()).toEqual({ bytes: 0, count: 0 }); // built in T3.4
   });
 });

@@ -31,5 +31,7 @@ echo "4/5 build and sign";      (cd "$MOBILE/ios/App" && xcodebuild -project App
                                   || { echo "build failed; see $DERIVED.log" >&2; grep -E "error:" "$DERIVED.log" | head -8 >&2; exit 1; }
 echo "5/5 install and launch"
 xcrun devicectl device install app --device "$OSTREL_DEVICE" "$DERIVED/Build/Products/Debug-iphoneos/App.app" >/dev/null
-xcrun devicectl device process launch --terminate-existing --device "$OSTREL_DEVICE" "$BUNDLE_ID"
+# OSTREL_LAUNCH_ARGS: extra launch arguments, for example "-ostrel-fixture host=ip:port" (DEBUG builds only act on it).
+# shellcheck disable=SC2086
+xcrun devicectl device process launch --terminate-existing --device "$OSTREL_DEVICE" "$BUNDLE_ID" ${OSTREL_LAUNCH_ARGS:-}
 echo "installed and launched $BUNDLE_ID"

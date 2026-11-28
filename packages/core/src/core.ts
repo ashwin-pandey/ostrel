@@ -3,6 +3,7 @@ import { runMigrations, type Migration } from './db/migrate';
 import { MIGRATIONS } from './db/migrations';
 import { createStubCore, type Core } from './core-api';
 import { createBrowseService } from './browse/browse-service';
+import { createBackupService } from './backup/backup-service';
 import { createCategoryService } from './library/categories';
 import { createHistoryService } from './history/history-service';
 import { createLibraryService } from './library/library-service';
@@ -55,5 +56,6 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     chapters: createChapterService(ports, { settings, invoke: invoker.invoke }),
     manga: createMangaService(ports, { sources: invoker }),
     settings,
+    backup: createBackupService(ports),
   });
 }
