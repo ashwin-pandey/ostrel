@@ -208,3 +208,20 @@ export const historyItem = (o: Partial<HistoryItem> = {}): HistoryItem => ({
   durationS: 120,
   ...o,
 });
+
+/** A connectivity source tests can flip: `set(false)` goes offline, `set(true)` comes back. */
+export function fakeConnectivity(initial = true) {
+  let online = initial;
+  const listeners = new Set<(online: boolean) => void>();
+  return {
+    online: () => online,
+    subscribe: (fn: (online: boolean) => void) => {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+    set: (value: boolean) => {
+      online = value;
+      for (const fn of [...listeners]) fn(value);
+    },
+  };
+}

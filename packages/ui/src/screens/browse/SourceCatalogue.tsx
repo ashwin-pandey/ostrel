@@ -7,6 +7,7 @@ import { Loader } from '../../brand/Loader';
 import type { CoverItem } from '../../components/Cover';
 import { CoverGrid } from '../../components/CoverGrid';
 import { EmptyState } from '../../components/EmptyState';
+import { ErrorState } from '../../components/ErrorState';
 import { InlineError } from '../../components/InlineError';
 import { ScreenBar } from '../../components/ScreenBar';
 import { useNearEnd } from '../../lib/use-near-end';
@@ -94,7 +95,7 @@ export function SourceCatalogue() {
       </div>
 
       {list.isError ? (
-        <InlineError message={describeError(list.error)} onRetry={() => void list.refetch()} />
+        <ErrorState error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isPending ? (
         <Loader />
       ) : items.length === 0 ? (
