@@ -28,6 +28,10 @@ export interface Platform {
   pickFile(): Promise<PickedFile | null>;
   /** Turns an app-relative file path (from the image service) into a URL an image can show: `Capacitor.convertFileSrc` on device. */
   fileUrl(path: string): string;
+  /** Called when a URL from `fileUrl` is no longer shown. A no-op on device; the test rig revokes its blob URL here. */
+  releaseFileUrl(url: string): void;
+  /** Keeps the screen on while reading (a Capacitor plugin on device). Pass false to release. */
+  keepAwake(on: boolean): Promise<void>;
   /** Opens an https address in the system browser (never inside the app's own web view). */
   openUrl(url: string): Promise<void>;
 }
@@ -42,6 +46,8 @@ export const noPlatform: Platform = {
   },
   pickFile: async () => null,
   fileUrl: (path) => path,
+  releaseFileUrl: () => undefined,
+  keepAwake: async () => undefined,
   openUrl: async (url) => {
     window.open(url, '_blank', 'noopener,noreferrer');
   },
