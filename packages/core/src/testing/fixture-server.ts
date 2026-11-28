@@ -16,6 +16,8 @@ const BUILT_IN: FixtureRoutes = {
     await sleep(Number(new URL(req.path, 'http://x').searchParams.get('ms')) || 0);
     return { body: 'slow' };
   },
+  '/echo-body': (req) => ({ headers: { 'content-type': 'application/octet-stream' }, body: req.body }),
+  '/cookies': () => ({ headers: { 'set-cookie': ['a=1; Path=/', 'b=2; Path=/x'] }, body: 'cookies' }),
   '/status': (req) => ({ status: Number(new URL(req.path, 'http://x').searchParams.get('code')) || 200, body: '' }),
 };
 

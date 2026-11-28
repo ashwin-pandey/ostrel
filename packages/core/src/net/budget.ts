@@ -1,0 +1,22 @@
+import { GatewayError } from './errors';
+import { DEFAULT_BUDGET } from './limits';
+
+export { DEFAULT_BUDGET };
+
+export type CallBudget = { chargeRequest(): void; chargeBytes(n: number): void };
+
+/** Counts what one source call has used; throws `GatewayError('BUDGET_*')` the moment a limit is crossed. */
+export function createCallBudget(limits: { requests: number; bytes: number } = DEFAULT_BUDGET): CallBudget {
+  let requests = 0;
+  let bytes = 0;
+  return {
+    chargeRequest() {
+      if (++requests > limits.requests) throw new GatewayError('BUDGET_REQUESTS', `more than ${limits.requests} requests in one call`);
+    },
+    chargeBytes(n: number) {
+      if (!Number.isInteger(n) || n < 0) throw new RangeError('byte count must be a non-negative integer');
+      bytes += n;
+      if (bytes > limits.bytes) throw new GatewayError('BUDGET_BYTES', `more than ${limits.bytes} response bytes in one call`);
+    },
+  };
+}

@@ -1,5 +1,5 @@
 import { render, type RenderResult } from '@testing-library/react';
-import { createStubCore, type AvailablePackage, type Category, type Core, type LibraryItem, type CoreOverrides, type InstallPlan, type Repo, type RepoPreview, type SourceInfo, type SourcePkg, type UpdatePlan } from '@ostrel/core';
+import { createStubCore, type AvailablePackage, type Category, type Chapter, type Core, type HistoryItem, type Manga, type LibraryItem, type CoreOverrides, type InstallPlan, type Repo, type RepoPreview, type SourceInfo, type SourcePkg, type UpdatePlan } from '@ostrel/core';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { noPlatform, PlatformProvider, type InstallStatusInfo, type Platform } from '../platform/Platform';
@@ -172,3 +172,38 @@ export const category = (o: Partial<Category> = {}): Category => ({ id: 1, name:
 
 /** `n` library items with ids 1..n, for windowing tests. */
 export const manyItems = (n: number): LibraryItem[] => Array.from({ length: n }, (_, i) => libraryItem({ id: i + 1, title: `Series ${i + 1}`, remoteKey: `/s/${i + 1}`, coverUrl: null }));
+
+export const manga = (o: Partial<Manga> = {}): Manga => ({ ...libraryItem(), ...o }) as Manga;
+
+export const chapter = (o: Partial<Chapter> = {}): Chapter => ({
+  id: 100,
+  mangaId: 1,
+  remoteKey: '/c/100',
+  name: 'Chapter 1',
+  number: 1,
+  scanlator: 'Example Group',
+  uploadedAt: null,
+  read: false,
+  bookmark: false,
+  lastPageRead: 0,
+  downloaded: false,
+  missing: false,
+  position: 0,
+  ...o,
+});
+
+/** `n` chapters, "Chapter n" is the newest (position 0), "Chapter 1" the oldest. */
+export const manyChapters = (n: number, mangaId = 1): Chapter[] =>
+  Array.from({ length: n }, (_, i) => chapter({ id: 1000 + n - i, mangaId, remoteKey: `/c/${n - i}`, name: `Chapter ${n - i}`, number: n - i, position: i }));
+
+export const historyItem = (o: Partial<HistoryItem> = {}): HistoryItem => ({
+  id: 1,
+  chapterId: 100,
+  mangaId: 1,
+  mangaTitle: 'Orbit Garden',
+  chapterName: 'Chapter 31',
+  coverUrl: null,
+  readAt: Date.now(),
+  durationS: 120,
+  ...o,
+});

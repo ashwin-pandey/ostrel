@@ -176,6 +176,18 @@ describe('fixture server', () => {
     }
   });
 
+  it('/echo-body returns the posted bytes and /cookies sets two cookies', async () => {
+    const s = await startFixtureServer({});
+    try {
+      const echoed = await fetch(`http://127.0.0.1:${s.port}/echo-body`, { method: 'POST', body: new Uint8Array([0, 1, 2, 255]) });
+      expect(Array.from(new Uint8Array(await echoed.arrayBuffer()))).toEqual([0, 1, 2, 255]);
+      const c = await fetch(`http://127.0.0.1:${s.port}/cookies`);
+      expect(c.headers.getSetCookie()).toEqual(['a=1; Path=/', 'b=2; Path=/x']);
+    } finally {
+      await s.close();
+    }
+  });
+
   it('/echo returns request headers, /status sets the code, /slow waits, custom routes win', async () => {
     const s = await startFixtureServer({ '/custom': () => ({ status: 201, body: 'made' }) });
     try {

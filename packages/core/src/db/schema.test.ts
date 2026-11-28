@@ -63,3 +63,22 @@ describe('schema', () => {
     }
   });
 });
+
+describe('source state tables (migration 0004)', () => {
+  it('source_cookie_jar and source_storage exist and cascade with their source', async () => {
+    const { db } = await setup();
+    await db.exec("INSERT INTO source_cookie_jar(source_id, blob, updated_at) VALUES (1, 'x', 1)");
+    await db.exec("INSERT INTO source_storage(source_id, key, value) VALUES (1, 'k', 'v')");
+    await db.exec('DELETE FROM source_pkg WHERE id = 1');
+    expect(await db.query('SELECT * FROM source_cookie_jar')).toEqual([]);
+    expect(await db.query('SELECT * FROM source_storage')).toEqual([]);
+  });
+
+  it('one jar per source and one value per (source, key)', async () => {
+    const { db } = await setup();
+    await db.exec("INSERT INTO source_cookie_jar(source_id, blob, updated_at) VALUES (1, 'x', 1)");
+    await expect(db.exec("INSERT INTO source_cookie_jar(source_id, blob, updated_at) VALUES (1, 'y', 2)")).rejects.toThrow();
+    await db.exec("INSERT INTO source_storage(source_id, key, value) VALUES (1, 'k', 'v')");
+    await expect(db.exec("INSERT INTO source_storage(source_id, key, value) VALUES (1, 'k', 'w')")).rejects.toThrow();
+  });
+});

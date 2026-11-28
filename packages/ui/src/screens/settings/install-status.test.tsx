@@ -71,7 +71,7 @@ describe('ExpiryBanner (on for everyone)', () => {
 
   it('appears at the top of the app shell on every tab', async () => {
     render(
-      <MemoryRouter initialEntries={['/history']}>
+      <MemoryRouter initialEntries={['/updates']}>
         <CoreProvider core={createStubCore()}>
           <PlatformProvider platform={{ ...noPlatform, installStatus: async () => installInfo({ level: 'soon', remainingMs: 20 * MS_HOUR }) }}>
             <AppRoutes />
