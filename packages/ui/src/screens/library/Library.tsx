@@ -9,7 +9,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
 import { browseRoutes, moreRoutes } from '../../routes';
 import { describeError } from '../browse/errors';
-import { useHideNsfw, usePkgRows } from '../browse/queries';
+import { useHideNsfw, usePkgRows, useSourceEntries } from '../browse/queries';
 import { EmptyLibrary } from './EmptyLibrary';
 import { LibraryFilterSheet } from './LibraryFilterSheet';
 import { useCategories, useGridColumns, useLibrary } from './queries';
@@ -22,6 +22,7 @@ export function Library() {
   const [filters, setFilters] = useState<LibraryQuery['filters']>({});
   const [sort, setSort] = useState<LibraryQuery['sort']>('lastRead');
   const [direction, setDirection] = useState<LibraryQuery['direction']>('desc');
+  const [languages, setLanguages] = useState<string[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -30,6 +31,9 @@ export function Library() {
   const columns = useGridColumns();
   const categories = useCategories();
   const pkgs = usePkgRows();
+  const entries = useSourceEntries();
+  // The languages the user can pick from are the ones of the installed sources.
+  const installedLanguages = [...new Set((entries.data ?? []).map((s) => s.lang))].sort();
 
   const query: LibraryQuery = {
     filters,
@@ -37,13 +41,15 @@ export function Library() {
     direction,
     hideNsfw: hideNsfw.value ?? true,
     ...(categoryId !== undefined ? { categoryId } : {}),
+    ...(languages.length > 0 ? { languages } : {}),
     ...(search.trim() !== '' ? { search: search.trim() } : {}),
   };
   const library = useLibrary(query, hideNsfw.settled && !pkgs.isPending);
 
-  const narrowed = Object.keys(filters).length > 0 || search.trim() !== '' || categoryId !== undefined;
+  const narrowed = Object.keys(filters).length > 0 || languages.length > 0 || search.trim() !== '' || categoryId !== undefined;
   const reset = () => {
     setFilters({});
+    setLanguages([]);
     setSearch('');
     setSearchOpen(false);
     setCategoryId(undefined);
@@ -116,6 +122,9 @@ export function Library() {
           direction={direction}
           columns={columns.value}
           onFilters={setFilters}
+          languages={installedLanguages}
+          selectedLanguages={languages}
+          onLanguages={setLanguages}
           onSort={setSort}
           onDirection={setDirection}
           onColumns={columns.set}

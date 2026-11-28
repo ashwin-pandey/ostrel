@@ -17,12 +17,25 @@ const SORTS: { key: LibraryQuery['sort']; label: string }[] = [
 ];
 const COLUMNS = [2, 3, 4, 5];
 
+/** "English" for "en"; the code itself when the platform does not know it. */
+function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
 export type LibraryFilterSheetProps = {
   filters: LibraryQuery['filters'];
   sort: LibraryQuery['sort'];
   direction: LibraryQuery['direction'];
   columns: number;
   onFilters: (filters: LibraryQuery['filters']) => void;
+  /** Languages of the installed sources; the section shows only when there is a choice (two or more). */
+  languages: string[];
+  selectedLanguages: string[];
+  onLanguages: (languages: string[]) => void;
   onSort: (sort: LibraryQuery['sort']) => void;
   onDirection: (direction: LibraryQuery['direction']) => void;
   onColumns: (n: number) => void;
@@ -30,7 +43,7 @@ export type LibraryFilterSheetProps = {
 };
 
 /** Filter, Sort and Display in one sheet over the Library, as in Mihon and Komikku (mock 11). */
-export function LibraryFilterSheet({ filters, sort, direction, columns, onFilters, onSort, onDirection, onColumns, onClose }: LibraryFilterSheetProps) {
+export function LibraryFilterSheet({ filters, sort, direction, columns, onFilters, languages, selectedLanguages, onLanguages, onSort, onDirection, onColumns, onClose }: LibraryFilterSheetProps) {
   const [tab, setTab] = useState<Tab>('Filter');
   return (
     <Sheet title="Filter and sort" onClose={onClose}>
@@ -64,6 +77,28 @@ export function LibraryFilterSheet({ filters, sort, direction, columns, onFilter
             </li>
           ))}
         </ul>
+      ) : null}
+
+      {tab === 'Filter' && languages.length > 1 ? (
+        <>
+          <h3 className="sh">Language</h3>
+          <ul className="list" role="group" aria-label="Language">
+            {languages.map((code) => (
+              <li key={code} className="row">
+                <label className="grow t" htmlFor={`l-${code}`}>
+                  {languageName(code)}
+                </label>
+                <input
+                  id={`l-${code}`}
+                  type="checkbox"
+                  className="switch"
+                  checked={selectedLanguages.includes(code)}
+                  onChange={(e) => onLanguages(e.target.checked ? [...selectedLanguages, code].sort() : selectedLanguages.filter((c) => c !== code))}
+                />
+              </li>
+            ))}
+          </ul>
+        </>
       ) : null}
 
       {tab === 'Sort' ? (

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { GlobalSearchEvent } from '@ostrel/core';
+import type { BrowsePage, GlobalSearchEvent } from '@ostrel/core';
 import { Link } from 'react-router';
 import { Loader } from '../../brand/Loader';
 import { Cover } from '../../components/Cover';
@@ -10,6 +10,15 @@ import { useCore } from '../../shell/CoreProvider';
 import { useSourceEntries } from './queries';
 
 const MAX_PER_SOURCE = 20;
+
+/** One source's section. A source can report valid titles and then an error (a partial result): both are kept. */
+type Row = { sourceId: number; items: BrowsePage['items'] | null; error: boolean };
+
+function addEvent(rows: Row[], event: GlobalSearchEvent): Row[] {
+  const old = rows.find((r) => r.sourceId === event.sourceId) ?? { sourceId: event.sourceId, items: null, error: false };
+  const row: Row = event.status === 'ok' ? { ...old, items: event.items } : { ...old, error: true };
+  return [...rows.filter((r) => r.sourceId !== event.sourceId), row];
+}
 
 /**
  * Global search (mock 16): the installed sources are searched in turn. A source that cannot be reached shows its
@@ -22,7 +31,7 @@ export function GlobalSearch() {
   const [text, setText] = useState('');
   const [query, setQuery] = useState<string | null>(null);
   const [pinnedOnly, setPinnedOnly] = useState(false);
-  const [events, setEvents] = useState<GlobalSearchEvent[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
   const [searching, setSearching] = useState(false);
   const [failed, setFailed] = useState(false);
   const iterator = useRef<AsyncIterator<GlobalSearchEvent> | null>(null);
@@ -30,7 +39,7 @@ export function GlobalSearch() {
   useEffect(() => {
     if (query === null) return;
     let cancelled = false;
-    setEvents([]);
+    setRows([]);
     setFailed(false);
     setSearching(true);
     (async () => {
@@ -41,7 +50,7 @@ export function GlobalSearch() {
           const next = await it.next();
           if (cancelled || next.done) break;
           const event = next.value;
-          setEvents((all) => [...all.filter((e) => e.sourceId !== event.sourceId), event]);
+          setRows((all) => addEvent(all, event));
         }
       } catch {
         if (!cancelled) setFailed(true);
@@ -82,29 +91,31 @@ export function GlobalSearch() {
           <span>The search could not be started. Try again.</span>
         </div>
       ) : null}
-      {events.map((event) => {
-        const name = nameOf(event.sourceId);
+      {rows.map((row) => {
+        const name = nameOf(row.sourceId);
+        const items = row.items ?? [];
         return (
-          <section key={event.sourceId} aria-label={name}>
+          <section key={row.sourceId} aria-label={name}>
             <h2 className="sh">
               {name}
-              {event.status === 'ok' && event.items.length > 0 ? <span className="sh__count">{event.items.length === 1 ? '1 result' : `${event.items.length} results`}</span> : null}
+              {items.length > 0 ? <span className="sh__count">{items.length === 1 ? '1 result' : `${items.length} results`}</span> : null}
             </h2>
-            {event.status === 'error' ? (
-              <div className="note note--err" role="alert">
-                <span>{online ? 'This source could not be searched.' : "You're offline."}</span>
-              </div>
-            ) : event.items.length === 0 ? (
-              <p className="screen__hint">No results</p>
-            ) : (
+            {items.length > 0 ? (
               <div className="hs">
-                {event.items.slice(0, MAX_PER_SOURCE).map((m) => (
+                {items.slice(0, MAX_PER_SOURCE).map((m) => (
                   <Link key={m.id} to={mangaRoutes.detail(m.id)} className="cover-link hs__item">
                     <Cover item={{ id: m.id, sourceId: m.sourceId, title: m.title, coverUrl: m.coverUrl }} />
                   </Link>
                 ))}
               </div>
+            ) : row.error ? null : (
+              <p className="screen__hint">No results</p>
             )}
+            {row.error ? (
+              <div className="note note--err" role="alert">
+                <span>{online ? 'This source could not be searched.' : "You're offline."}</span>
+              </div>
+            ) : null}
           </section>
         );
       })}
