@@ -207,3 +207,18 @@ export class SourceResultError extends Error {
     this.dropped = dropped;
   }
 }
+
+/** The update widens domains, permissions or the content warning, and the caller did not pass `approveWidening: true`. */
+export class ReapprovalRequiredError extends Error {
+  readonly code = 'REAPPROVAL_REQUIRED';
+  readonly addedDomains: string[];
+  readonly addedPermissions: string[];
+  readonly contentWarningChanged: boolean;
+  constructor(widening: { addedDomains: string[]; addedPermissions: string[]; contentWarningChanged: boolean }) {
+    super('this update widens what the source may do and needs the user\'s explicit approval');
+    this.name = 'ReapprovalRequiredError';
+    this.addedDomains = widening.addedDomains;
+    this.addedPermissions = widening.addedPermissions;
+    this.contentWarningChanged = widening.contentWarningChanged;
+  }
+}

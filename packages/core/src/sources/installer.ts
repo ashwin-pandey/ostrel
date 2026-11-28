@@ -15,6 +15,7 @@ import {
   PackageVerifyError,
   PkgNotFoundError,
   PlanConsumedError,
+  ReapprovalRequiredError,
   RepoKeyChangedError,
   RepoNotFoundError,
   UninstallBlockedError,
@@ -352,7 +353,7 @@ export function createSourceInstaller(
       };
     },
 
-    applyUpdate: (plan: UpdatePlan, confirm: true) => {
+    applyUpdate: (plan: UpdatePlan, confirm: true, opts?: { approveWidening?: boolean }) => {
       const refused = unconfirmed(confirm);
       if (refused) return refused;
       if (plan.keyChanged) return Promise.reject(new RepoKeyChangedError());
@@ -363,6 +364,17 @@ export function createSourceInstaller(
         if (existing.trusted_at === null) throw new NotTrustedError();
         if (existing.signing_key !== repo.signing_key || existing.pkg_id !== manifest.id) throw new RepoKeyChangedError();
         if (manifest.version <= existing.version) throw new DowngradeError();
+        // Recomputed from the verified manifest: the plan the caller holds is not evidence of what it approved.
+        const oldDomains = JSON.parse(existing.domains_json) as string[];
+        const oldPerms = JSON.parse(existing.perms_json) as Permission[];
+        const widening = {
+          addedDomains: manifest.domains.filter((d) => !covered(d, oldDomains)),
+          addedPermissions: manifest.permissions.filter((p) => !oldPerms.includes(p)),
+          contentWarningChanged: manifest.contentWarning !== existing.content_warning,
+        };
+        if ((widening.addedDomains.length > 0 || widening.addedPermissions.length > 0 || widening.contentWarningChanged) && opts?.approveWidening !== true) {
+          throw new ReapprovalRequiredError(widening);
+        }
         return toSourcePkg(await commit({ repo, manifest, extracted, sha, existing }));
       });
     },

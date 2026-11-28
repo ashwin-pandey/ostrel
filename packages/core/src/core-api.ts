@@ -113,7 +113,13 @@ export interface SourceService {
   /** At most once per 24 h unless forced. Never installs. */
   checkUpdates(opts?: { force?: boolean }): Promise<SourceUpdateInfo[]>;
   planUpdate(pkgRowId: number): Promise<UpdatePlan>;
-  applyUpdate(plan: UpdatePlan, confirm: true): Promise<SourcePkg>;
+  /**
+   * `confirm: true` approves the update itself. If the verified package widens domains, permissions or the content
+   * warning, it is refused with ReapprovalRequiredError unless `opts.approveWidening` is true, which the UI passes
+   * only after the user has seen `plan.addedDomains`, `addedPermissions` and `contentWarning`. The widening is
+   * recomputed from the verified manifest, never read from `plan`.
+   */
+  applyUpdate(plan: UpdatePlan, confirm: true, opts?: { approveWidening?: boolean }): Promise<SourcePkg>;
   setEnabled(pkgRowId: number, enabled: boolean): Promise<void>;
   setPinned(sourceId: number, pinned: boolean): Promise<void>;
   /** Disables the package immediately and drops trust; keeps library data. */
