@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import type { LibraryItem, LibraryQuery } from '@ostrel/core';
 import { describe, expect, it, vi } from 'vitest';
-import { category, libraryItem, pkgRow, renderWithCore } from '../../testing/test-utils';
+import { category, libraryItem, pkgRow, renderWithCore, sourceInfo } from '../../testing/test-utils';
 import { Library } from './Library';
 
 const settings = (values: Record<string, unknown> = {}) => ({
@@ -163,6 +163,48 @@ describe('Library', () => {
     renderWithCore(<Library />, { overrides: base([libraryItem()], { categories: { list: async () => Promise.reject(new Error('x')) } }) as never });
     expect(await screen.findByRole('link', { name: /Orbit Garden/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^All/ })).toBeInTheDocument();
+  });
+
+  describe('language filter', () => {
+    const twoLanguages = () =>
+      base([libraryItem()], { sources: { list: async () => [pkgRow()], listSources: async () => [sourceInfo({ id: 1, lang: 'en' }), sourceInfo({ id: 2, lang: 'es' }), sourceInfo({ id: 3, lang: 'en' })] } });
+    const openFilter = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+      return screen.getByRole('dialog', { name: 'Filter and sort' });
+    };
+
+    it('lists each installed source language once and sends the chosen ones as languages', async () => {
+      const o = twoLanguages();
+      renderWithCore(<Library />, { overrides: o as never });
+      const dialog = await openFilter();
+      const group = await within(dialog).findByRole('group', { name: 'Language' });
+      expect(within(group).getAllByRole('checkbox').map((c) => c.getAttribute('aria-label') ?? (c as HTMLInputElement).labels?.[0]?.textContent)).toEqual(['English', 'Spanish']);
+      await userEvent.click(within(group).getByRole('checkbox', { name: 'Spanish' }));
+      await waitFor(() => expect(lastQuery(o.library.list as never).languages).toEqual(['es']));
+      await userEvent.click(within(group).getByRole('checkbox', { name: 'English' }));
+      await waitFor(() => expect(lastQuery(o.library.list as never).languages).toEqual(['en', 'es']));
+      await userEvent.click(within(group).getByRole('checkbox', { name: 'Spanish' }));
+      await userEvent.click(within(group).getByRole('checkbox', { name: 'English' }));
+      await waitFor(() => expect(lastQuery(o.library.list as never)).not.toHaveProperty('languages'));
+    });
+
+    it('is left out when only one language is installed', async () => {
+      renderWithCore(<Library />, { overrides: base([libraryItem()], { sources: { list: async () => [pkgRow()], listSources: async () => [sourceInfo({ id: 1, lang: 'en' }), sourceInfo({ id: 2, lang: 'en' })] } }) as never });
+      const dialog = await openFilter();
+      expect(within(dialog).queryByRole('group', { name: 'Language' })).toBeNull();
+    });
+
+    it('a language that no series matches shows No series match, and Reset filters clears it', async () => {
+      const o = twoLanguages();
+      o.library.list.mockImplementation(async (q: LibraryQuery) => (q.languages?.length ? [] : [libraryItem()]));
+      renderWithCore(<Library />, { overrides: o as never });
+      const dialog = await openFilter();
+      await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Spanish' }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Reset filters' }));
+      expect(await screen.findByRole('link', { name: /Orbit Garden/ })).toBeInTheDocument();
+      expect(lastQuery(o.library.list as never)).not.toHaveProperty('languages');
+    });
   });
 
   it('has no accessibility violations, with the sheet closed and open', async () => {
