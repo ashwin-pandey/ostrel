@@ -67,9 +67,9 @@ export function runHttpPortContract(make: (o: { fixture: FixtureOverride }) => P
       const seen = JSON.parse(new TextDecoder().decode(res.body)) as Record<string, string>;
       expect(seen['cookie']).toBe('sid=abc; theme=dark');
       expect(seen['x-test']).toBe('yes');
-      expect(seen['transfer-encoding']).toBeUndefined();
-      expect(seen['proxy-authorization']).toBeUndefined();
-      expect(seen['content-length']).not.toBe('999');
+      expect(seen['transfer-encoding']).toBe(undefined);
+      expect(seen['proxy-authorization']).toBe(undefined);
+      expect(seen['content-length'] === '999').toBe(false);
     });
 
     it('a timeout throws HttpTimeoutError', async () => {
