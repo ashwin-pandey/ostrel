@@ -1,0 +1,40 @@
+// Row shapes as stored (snake_case). The SQL itself lives in db/migrations.
+export type RepoRow = {
+  id: number;
+  url: string;
+  name: string;
+  badge_label: string | null;
+  signing_key: string;
+  added_at: number;
+  consented_at: number;
+  enabled: number;
+  last_refreshed_at: number | null;
+};
+
+export type SourcePkgRow = {
+  id: number;
+  repo_id: number | null;
+  pkg_id: string;
+  version: number;
+  sdk: number;
+  lang: string | null;
+  sha256: string;
+  content_warning: 'safe' | 'mixed' | 'nsfw';
+  domains_json: string;
+  perms_json: string;
+  signing_key: string;
+  trusted_at: number | null;
+  enabled: number;
+  error_count_24h: number;
+};
+
+export type SourceRow = {
+  id: number;
+  source_pkg_id: number;
+  key: string;
+  name: string;
+  lang: string;
+  home_url: string | null;
+  message: string | null;
+  pinned: number;
+};
