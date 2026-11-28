@@ -9,5 +9,16 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@ostrel/shared": "workspace:*"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/fakes.ts"
+  },
+  "devDependencies": {
+    "@types/sql.js": "1.16.1",
+    "sql.js": "1.17.0"
   }
 }
