@@ -65,6 +65,14 @@ const source: MangaSource = {
     return [1, 2, 3].map((n) => ({ url: `${BASE}/pages${chapter.key}/${n}.jpg`, headers: { Referer: `${BASE}/` } }));
   },
 
+  getMangaUrl(manga: SManga): string {
+    return `${BASE}${manga.key}`;
+  },
+
+  getChapterUrl(chapter: SChapter): string {
+    return `${BASE}${chapter.key}`;
+  },
+
   settings(): SettingDef[] {
     return [{ type: 'toggle', key: 'dataSaver', label: 'Data saver', default: false }];
   },

@@ -21,6 +21,11 @@ export interface Source {
   getChapters(manga: SManga): Promise<SChapter[]>;
   /** Manga sources: image URLs plus optional headers. */
   getPages?(chapter: SChapter): Promise<Page[]>;
+  /** Two-step sources: turns a page URL into the final image URL (used when a Page has no imageUrl). */
+  getImageUrl?(page: Page): Promise<string>;
+  /** Where to open a series / chapter in a browser (the globe button, sharing). */
+  getMangaUrl?(manga: SManga): string;
+  getChapterUrl?(chapter: SChapter): string;
   /** Novel sources: the chapter text as structured blocks (never HTML). */
   getNovelChapter?(chapter: SChapter): Promise<NovelChapterContent>;
   settings?(): SettingDef[];

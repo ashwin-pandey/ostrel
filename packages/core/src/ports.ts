@@ -22,6 +22,8 @@ export type DbTx = Pick<DbPort, 'exec' | 'query'> & {
 
 export interface FilePort {
   read(path: string): Promise<Uint8Array>;
+  /** The first `bytes` bytes of a file (or all of it if shorter): checks an image's type without loading it. */
+  readHead(path: string, bytes: number): Promise<Uint8Array>;
   /** Creates missing parent directories. */
   write(path: string, data: Uint8Array): Promise<void>;
   /** Removes a file; a missing path is not an error. */

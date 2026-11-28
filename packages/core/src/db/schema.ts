@@ -9,6 +9,7 @@ export type RepoRow = {
   consented_at: number;
   enabled: number;
   last_refreshed_at: number | null;
+  key_changed: number;
 };
 
 export type SourcePkgRow = {
@@ -19,6 +20,7 @@ export type SourcePkgRow = {
   sdk: number;
   lang: string | null;
   sha256: string;
+  content_type: 'manga' | 'novel';
   content_warning: 'safe' | 'mixed' | 'nsfw';
   domains_json: string;
   perms_json: string;
