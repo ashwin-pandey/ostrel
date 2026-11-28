@@ -11,15 +11,22 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@noble/ed25519": "3.2.0",
+    "@noble/hashes": "2.4.0",
     "@ostrel/shared": "workspace:*",
-    "@ostrel/source-runtime": "workspace:*"
+    "@ostrel/source-runtime": "workspace:*",
+    "fflate": "0.8.3"
   },
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing/fakes.ts"
+    "./testing": "./src/testing/fakes.ts",
+    "./testing/fixtures": "./src/testing/fixtures.ts",
+    "./testing/fixture-server": "./src/testing/fixture-server.ts",
+    "./testing/contracts/test-api": "./src/testing/contracts/test-api.ts"
   },
   "devDependencies": {
     "@types/sql.js": "1.16.1",
+    "esbuild": "0.28.2",
     "sql.js": "1.17.0"
   }
 }
