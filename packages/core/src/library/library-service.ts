@@ -1,0 +1,76 @@
+import type { SManga } from '@ostrel/shared';
+import type { LibraryService } from '../core-api';
+import type { Ports } from '../ports';
+import { CategoryNotFoundError, MangaNotFoundError, SourceNotFoundError } from './errors';
+import { buildLibraryQuery } from './query';
+import { toLibraryItem, toManga, type LibraryRow, type MangaRow } from './rows';
+
+export function createLibraryService(ports: Pick<Ports, 'db' | 'clock'>): LibraryService {
+  const { db, clock } = ports;
+
+  return {
+    upsertFromSource: (sourceId, s: SManga) =>
+      db.transaction(async (tx) => {
+        const src = await tx.query<{ content_type: string }>('SELECT p.content_type AS content_type FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id WHERE s.id = ?', [sourceId]);
+        if (src.length === 0) throw new SourceNotFoundError(sourceId);
+
+        const [old] = await tx.query<MangaRow>('SELECT * FROM manga WHERE source_id = ? AND remote_key = ?', [sourceId, s.key]);
+        if (!old) {
+          await tx.exec(
+            `INSERT INTO manga(source_id, remote_key, content_type, title, cover_url, author, artist, description, status, genres_json, update_strategy)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [sourceId, s.key, src[0]?.content_type, s.title, s.coverUrl ?? null, s.author ?? null, s.artist ?? null, s.description ?? null, s.status ?? 'unknown', JSON.stringify(s.genres ?? []), s.updateStrategy ?? 'always'],
+          );
+        } else {
+          // A list-only sighting carries few fields: whatever the source left out keeps its stored value.
+          await tx.exec(
+            `UPDATE manga SET title = ?, cover_url = ?, author = ?, artist = ?, description = ?, status = ?, genres_json = ?, update_strategy = ? WHERE id = ?`,
+            [
+              s.title,
+              s.coverUrl ?? old.cover_url,
+              s.author ?? old.author,
+              s.artist ?? old.artist,
+              s.description ?? old.description,
+              s.status ?? old.status,
+              s.genres ? JSON.stringify(s.genres) : old.genres_json,
+              s.updateStrategy ?? old.update_strategy,
+              old.id,
+            ],
+          );
+        }
+        const [row] = await tx.query<MangaRow>('SELECT * FROM manga WHERE source_id = ? AND remote_key = ?', [sourceId, s.key]);
+        return toManga(row as MangaRow);
+      }),
+
+    setInLibrary: (mangaId, value, categoryIds) =>
+      db.transaction(async (tx) => {
+        if ((await tx.query('SELECT 1 FROM manga WHERE id = ?', [mangaId])).length === 0) throw new MangaNotFoundError(mangaId);
+
+        if (!value) {
+          await tx.exec('UPDATE manga SET in_library = 0, added_at = NULL WHERE id = ?', [mangaId]);
+          await tx.exec('DELETE FROM manga_category WHERE manga_id = ?', [mangaId]);
+          return;
+        }
+
+        const ids = categoryIds ? [...new Set(categoryIds)] : undefined;
+        if (ids && ids.length > 0) {
+          const found = await tx.query<{ id: number }>(`SELECT id FROM category WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+          const have = new Set(found.map((r) => r.id));
+          const missing = ids.find((id) => !have.has(id));
+          if (missing !== undefined) throw new CategoryNotFoundError(missing);
+        }
+
+        // added_at is stamped when the series enters the library, not on every call.
+        await tx.exec('UPDATE manga SET added_at = CASE WHEN in_library = 1 THEN added_at ELSE ? END, in_library = 1 WHERE id = ?', [clock.now().getTime(), mangaId]);
+        if (ids) {
+          await tx.exec('DELETE FROM manga_category WHERE manga_id = ?', [mangaId]);
+          for (const id of ids) await tx.exec('INSERT INTO manga_category(manga_id, category_id) VALUES (?, ?)', [mangaId, id]);
+        }
+      }),
+
+    async list(query) {
+      const { sql, params } = buildLibraryQuery(query);
+      return (await db.query<LibraryRow>(sql, params)).map(toLibraryItem);
+    },
+  };
+}

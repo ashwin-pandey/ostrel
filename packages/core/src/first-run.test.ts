@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCore } from './core';
+import { MIGRATIONS } from './db/migrations';
 import { createFakePorts } from './testing/fakes';
 
 describe('first run', () => {
@@ -18,7 +19,7 @@ describe('first run', () => {
     await createCore(ports);
     await createCore(ports);
     const rows = await ports.db.query<{ n: number }>('SELECT COUNT(*) AS n FROM schema_migration');
-    expect(rows[0]?.n).toBe(3);
+    expect(rows[0]?.n).toBe(MIGRATIONS.length);
   });
 
   it('maps stored rows to Repo and SourcePkg values', async () => {
