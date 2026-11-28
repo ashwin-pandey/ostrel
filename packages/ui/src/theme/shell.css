@@ -1,0 +1,196 @@
+/* Shell styles on the SolarSquare tokens (tokens.css). Ported from docs/mock-design/v1/assets/mock.css. */
+
+:root {
+  /* The Ostrel mark colours are design-system tokens (rust-500 and sun-400); dark mode uses the locked lighter rust. */
+  --logo-left: var(--rust-500);
+  --logo-right: var(--sun-400);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --logo-left: #e8764f;
+  }
+}
+:root[data-theme='dark'] {
+  --logo-left: #e8764f;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--fg-1);
+  font-family: var(--font-sans);
+}
+
+/* ---------- Layout ---------- */
+.app-shell {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+}
+.app-shell__body {
+  height: 100%;
+  overflow-y: auto;
+  padding-bottom: 112px; /* room for the floating tab bar */
+  padding-top: env(safe-area-inset-top);
+}
+.screen {
+  display: block;
+}
+.large-title {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin: 0;
+  padding: 6px 20px 10px;
+  line-height: 1.1;
+}
+.screen__hint {
+  color: var(--fg-3);
+  padding: 0 20px;
+  margin: 0;
+}
+
+/* ---------- Floating pill tab bar ---------- */
+.tabbar {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(26px + env(safe-area-inset-bottom));
+  height: 66px;
+  border-radius: var(--radius-pill);
+  background: rgba(251, 250, 247, 0.82);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border-1);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  padding: 0 6px;
+  z-index: 40;
+}
+.tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--fg-3);
+  padding: 7px 12px;
+  border-radius: var(--radius-pill);
+  min-width: 64px;
+  text-decoration: none;
+}
+.tab--on {
+  color: var(--blue-600);
+  background: var(--blue-50);
+}
+.tab:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid var(--blue-500);
+  outline-offset: 2px;
+}
+
+/* ---------- Buttons ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 20px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font: inherit;
+  font-weight: 600;
+  font-size: 16px;
+  cursor: pointer;
+}
+.btn--primary {
+  background: var(--blue-500);
+  color: #fff;
+}
+.btn--block {
+  width: 100%;
+}
+
+/* ---------- Empty and error states ---------- */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 60px 36px 0;
+  gap: 10px;
+}
+.empty__icon,
+.error-screen__icon {
+  width: 84px;
+  height: 84px;
+  border-radius: 28px;
+  background: var(--blue-50);
+  color: var(--blue-600);
+  display: grid;
+  place-items: center;
+  margin-bottom: 8px;
+}
+.empty h2,
+.error-screen h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.empty p,
+.error-screen p {
+  font-size: 14.5px;
+  margin: 0 0 12px;
+  color: var(--fg-2);
+}
+.error-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 80px 36px 0;
+  gap: 10px;
+}
+.error-screen__icon {
+  background: var(--sun-50);
+  color: var(--rust-600);
+}
+
+/* ---------- Loader: the split o turning (1.2 s); a pulse when reduced motion is on ---------- */
+.ostrel-loader {
+  display: inline-flex;
+}
+.ostrel-loader-spin {
+  transform-origin: 48px 48px;
+  animation: ostrel-spin 1.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+@keyframes ostrel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ostrel-loader-spin {
+    animation: ostrel-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes ostrel-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.45;
+    }
+  }
+}
