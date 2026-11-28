@@ -48,7 +48,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     repos,
     sources,
     library,
-    browse: createBrowseService(ports, { sources, library }),
+    browse: createBrowseService(ports, { sources, library, settings }),
     images,
     categories: createCategoryService(ports),
     history: createHistoryService(ports, { settings }),
