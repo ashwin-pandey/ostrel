@@ -1,0 +1,10 @@
+import UIKit
+import Capacitor
+
+/// The app's root view controller. Capacitor 8 builds it in SceneDelegate (the storyboard is ignored), so local
+/// native plugins are registered here, in `capacitorDidLoad`, as `bridge?.registerPluginInstance(MyPlugin())`.
+class MainViewController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        // Local plugins are added here as their tasks land (database, files, secrets, network, signing, backup).
+    }
+}
