@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import initSqlJs, { type Database, type SqlValue } from 'sql.js';
 import type { DbPort, DbTx } from '../ports';
 
@@ -48,6 +49,12 @@ export function createFakeDb(): DbPort {
   });
   const mutex = new Mutex();
   let savepoints = 0;
+  // Development guard: calling the outer port inside a transaction callback would wait on the mutex that the
+  // transaction itself holds (a deadlock), so fail loudly instead.
+  const insideTx = new AsyncLocalStorage<true>();
+  const guard = () => {
+    if (insideTx.getStore()) throw new Error('use the tx handle inside a transaction callback, not the outer db');
+  };
 
   const makeTx = (db: Database): DbTx => ({
     ...rawOps(db),
@@ -67,20 +74,28 @@ export function createFakeDb(): DbPort {
   });
 
   return {
-    exec: (sql, params) => mutex.run(async () => rawOps(await ready).exec(sql, params)),
-    query: <T>(sql: string, params?: readonly unknown[]) => mutex.run(async () => rawOps(await ready).query<T>(sql, params)),
-    transaction: <T>(fn: (tx: DbTx) => Promise<T>) =>
-      mutex.run(async () => {
+    exec: async (sql, params) => {
+      guard();
+      return mutex.run(async () => rawOps(await ready).exec(sql, params));
+    },
+    query: async <T>(sql: string, params?: readonly unknown[]) => {
+      guard();
+      return mutex.run(async () => rawOps(await ready).query<T>(sql, params));
+    },
+    transaction: async <T>(fn: (tx: DbTx) => Promise<T>) => {
+      guard();
+      return mutex.run(async () => {
         const db = await ready;
         db.run('BEGIN');
         try {
-          const result = await fn(makeTx(db));
+          const result = await insideTx.run(true, () => fn(makeTx(db)));
           db.run('COMMIT');
           return result;
         } catch (e) {
           db.run('ROLLBACK');
           throw e;
         }
-      }),
+      });
+    },
   };
 }
