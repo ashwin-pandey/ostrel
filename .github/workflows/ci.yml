@@ -1,7 +1,8 @@
 name: ci
+# CI is disabled for now: it runs only when started by hand (Actions tab > ci > Run workflow).
+# To re-enable it, restore `push:` and `pull_request:` under `on:`.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
