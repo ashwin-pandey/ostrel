@@ -1,5 +1,5 @@
-import { runDbPortContract, runFilePortContract, runSecretPortContract } from '@ostrel/core/testing/contracts';
-import type { DbPort, FilePort, SecretPort } from '@ostrel/core';
+import { runDbPortContract, runFilePortContract, runHttpPortContract, runSecretPortContract, type FixtureOverride, type HttpContractEnv } from '@ostrel/core/testing/contracts';
+import type { DbPort, FilePort, HttpPort, SecretPort } from '@ostrel/core';
 import { createTestRunner, type TestResult } from './test-runner';
 
 export type SelfTestOptions = {
@@ -9,6 +9,11 @@ export type SelfTestOptions = {
   makeSecrets?: () => Promise<SecretPort>;
   /** Returns a fresh, empty file store for every test. Omitted: the file suite is skipped. */
   makeFiles?: () => Promise<FilePort>;
+  /**
+   * The network suite. It needs the fixture server on the host (launch argument `-ostrel-fixture`, see adapters/http.ts);
+   * omitted when the app was not launched with one.
+   */
+  http?: { make: (o: { fixture: FixtureOverride }) => Promise<HttpPort>; env: HttpContractEnv };
 };
 
 /**
@@ -20,6 +25,7 @@ export async function runSelfTest(options: SelfTestOptions): Promise<TestResult[
   runDbPortContract(options.makeDb, api);
   if (options.makeSecrets) runSecretPortContract(options.makeSecrets, api);
   if (options.makeFiles) runFilePortContract(options.makeFiles, api);
+  if (options.http) runHttpPortContract(options.http.make, api, options.http.env);
   return run();
 }
 
