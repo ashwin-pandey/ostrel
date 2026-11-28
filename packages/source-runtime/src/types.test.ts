@@ -11,4 +11,7 @@ describe('runtime defaults', () => {
     expect(SOURCE_METHODS).toContain('getPages');
     expect(SOURCE_METHODS).toContain('getNovelChapter');
   });
+  it('allows the image-url and browser-url methods', () => {
+    for (const m of ['getImageUrl', 'getMangaUrl', 'getChapterUrl']) expect(SOURCE_METHODS).toContain(m);
+  });
 });

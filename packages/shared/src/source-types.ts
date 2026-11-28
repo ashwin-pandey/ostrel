@@ -41,9 +41,20 @@ const HttpsUrlSchema = z.string().max(2048).startsWith('https://');
 const KeySchema = z.string().min(1).max(512);
 const ShortTextSchema = z.string().max(200);
 
-export const MANGA_STATUSES = ['unknown', 'ongoing', 'completed', 'hiatus', 'cancelled'] as const;
+export const MANGA_STATUSES = ['unknown', 'ongoing', 'completed', 'hiatus', 'cancelled', 'licensed', 'publishingFinished'] as const;
 export type MangaStatus = (typeof MANGA_STATUSES)[number];
 export const MangaStatusSchema = z.enum(MANGA_STATUSES);
+
+/** Whether library updates should keep checking a series: `once` skips it (known finished or one-shot). */
+export const UPDATE_STRATEGIES = ['always', 'once'] as const;
+export type UpdateStrategy = (typeof UPDATE_STRATEGIES)[number];
+export const UpdateStrategySchema = z.enum(UPDATE_STRATEGIES);
+
+/** A small flat bag a source may attach to a series or chapter for its own use (never shown to the user). */
+export const MemoSchema = z
+  .record(z.string().max(64), z.union([z.string().max(500), z.number().finite(), z.boolean()]))
+  .refine((m) => Object.keys(m).length <= 20, 'at most 20 memo entries');
+export type Memo = z.infer<typeof MemoSchema>;
 
 export const SMangaSchema = z.object({
   key: KeySchema,
@@ -54,6 +65,8 @@ export const SMangaSchema = z.object({
   description: z.string().max(10_000).optional(),
   status: MangaStatusSchema.optional(),
   genres: z.array(z.string().min(1).max(100)).max(100).optional(),
+  updateStrategy: UpdateStrategySchema.optional(),
+  memo: MemoSchema.optional(),
 });
 export type SManga = z.infer<typeof SMangaSchema>;
 
@@ -64,11 +77,17 @@ export const SChapterSchema = z.object({
   scanlator: ShortTextSchema.optional(),
   /** Milliseconds since the Unix epoch. */
   uploadedAt: z.number().int().nonnegative().optional(),
+  memo: MemoSchema.optional(),
 });
 export type SChapter = z.infer<typeof SChapterSchema>;
 
+/**
+ * `url` is the page URL. If the source gives `imageUrl`, that is the image to load; otherwise the image is `url`,
+ * resolved first through the source's `getImageUrl` when it has one (two-step sources).
+ */
 export const PageSchema = z.object({
   url: HttpsUrlSchema,
+  imageUrl: HttpsUrlSchema.optional(),
   headers: z.record(z.string().max(100), z.string().max(2048)).optional(),
 });
 export type Page = z.infer<typeof PageSchema>;
@@ -89,16 +108,33 @@ export const FilterDefSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('multi'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.array(z.string().max(200)).max(200).optional() }),
   z.object({ type: z.literal('toggle'), key: DefKeySchema, label: LabelSchema, default: z.boolean().optional() }),
   z.object({ type: z.literal('text'), key: DefKeySchema, label: LabelSchema, default: z.string().max(500).optional() }),
+  /** Each option can be ignored, included or excluded (genre filters). Value: `{ include, exclude }`. */
+  z.object({ type: z.literal('tristate'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema }),
+  /** Choose a field and a direction. Value: `{ value, ascending }`. */
+  z.object({ type: z.literal('sort'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.object({ value: z.string().max(200), ascending: z.boolean() }).optional() }),
+  /** Layout only. */
+  z.object({ type: z.literal('header'), label: LabelSchema }),
+  z.object({ type: z.literal('separator') }),
 ]);
 export type FilterDef = z.infer<typeof FilterDefSchema>;
 
-export const FilterValuesSchema = z.record(DefKeySchema, z.union([z.string().max(500), z.array(z.string().max(200)).max(200), z.boolean()]));
+export const FilterValuesSchema = z.record(
+  DefKeySchema,
+  z.union([
+    z.string().max(500),
+    z.array(z.string().max(200)).max(200),
+    z.boolean(),
+    z.object({ include: z.array(z.string().max(200)).max(200), exclude: z.array(z.string().max(200)).max(200) }),
+    z.object({ value: z.string().max(200), ascending: z.boolean() }),
+  ]),
+);
 export type FilterValues = z.infer<typeof FilterValuesSchema>;
 
 export const SettingDefSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('toggle'), key: DefKeySchema, label: LabelSchema, default: z.boolean().optional() }),
   z.object({ type: z.literal('text'), key: DefKeySchema, label: LabelSchema, default: z.string().max(500).optional() }),
   z.object({ type: z.literal('select'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.string().max(200).optional() }),
+  z.object({ type: z.literal('multi'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.array(z.string().max(200)).max(200).optional() }),
 ]);
 export type SettingDef = z.infer<typeof SettingDefSchema>;
 

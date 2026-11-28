@@ -1,4 +1,4 @@
-import type { ContentWarning, Permission } from '@ostrel/shared';
+import type { ContentType, ContentWarning, Permission } from '@ostrel/shared';
 
 export type Repo = {
   id: number;
@@ -10,6 +10,8 @@ export type Repo = {
   consentedAt: number;
   enabled: boolean;
   lastRefreshedAt: number | null;
+  /** The repository's URL now serves a different signing key; its sources stay hidden until it is re-added. */
+  keyChanged: boolean;
 };
 
 export type SourcePkg = {
@@ -20,6 +22,7 @@ export type SourcePkg = {
   sdk: number;
   lang: string | null;
   sha256: string;
+  contentType: ContentType;
   contentWarning: ContentWarning;
   domains: string[];
   permissions: Permission[];

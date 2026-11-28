@@ -11,7 +11,8 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@ostrel/shared": "workspace:*"
+    "@ostrel/shared": "workspace:*",
+    "@ostrel/source-runtime": "workspace:*"
   },
   "exports": {
     ".": "./src/index.ts",

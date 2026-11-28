@@ -2,7 +2,7 @@
 // Changing it needs an "interface-change" commit logged in docs/status/INTERFACE_CHANGES.md and merged by the
 // integration owner first. Ids are numeric row ids everywhere (see amendments, section C).
 // Not frozen here: downloads and the updates feed (Phase 4). Anime is reserved (contentType 'anime') and not built.
-import type { ContentType, ContentWarning, FilterDef, FilterValues, MangaStatus, NovelChapterContent, Permission, ReadingMode, SChapter, SManga, Page, SubSource } from '@ostrel/shared';
+import type { ContentType, ContentWarning, FilterDef, FilterValues, MangaStatus, NovelChapterContent, Permission, ReadingMode, SChapter, SManga, Page, SubSource, UpdateStrategy } from '@ostrel/shared';
 import type { Repo, SourcePkg } from './model';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -77,6 +77,8 @@ export type InstallPlan = {
   sha256: string;
   sources: SubSource[];
   signingKey: string;
+  /** Host the package is downloaded from when it is not the repository host (shown on the install sheet). */
+  extraHost: string | null;
 };
 
 export type UpdatePlan = {
@@ -123,7 +125,7 @@ export interface SourceService {
   getMangaUpdate(sourceId: number, manga: SManga, opts: { details: boolean; chapters: boolean }): Promise<{ manga: SManga; chapters: SChapter[] }>;
 }
 
-export type SourceMethod = 'getPopular' | 'getLatest' | 'search' | 'getFilters' | 'getMangaDetails' | 'getChapters' | 'getPages' | 'getNovelChapter' | 'settings';
+export type SourceMethod = 'getPopular' | 'getLatest' | 'search' | 'getFilters' | 'getMangaDetails' | 'getChapters' | 'getPages' | 'getNovelChapter' | 'getImageUrl' | 'getMangaUrl' | 'getChapterUrl' | 'settings';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Library, browsing and reading (Phase 3)
@@ -142,6 +144,8 @@ export type Manga = {
   description: string | null;
   status: MangaStatus;
   genres: string[];
+  /** Whether library updates keep checking this title. */
+  updateStrategy: UpdateStrategy;
   inLibrary: boolean;
   addedAt: number | null;
   lastCheckedAt: number | null;
@@ -217,6 +221,8 @@ export interface MangaService {
   /** One getMangaUpdate call, written in a single transaction; a source failure keeps the old data. */
   refresh(mangaId: number, opts?: { details?: boolean; chapters?: boolean }): Promise<{ manga: Manga; chapters: Chapter[]; newCount: number }>;
   setReadingMode(mangaId: number, mode: ReadingMode | null): Promise<void>;
+  /** Where to open the title in a browser (the source's getMangaUrl), or null if it has none. */
+  url(mangaId: number): Promise<string | null>;
 }
 
 export interface ChapterService {
@@ -231,6 +237,8 @@ export interface ChapterService {
    * screen and `totalPages` is the number of blocks.
    */
   saveProgress(chapterId: number, page: number, totalPages: number): Promise<void>;
+  /** Where to open the chapter in a browser (the source's getChapterUrl), or null if it has none. */
+  url(chapterId: number): Promise<string | null>;
 }
 
 export type HistoryItem = {
@@ -252,7 +260,11 @@ export interface HistoryService {
   clear(): Promise<void>;
 }
 
-export type ImageRequest = { sourceId: number; url: string; headers?: Record<string, string> };
+/**
+ * `url` is the page url. When `imageUrl` is absent and the source implements `getImageUrl`, the image service resolves
+ * it first (two-step sources); otherwise `url` is the image.
+ */
+export type ImageRequest = { sourceId: number; url: string; imageUrl?: string; headers?: Record<string, string> };
 export type ImageMime = 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif' | 'image/avif';
 /** `path` is app-relative; the shell turns it into a displayable URL (convertFileSrc on Capacitor). */
 export type LoadedImage = { path: string; mime: ImageMime; size: number };
@@ -340,8 +352,8 @@ export const CORE_API_SURFACE = {
   browse: ['popular', 'latest', 'search', 'filters', 'globalSearch'],
   library: ['upsertFromSource', 'setInLibrary', 'list'],
   categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
-  manga: ['get', 'refresh', 'setReadingMode'],
-  chapters: ['pages', 'novelContent', 'setRead', 'setBookmark', 'saveProgress'],
+  manga: ['get', 'refresh', 'setReadingMode', 'url'],
+  chapters: ['pages', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
   history: ['record', 'list', 'remove', 'clear'],
   images: ['load', 'prefetch', 'clear', 'usage'],
   settings: ['get', 'set', 'subscribe'],

@@ -1,4 +1,5 @@
 import type { Permission } from '@ostrel/shared';
+import type { Runner } from '@ostrel/source-runtime';
 import { runMigrations, type Migration } from './db/migrate';
 import { MIGRATIONS } from './db/migrations';
 import type { RepoRow, SourcePkgRow } from './db/schema';
@@ -8,7 +9,11 @@ import type { Ports } from './ports';
 
 export type { Core } from './core-api';
 
-export type CoreOptions = { migrations?: readonly Migration[] };
+export type CoreOptions = {
+  migrations?: readonly Migration[];
+  /** Sandbox runner used for source calls; absent in tests that never call a source. */
+  runner?: Runner;
+};
 
 const toRepo = (r: RepoRow): Repo => ({
   id: r.id,
@@ -20,6 +25,7 @@ const toRepo = (r: RepoRow): Repo => ({
   consentedAt: r.consented_at,
   enabled: r.enabled === 1,
   lastRefreshedAt: r.last_refreshed_at,
+  keyChanged: r.key_changed === 1,
 });
 
 function parseList<T>(json: string, what: string): T[] {
@@ -36,6 +42,7 @@ const toSourcePkg = (r: SourcePkgRow): SourcePkg => ({
   sdk: r.sdk,
   lang: r.lang,
   sha256: r.sha256,
+  contentType: r.content_type,
   contentWarning: r.content_warning,
   domains: parseList<string>(r.domains_json, 'domains'),
   permissions: parseList<Permission>(r.perms_json, 'permissions'),

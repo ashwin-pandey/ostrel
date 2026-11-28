@@ -212,6 +212,9 @@ importers:
       '@ostrel/shared':
         specifier: workspace:*
         version: link:../shared
+      '@ostrel/source-runtime':
+        specifier: workspace:*
+        version: link:../source-runtime
     devDependencies:
       '@types/sql.js':
         specifier: 1.16.1

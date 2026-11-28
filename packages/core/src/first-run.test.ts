@@ -18,7 +18,7 @@ describe('first run', () => {
     await createCore(ports);
     await createCore(ports);
     const rows = await ports.db.query<{ n: number }>('SELECT COUNT(*) AS n FROM schema_migration');
-    expect(rows[0]?.n).toBe(1);
+    expect(rows[0]?.n).toBe(2);
   });
 
   it('maps stored rows to Repo and SourcePkg values', async () => {
@@ -35,11 +35,11 @@ describe('first run', () => {
     const [repo] = await core.repos.list();
     expect(repo).toEqual({
       id: 1, url: 'https://repo.example.invalid/x', name: 'My Repo', badgeLabel: 'MR', signingKey: 'a'.repeat(64),
-      addedAt: 1000, consentedAt: 1001, enabled: true, lastRefreshedAt: null,
+      addedAt: 1000, consentedAt: 1001, enabled: true, lastRefreshedAt: null, keyChanged: false,
     });
     const [pkg] = await core.sources.list();
     expect(pkg).toEqual({
-      id: 7, repoId: 1, pkgId: 'com.example.s', version: 3, sdk: 1, lang: 'en', sha256: 'b'.repeat(64), contentWarning: 'mixed',
+      id: 7, repoId: 1, pkgId: 'com.example.s', version: 3, sdk: 1, lang: 'en', sha256: 'b'.repeat(64), contentType: 'manga', contentWarning: 'mixed',
       domains: ['example.invalid'], permissions: ['net', 'storage'], signingKey: 'a'.repeat(64), trustedAt: 2000, enabled: false, errorCount24h: 4,
     });
   });

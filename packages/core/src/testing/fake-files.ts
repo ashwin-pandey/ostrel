@@ -25,6 +25,12 @@ export function createFakeFiles(options: FakeFilesOptions = {}): FilePort {
       if (!entry) throw new FileNotFoundError(path);
       return entry.data.slice();
     },
+    readHead: async (path, bytes) => {
+      if (!(bytes > 0)) throw new RangeError('bytes must be positive');
+      const entry = files.get(normalise(path));
+      if (!entry) throw new FileNotFoundError(path);
+      return entry.data.slice(0, bytes);
+    },
     write: async (path, data) => {
       const p = normalise(path);
       addDirs(parentOf(p));
