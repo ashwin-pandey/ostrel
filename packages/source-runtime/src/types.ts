@@ -26,10 +26,10 @@ export interface Limits {
   stackBytes: number;
 }
 
-export const DEFAULT_LIMITS: Limits = { memoryBytes: 64 * 1024 * 1024, cpuMs: 10_000, stackBytes: 256 * 1024 };
+export const DEFAULT_LIMITS: Limits = { memoryBytes: 64 * 1024 * 1024, cpuMs: 20_000, stackBytes: 256 * 1024 };
 
 /** Largest serialized return value accepted from a source call (UTF-16 code units of the JSON text). */
 export const MAX_RESULT_CHARS = 10 * 1024 * 1024;
 
 /** Methods of `Source` that may be invoked from outside. */
-export const SOURCE_METHODS = ['getPopular', 'getLatest', 'search', 'getFilters', 'getMangaDetails', 'getChapters', 'getPages', 'settings'] as const;
+export const SOURCE_METHODS = ['getPopular', 'getLatest', 'search', 'getFilters', 'getMangaDetails', 'getChapters', 'getPages', 'getNovelChapter', 'settings'] as const;
