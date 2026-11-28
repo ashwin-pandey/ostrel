@@ -13,3 +13,30 @@ export { isPrivateAddress } from './net/private-address';
 export { fetchRepoResource } from './net/repo-fetch';
 export { formatUrl, hostMatches, parseStrictUrl, resolveUrl } from './net/url';
 export * from './reader/reader-store';
+export { classifyError, type ErrorClass } from './library/connectivity';
+// The typed errors a screen can receive from the source system, so the UI can tell them apart (by class, not by text).
+export {
+  AlreadyInstalledError,
+  BadUrlError,
+  ConsentRequiredError,
+  DowngradeError,
+  NoRunnerError,
+  NotTrustedError,
+  PackageError,
+  PackageHostError,
+  PackageNotFoundError,
+  PackageVerifyError,
+  PkgNotFoundError,
+  PlanConsumedError,
+  RepoExistsError,
+  RepoFetchError,
+  RepoKeyChangedError,
+  RepoNotFoundError,
+  SourceDisabledError,
+  SourceError,
+  SourceNotFoundError,
+  SourceResultError,
+  UninstallBlockedError,
+  UnsupportedSdkError,
+  WrongContentTypeError,
+} from './sources/errors';

@@ -1,6 +1,7 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
+import { GatewayError, HttpTimeoutError, RepoFetchError, SourceDisabledError, SourceError } from '@ostrel/core';
 import { Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { classifyError } from '../lib/connectivity';
@@ -26,6 +27,19 @@ describe('classifyError', () => {
     expect(classifyError(named('Whatever'))).toBe('unknown');
     expect(classifyError('text')).toBe('unknown');
     expect(classifyError(undefined)).toBe('unknown');
+  });
+
+  it('uses core\'s typed errors, not only names: gateway refusals, source failures, an unreachable repository', () => {
+    expect(classifyError(new GatewayError('DOMAIN', 'x'))).toBe('blocked');
+    expect(classifyError(new GatewayError('PERMISSION', 'x'))).toBe('blocked');
+    expect(classifyError(new SourceError('x'))).toBe('source');
+    expect(classifyError(new SourceDisabledError())).toBe('source');
+    expect(classifyError(new RepoFetchError('NETWORK', 'x'))).toBe('offline');
+    expect(classifyError(new RepoFetchError('HTTP_STATUS', 'x'))).toBe('unknown');
+  });
+
+  it('looks through a wrapped cause: a source error caused by a timeout is a timeout', () => {
+    expect(classifyError(new SourceError('x', { cause: new HttpTimeoutError('slow') }))).toBe('timeout');
   });
 });
 

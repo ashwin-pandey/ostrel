@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { classifyError as coreClassify } from '@ostrel/core';
 import { usePlatform } from '../platform/Platform';
 
 export type ErrorKind = 'offline' | 'timeout' | 'blocked' | 'source' | 'unknown';
@@ -13,11 +14,13 @@ const BY_NAME: Record<string, ErrorKind> = {
 };
 
 /**
- * What kind of problem an error from core is, from its name alone (the text can carry addresses and names from a
- * source and is never shown). Whether the phone is offline is not in the error: see `useErrorKind`.
- * Core's own classifier (T3.11 core part) replaces the table when it lands.
+ * What kind of problem an error from core is. Core's classifier looks at the error's class (and its `cause`);
+ * the name table is the fallback for an error that crossed a bridge and lost its class. The text is never shown
+ * (it can carry addresses and names from a source). Whether the phone is offline is not in the error: see `useErrorKind`.
  */
 export function classifyError(error: unknown): ErrorKind {
+  const kind = coreClassify(error);
+  if (kind !== 'unknown') return kind;
   return (error instanceof Error && BY_NAME[error.name]) || 'unknown';
 }
 
