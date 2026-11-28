@@ -4,6 +4,8 @@ import { AddRepository } from '../screens/browse/AddRepository';
 import { GlobalSearch } from '../screens/browse/GlobalSearch';
 import { SourceCatalogue } from '../screens/browse/SourceCatalogue';
 import { Categories } from '../screens/library/Categories';
+import { MangaDetail } from '../screens/detail/MangaDetail';
+import { History } from '../screens/history/History';
 import { Library } from '../screens/library/Library';
 import { BrowseTabs } from '../screens/browse/BrowseTabs';
 import { Repositories } from '../screens/browse/Repositories';
@@ -25,7 +27,8 @@ export function AppRoutes() {
         <Route path="/" element={<Navigate to={routes.library} replace />} />
         <Route path={routes.library} element={<Library />} />
         <Route path={routes.updates} element={<TabScreen title="Updates" message="New chapters will show up here." />} />
-        <Route path={routes.history} element={<TabScreen title="History" message="Chapters you read will show up here." />} />
+        <Route path={routes.history} element={<History />} />
+        <Route path="/manga/:mangaId" element={<MangaDetail />} />
         <Route path={routes.browse} element={<BrowseTabs />}>
           <Route index element={<SourcesList />} />
           <Route path="repositories" element={<Repositories />} />

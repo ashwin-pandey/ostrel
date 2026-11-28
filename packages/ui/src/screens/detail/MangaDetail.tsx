@@ -1,0 +1,225 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { CheckCheck, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import type { Category, Manga } from '@ostrel/core';
+import { useLocation, useNavigate, useParams } from 'react-router';
+import { Link } from 'react-router';
+import { Loader } from '../../brand/Loader';
+import { Chip, type ChipTone } from '../../components/Chip';
+import { InlineError } from '../../components/InlineError';
+import { ScreenBar } from '../../components/ScreenBar';
+import { languageTag } from '../../lib/format';
+import { usePlatform } from '../../platform/Platform';
+import { mangaRoutes, routes } from '../../routes';
+import { useCore } from '../../shell/CoreProvider';
+import { describeError } from '../browse/errors';
+import { useSourceEntries } from '../browse/queries';
+import { libraryKeys } from '../library/queries';
+import { CategoryPickerSheet } from './CategoryPickerSheet';
+import { ChapterList } from './ChapterList';
+import { ChapterSelectionBar } from './ChapterSelectionBar';
+import { resumeTarget, useChapterActions, useManga, useRefreshManga, useSetInLibrary } from './queries';
+
+const STATUS: Record<Manga['status'], { label: string; tone: ChipTone }> = {
+  unknown: { label: 'Unknown', tone: 'ink' },
+  ongoing: { label: 'Ongoing', tone: 'leaf' },
+  completed: { label: 'Completed', tone: 'blue' },
+  hiatus: { label: 'On hiatus', tone: 'sun' },
+  cancelled: { label: 'Cancelled', tone: 'rust' },
+  licensed: { label: 'Licensed', tone: 'sun' },
+  publishingFinished: { label: 'Publishing finished', tone: 'blue' },
+};
+
+const DESCRIPTION_CLAMP = 180;
+
+/** A series: header, library toggle, refresh, description, and the chapter list with selection (mocks 17 and 18). */
+export function MangaDetail() {
+  const core = useCore();
+  const platform = usePlatform();
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const mangaId = Number(useParams().mangaId);
+
+  const detail = useManga(mangaId);
+  const sources = useSourceEntries();
+  const refresh = useRefreshManga(mangaId);
+  const actions = useChapterActions(mangaId);
+  const setInLibrary = useSetInLibrary(mangaId);
+
+  const [selected, setSelected] = useState<Set<number> | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [picker, setPicker] = useState<Category[] | null>(null);
+
+  const openInBrowser = useMutation({
+    mutationFn: async () => {
+      const url = await core.manga.url(mangaId);
+      if (!url || !/^https:\/\//i.test(url)) throw new Error('no page');
+      await platform.openUrl(url);
+    },
+  });
+
+  const back = { onClick: () => (location.key === 'default' ? navigate(routes.library) : navigate(-1)), label: 'Back' };
+
+  if (detail.isError && !detail.data) {
+    return (
+      <main className="screen">
+        <ScreenBar title="Details" back={back} />
+        <InlineError message={describeError(detail.error)} onRetry={() => void detail.refetch()} />
+      </main>
+    );
+  }
+  if (!detail.data) {
+    return (
+      <main className="screen">
+        <ScreenBar title="Details" back={back} />
+        <Loader />
+      </main>
+    );
+  }
+
+  const { manga, chapters } = detail.data;
+  const source = sources.data?.find((s) => s.id === manga.sourceId);
+  const people = [...new Set([manga.author, manga.artist].filter((p): p is string => Boolean(p)))].join(' · ');
+  const status = STATUS[manga.status];
+  const target = resumeTarget(chapters);
+  const chapterCount = `${chapters.length} chapter${chapters.length === 1 ? '' : 's'}`;
+  const description = manga.description ?? '';
+  const long = description.length > DESCRIPTION_CLAMP;
+
+  const toggleLibrary = async () => {
+    if (manga.inLibrary) return setInLibrary.mutate({ value: false });
+    const categories = await client.ensureQueryData({ queryKey: libraryKeys.categories, queryFn: () => core.categories.list() });
+    const visible = categories.filter((c) => !c.hidden).sort((a, b) => a.sort - b.sort);
+    if (visible.length > 0) setPicker(visible);
+    else setInLibrary.mutate({ value: true });
+  };
+
+  const chosen = chapters.filter((c) => selected?.has(c.id));
+  const finishSelection = { onSuccess: () => setSelected(null) };
+  const toggle = (id: number) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  return (
+    <main className="screen detail">
+      {selected ? (
+        <ScreenBar
+          title={`${selected.size} selected`}
+          back={{ onClick: () => setSelected(null), label: 'Cancel' }}
+          actions={
+            <button type="button" className="icon-btn" aria-label="Select all" onClick={() => setSelected(new Set(chapters.map((c) => c.id)))}>
+              <CheckCheck size={22} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          }
+        />
+      ) : (
+        <ScreenBar
+          title="Details"
+          back={back}
+          actions={
+            <button type="button" className="icon-btn" aria-label="Open in browser" disabled={openInBrowser.isPending} onClick={() => openInBrowser.mutate()}>
+              <Globe size={21} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          }
+        />
+      )}
+
+      {!selected ? (
+        <>
+          <div className="detail__head">
+            <div className={`cv cv--lg cv--c${manga.id % 6}`} aria-hidden="true">
+              <span className="cv__letter">{(manga.title.trim()[0] ?? '?').toUpperCase()}</span>
+            </div>
+            <div className="detail__meta">
+              <h2 className="detail__title">{manga.title}</h2>
+              {people ? <div className="detail__people">{people}</div> : null}
+              <div className="chips">
+                <Chip tone={status.tone}>{status.label}</Chip>
+                {source ? <Chip tone="blue">{`${source.name} · ${languageTag(source.lang)}`}</Chip> : null}
+              </div>
+            </div>
+          </div>
+
+          <div className="detail__actions">
+            <button type="button" className={`detail__act${manga.inLibrary ? ' detail__act--on' : ''}`} disabled={setInLibrary.isPending} onClick={() => void toggleLibrary()}>
+              <Heart size={22} strokeWidth={1.5} fill={manga.inLibrary ? 'currentColor' : 'none'} aria-hidden="true" />
+              {manga.inLibrary ? 'In library' : 'Add to library'}
+            </button>
+            <button type="button" className="detail__act" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+              <RefreshCw size={22} strokeWidth={1.5} aria-hidden="true" />
+              Refresh
+            </button>
+          </div>
+
+          {refresh.isError ? <InlineError message="Could not refresh. The chapter list below is unchanged." onRetry={() => refresh.mutate()} /> : null}
+          {openInBrowser.isError ? <InlineError message="This series has no web page to open." /> : null}
+          {setInLibrary.isError ? <InlineError message="Could not update your library. Try again." /> : null}
+          {refresh.isSuccess ? (
+            <p className="detail__status" role="status">
+              {refresh.data.newCount === 0 ? 'Up to date' : `${refresh.data.newCount} new chapter${refresh.data.newCount === 1 ? '' : 's'}`}
+            </p>
+          ) : null}
+
+          {description ? (
+            <p className={`detail__desc${long && !expanded ? ' detail__desc--clamped' : ''}`}>
+              {description}
+              {long ? (
+                <button type="button" className="link-btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                  {expanded ? 'Less' : 'More'}
+                </button>
+              ) : null}
+            </p>
+          ) : null}
+          {manga.genres.length > 0 ? (
+            <ul className="chips detail__genres">
+              {manga.genres.map((g) => (
+                <li key={g} className="chip">
+                  {g}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </>
+      ) : null}
+
+      <div className="detail__count">
+        <span>{chapterCount}</span>
+        {!selected ? (
+          <button type="button" className="icon-btn" aria-label="Select chapters" onClick={() => setSelected(new Set())}>
+            <ListChecks size={20} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+      <ChapterList chapters={chapters} mangaId={mangaId} selected={selected} onToggle={toggle} onBeginSelection={(id) => setSelected(new Set([id]))} />
+
+      {selected ? (
+        <ChapterSelectionBar
+          count={selected.size}
+          allBookmarked={chosen.length > 0 && chosen.every((c) => c.bookmark)}
+          busy={actions.setRead.isPending || actions.setBookmark.isPending}
+          onRead={() => actions.setRead.mutate({ ids: [...selected], read: true }, finishSelection)}
+          onUnread={() => actions.setRead.mutate({ ids: [...selected], read: false }, finishSelection)}
+          onBookmark={() => actions.setBookmark.mutate({ ids: [...selected], bookmark: !chosen.every((c) => c.bookmark) }, finishSelection)}
+        />
+      ) : target ? (
+        <Link to={mangaRoutes.read(mangaId, target.chapter.id)} className="btn btn--primary sticky-cta">
+          <Play size={18} strokeWidth={1.5} aria-hidden="true" />
+          {target.fresh ? 'Start reading' : 'Resume'} {target.chapter.name}
+        </Link>
+      ) : null}
+
+      {picker ? (
+        <CategoryPickerSheet
+          categories={picker}
+          busy={setInLibrary.isPending}
+          onClose={() => setPicker(null)}
+          onAdd={(ids) => setInLibrary.mutate({ value: true, categoryIds: ids.length > 0 ? ids : undefined }, { onSuccess: () => setPicker(null) })}
+        />
+      ) : null}
+    </main>
+  );
+}
