@@ -12,5 +12,15 @@
   },
   "dependencies": {
     "@ostrel/shared": "workspace:*"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./examples/example-http-source/index": "./examples/example-http-source/index.ts",
+    "./examples/example-http-source/fixture-site": "./examples/example-http-source/fixture-site.ts",
+    "./examples/example-http-source/manifest.json": "./examples/example-http-source/manifest.json",
+    "./examples/example-novel-source/index": "./examples/example-novel-source/index.ts",
+    "./examples/example-novel-source/manifest.json": "./examples/example-novel-source/manifest.json",
+    "./examples/example-source/index": "./examples/example-source/index.ts",
+    "./examples/example-source/manifest.json": "./examples/example-source/manifest.json"
   }
 }

@@ -1,6 +1,6 @@
 import { SandboxError, SandboxMemory, SandboxTimeout } from './errors';
 import type { FromWorker, ToWorker } from './protocol';
-import { createSandbox } from './sandbox';
+import { createSandbox, type SandboxOptions } from './sandbox';
 import type { HostApi, HostFn } from './types';
 
 /** The messaging surface of a worker, as seen from inside it (adapters wrap `self` or `parentPort`). */
@@ -15,7 +15,18 @@ export interface WorkerPort {
  * `createSandbox` (spike decision 8), so it does not matter which worker instance
  * receives which message.
  */
-export function serveWorker(port: WorkerPort): void {
+export interface ServeWorkerOptions {
+  /**
+   * Replaces the default engine loader (a platform whose default loader does not work supplies its own). It receives
+   * the bounded WebAssembly memory the engine must be created on; `loadQuickJS(memory, extra)` does that with extra
+   * variant options such as `wasmBinary`. If it throws, the call fails with a fatal SandboxError "sandbox unavailable: ...".
+   */
+  loadModule?: SandboxOptions['loadModule'];
+  /** Host namespaces that run inside the worker (for example `html`); created fresh for every call and merged with the proxied ones. */
+  localHost?: () => HostApi;
+}
+
+export function serveWorker(port: WorkerPort, options: ServeWorkerOptions = {}): void {
   const send = (m: FromWorker) => port.postMessage(m);
   const waiting = new Map<number, { resolve(v: unknown): void; reject(e: Error): void }>();
   let nextCallId = 1;
@@ -48,7 +59,15 @@ export function serveWorker(port: WorkerPort): void {
       }
       host[ns] = table;
     }
-    const sandbox = createSandbox({ code: msg.code, limits: msg.limits, host, signal: controller.signal });
+    Object.assign(host, options.localHost?.() ?? {});
+    const sandbox = createSandbox({
+      code: msg.code,
+      limits: msg.limits,
+      host,
+      signal: controller.signal,
+      ...(msg.sourceKey === undefined ? {} : { sourceKey: msg.sourceKey }),
+      ...(options.loadModule ? { loadModule: options.loadModule } : {}),
+    });
     try {
       const value = await sandbox.call(msg.method, msg.args);
       send({ t: 'done', id: msg.id, ok: true, value });
