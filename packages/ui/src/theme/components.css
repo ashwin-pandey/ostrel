@@ -413,3 +413,67 @@ ul.list > li:not(.row):not(.kv) {
 .sheet__hash {
   padding: 0 20px 14px;
 }
+
+/* ---------- Install status, switch, banner ---------- */
+.ring-big {
+  width: 176px;
+  height: 176px;
+  margin: 12px auto 16px;
+  border-radius: 50%;
+  border: 10px solid var(--blue-100);
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.ring-big b {
+  display: block;
+  font-size: 28px;
+  letter-spacing: -0.02em;
+}
+.ring-big small {
+  display: block;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+.switch {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--ink-200);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.15s;
+  margin: 0;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s;
+}
+.switch:checked {
+  background: var(--blue-500);
+}
+.switch:checked::after {
+  transform: translateX(20px);
+}
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.switch:focus-visible {
+  outline: 2px solid var(--blue-500);
+  outline-offset: 2px;
+}
+.expiry-banner {
+  margin-top: calc(8px + env(safe-area-inset-top));
+}

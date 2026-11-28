@@ -1,4 +1,5 @@
 import { Outlet } from 'react-router';
+import { ExpiryBanner } from '../screens/settings/ExpiryBanner';
 import { ErrorBoundary } from './ErrorBoundary';
 import { TabBar } from './TabBar';
 
@@ -7,6 +8,7 @@ export function AppShell() {
   return (
     <div className="app-shell">
       <div className="app-shell__body">
+        <ExpiryBanner />
         <ErrorBoundary>
           <Outlet />
         </ErrorBoundary>

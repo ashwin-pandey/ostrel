@@ -6,7 +6,9 @@ import { BrowseTabs } from '../screens/browse/BrowseTabs';
 import { Repositories } from '../screens/browse/Repositories';
 import { RepoSources } from '../screens/browse/RepoSources';
 import { SourcesList } from '../screens/browse/SourcesList';
-import { browseRoutes, routes } from '../routes';
+import { Advanced } from '../screens/settings/Advanced';
+import { InstallStatus } from '../screens/settings/InstallStatus';
+import { browseRoutes, moreRoutes, routes } from '../routes';
 import { AppShell } from './AppShell';
 
 /** The route table. The host app wraps this in a router (hash router on device, memory router in tests). */
@@ -25,6 +27,8 @@ export function AppRoutes() {
         <Route path={browseRoutes.add} element={<AddRepository />} />
         <Route path={`${browseRoutes.repositories}/:repoId`} element={<RepoSources />} />
         <Route path={routes.more} element={<TabScreen title="More" message="Settings will be here." />} />
+        <Route path={moreRoutes.advanced} element={<Advanced />} />
+        <Route path={moreRoutes.installStatus} element={<InstallStatus />} />
         <Route path="*" element={<Navigate to={routes.library} replace />} />
       </Route>
     </Routes>
