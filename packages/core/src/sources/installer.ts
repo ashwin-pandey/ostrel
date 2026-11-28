@@ -39,7 +39,7 @@ const hex = (b: Uint8Array) => bytesToHex(sha256(b));
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 
 /** Is domain pattern `d` already covered by something in `old`? (`*.x` covers `a.x` and `*.a.x`.) */
-function covered(d: string, old: readonly string[]): boolean {
+export function covered(d: string, old: readonly string[]): boolean {
   return old.some((o) => {
     if (o === d) return true;
     if (!o.startsWith('*.')) return false;
