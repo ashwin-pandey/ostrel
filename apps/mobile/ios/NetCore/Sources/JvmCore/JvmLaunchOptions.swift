@@ -51,6 +51,8 @@ public struct JvmLaunchOptions: Equatable {
             "-Dfile.encoding=UTF-8",
             "-Djava.awt.headless=true",
             "-Djava.net.preferIPv4Stack=true",
+            "-Dsun.net.inetaddr.ttl=0",           // no name cache: the jar refuses to start in loopback mode with one
+            "-Dsun.net.inetaddr.negative.ttl=0",
             "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn",
             "-XX:+UseSerialGC",
             "-Xms\(min(128, maxHeapMB))m",

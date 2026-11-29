@@ -54,6 +54,8 @@ final class ExtWebRulesTests: XCTestCase {
             "https://example.invalid/", "https://www.example.invalid/series/x?y=1", "https://cdn.example.invalid/a/b.js", "https://challenges.cloudflare.com/turnstile/v0/api.js",
             "https://static.example.co.uk:443/x.css", "https://a-b.example.invalid/172.16.0.1", "https://example.invalid/?next=http://10.0.0.1/", "https://localhost.example.invalid/",
             "https://10.example.invalid/", "https://my.localhost-fan.example.invalid/", "about:blank", "data:text/html,<p>x</p>",
+            "about:srcdoc", "data:image/png;base64,AAAA", "blob:https://challenges.cloudflare.com/0f8c1e22-aaaa-bbbb-cccc-123456789abc", "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1",
+            "https://www.example.invalid/cdn-cgi/challenge-platform/scripts/jsd/main.js", "https://static.cloudflareinsights.com/beacon.min.js",
         ]
         for u in urls { XCTAssertFalse(blocked(u), u) }
     }

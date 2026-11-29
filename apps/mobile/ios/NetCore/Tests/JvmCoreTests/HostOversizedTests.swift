@@ -94,9 +94,9 @@ final class HostPackageClaimTests: XCTestCase {
         handler.call(pkg: pkg, method: "m", args: [], timeoutMs: 1000) { _ in }
         return sent.removeLast()["id"] as! String
     }
-    private func net(_ id: String, call: String, package: String?) {
+    private func net(_ id: String, call: String, package: String?, field: String = "pkg") {
         var f: [String: Any] = ["v": 1, "t": "net.request", "id": id, "callId": call, "method": "GET", "url": "https://example.invalid/", "timeoutMs": 1000]
-        if let package { f["package"] = package }
+        if let package { f[field] = package }
         feed(f)
     }
 
@@ -131,4 +131,64 @@ final class HostPackageClaimTests: XCTestCase {
         net("n1", call: c, package: "../x")
         XCTAssertTrue(netRequests.isEmpty)
     }
+
+    func testTheOldFieldNameIsIgnored() {
+        // the jar says `pkg`; a frame that says `package` instead is not checked (and not trusted either): it behaves as one without a claim
+        let c = call(pkg: "com.example.one")
+        net("n1", call: c, package: "com.example.two", field: "package")
+        XCTAssertEqual(netRequests.count, 1)
+    }
+
+    func testARequestForACallOfAnotherPackageIsRefusedWhateverItClaims() {
+        let c = call(pkg: "com.example.one")
+        net("n1", call: c, package: "com.example.two")
+        XCTAssertTrue(netRequests.isEmpty)
+        XCTAssertEqual(sent.last?["code"] as? String, "blocked")
+    }
 }
+
+/// web.open names its package too: a view for a call of another package is refused.
+final class HostWebPackageTests: XCTestCase {
+    static let ua = "Mozilla/5.0 Ostrel Test"
+    var sent: [[String: Any]] = []
+    var opened: [WebOpenRequest] = []
+    var handler: HostFrameHandler!
+
+    override func setUp() {
+        sent = []; opened = []
+        handler = HostFrameHandler(send: { [unowned self] d in sent.append(try! JSONSerialization.jsonObject(with: d) as! [String: Any]) }, close: { _ in }, net: { _, _ in },
+                                   web: WebHooks(expectedUserAgent: Self.ua, open: { [unowned self] r, _ in opened.append(r) }, cancel: { _ in }, solved: { _, _ in }, afterDelay: { _, _ in }))
+        handler.start()
+        handler.receive(try! JSONSerialization.data(withJSONObject: ["v": 1, "t": "ready", "id": "hello"]))
+        sent = []
+    }
+    private func call(pkg: String) -> String { handler.call(pkg: pkg, method: "m", args: [], timeoutMs: 1000) { _ in }; return sent.removeLast()["id"] as! String }
+    private func open(call: String, pkg: String?, id: String = "w1") {
+        var f: [String: Any] = ["v": 1, "t": "web.open", "id": id, "callId": call, "url": "https://example.invalid/a", "userAgent": Self.ua, "visible": false, "timeoutMs": 1000]
+        if let pkg { f["pkg"] = pkg }
+        handler.receive(try! JSONSerialization.data(withJSONObject: f))
+    }
+
+    func testTheRightPackageOpensAView() {
+        open(call: call(pkg: "com.example.one"), pkg: "com.example.one")
+        XCTAssertEqual(opened.count, 1)
+    }
+
+    func testAnotherPackageIsRefusedWithWebErrBlocked() {
+        open(call: call(pkg: "com.example.one"), pkg: "com.example.two")
+        XCTAssertTrue(opened.isEmpty)
+        XCTAssertEqual(sent.last?["t"] as? String, "web.err")
+        XCTAssertEqual(sent.last?["code"] as? String, "blocked")
+    }
+
+    func testAPackageThatIsNotAPlainIdIsRefused() {
+        open(call: call(pkg: "com.example.one"), pkg: "../x")
+        XCTAssertTrue(opened.isEmpty)
+    }
+
+    func testWithoutAPackageFieldNothingChanges() {
+        open(call: call(pkg: "com.example.one"), pkg: nil)
+        XCTAssertEqual(opened.count, 1)
+    }
+}
+
