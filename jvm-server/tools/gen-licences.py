@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Generates THIRD_PARTY_LICENCES.md from the resolved runtime dependencies of the server jar (J3.1, J0.4 condition 4).
+
+usage: gen-licences.py <gradle dependencies output> <out.md> [--jar <unzip -l listing of the built jar>] [--texts <dir>]
+
+The dependency list comes from `./gradlew :server:dependencies --configuration runtimeClasspath -PiosRuntime=true`
+in the build directory made by build/build.sh. Licences are read from each library's POM (and its parents) in the
+Gradle cache. A library whose POM names no licence is listed under "needs a manual look", never guessed.
+--texts also writes the standard text of every distinct licence into <dir>, taken from the SPDX licence list.
+"""
+import os, re, sys, urllib.request
+import xml.etree.ElementTree as ET
+
+CACHE = os.path.expanduser("~/.gradle/caches/modules-2/files-2.1")
+NS = {"m": "http://maven.apache.org/POM/4.0.0"}
+
+SPDX = [  # (regex on the licence name or url, SPDX id)
+    (r"apache.*(2\.0|license, version 2)", "Apache-2.0"),
+    (r"\bmit\b", "MIT"),
+    (r"bsd[- ]?3|3-clause|new bsd|revised bsd", "BSD-3-Clause"),
+    (r"bsd[- ]?2|2-clause|simplified bsd", "BSD-2-Clause"),
+    (r"eclipse public license.*(2\.0|v2)|epl-2\.0", "EPL-2.0"),
+    (r"eclipse public license.*(1\.0|v1)|epl-1\.0", "EPL-1.0"),
+    (r"eclipse distribution license|edl", "BSD-3-Clause"),
+    (r"mozilla public license.*2|mpl[- ]?2", "MPL-2.0"),
+    (r"lesser general public license|lgpl", "LGPL"),
+    (r"affero|agpl", "AGPL"),
+    (r"general public license|gpl", "GPL"),
+    (r"cddl", "CDDL"),
+    (r"public domain|cc0", "CC0-1.0"),
+    (r"isc", "ISC"),
+]
+
+# Licence names that are not a standard identifier, resolved from the project's own licence file (checked by hand).
+OVERRIDES = {
+    "com.twelvemonkeys.": ("BSD-3-Clause", "the project's own LICENSE.txt is the 3-clause BSD licence"),
+    "org.antlr:antlr-runtime": ("BSD-3-Clause", "ANTLR 3 is under the 3-clause BSD licence"),
+    "com.github.Suwayomi:android-jar": ("Apache-2.0", "stubs of the Android API (AOSP, Apache-2.0)"),
+}
+
+def override(g, a):
+    for k, (sid, _) in OVERRIDES.items():
+        if f"{g}:{a}".startswith(k) or g.startswith(k):
+            return sid
+    return None
+
+def spdx(name, url):
+    s = f"{name} {url}".lower()
+    for rx, sid in SPDX:
+        if re.search(rx, s):
+            return sid
+    return None
+
+def pom_path(g, a, v):
+    d = os.path.join(CACHE, g, a, v)
+    if not os.path.isdir(d):
+        return None
+    for root, _, files in os.walk(d):
+        for f in files:
+            if f == f"{a}-{v}.pom":
+                return os.path.join(root, f)
+    return None
+
+def licences(g, a, v, depth=0):
+    p = pom_path(g, a, v)
+    if not p or depth > 6:
+        return None
+    try:
+        root = ET.parse(p).getroot()
+    except ET.ParseError:
+        return None
+    out = []
+    for lic in root.findall("m:licenses/m:license", NS):
+        n = (lic.findtext("m:name", "", NS) or "").strip()
+        u = (lic.findtext("m:url", "", NS) or "").strip()
+        out.append((n, u))
+    if out:
+        return out
+    par = root.find("m:parent", NS)
+    if par is not None:
+        pg, pa, pv = (par.findtext(f"m:{k}", "", NS).strip() for k in ("groupId", "artifactId", "version"))
+        return licences(pg, pa, pv, depth + 1)
+    return None
+
+# Where a library's classes live in the jar, for the libraries whose licence needs attention. The iOS build
+# excludes some of them (logback, JNA); a library that is not in the jar is not distributed, whatever its licence.
+PREFIX = {"ch.qos.logback": "ch/qos/logback/", "net.java.dev.jna": "com/sun/jna/", "com.github.javaparser": "com/github/javaparser/"}
+
+def main():
+    deps_file, out_file = sys.argv[1], sys.argv[2]
+    jar_listing = open(sys.argv[sys.argv.index("--jar") + 1]).read() if "--jar" in sys.argv else None
+    texts = sys.argv[sys.argv.index("--texts") + 1] if "--texts" in sys.argv else None
+    coords = {}
+    for line in open(deps_file):
+        m = re.search(r"([\w.\-]+):([\w.\-]+):([\w.\-+]+)(?: -> ([\w.\-+]+))?( \(c\)| \(n\))?\s*$", line.rstrip())
+        if not m or "project :" in line:
+            continue
+        g, a, req, res, flag = m.groups()
+        if flag:  # constraints and unresolved: the real entry appears elsewhere
+            continue
+        coords[(g, a)] = res or req
+    rows, unknown, used = [], [], {}
+    for (g, a), v in sorted(coords.items()):
+        ov = override(g, a)
+        lic = [(ov, "")] if ov else licences(g, a, v)
+        if not lic:
+            unknown.append(f"{g}:{a}:{v}")
+            continue
+        ids = []
+        for n, u in lic:
+            sid = spdx(n, u) or n or u
+            ids.append(sid)
+            used.setdefault(sid, []).append(f"{g}:{a}")
+        rows.append((f"{g}:{a}:{v}", ", ".join(sorted(set(ids))), g))
+    lines = [
+        "# Third-party licences of the server jar", "",
+        "Generated by `tools/gen-licences.py` from the resolved runtime dependencies (do not edit by hand). Licences are read from each library's POM; they describe what the library's authors declare, and the full text of each distinct licence is in `licences/`.", "",
+        f"{len(rows)} libraries with a declared licence, {len(unknown)} to look at by hand.", "",
+        "| Library | Licence |", "|---|---|",
+    ]
+    def where(g):
+        if jar_listing is None or g not in PREFIX:
+            return ""
+        return " (in the jar)" if (" " + PREFIX[g]) in jar_listing else " (**not in the jar**: excluded by the iOS build)"
+    lines += [f"| `{c}` | {l}{where(g)} |" for c, l, g in rows]
+    lines += ["", "## Distinct licences", ""]
+    lines += [f"- **{k}**: {len(v)} libraries" for k, v in sorted(used.items(), key=lambda kv: -len(kv[1]))]
+    flagged = [k for k in used if re.search(r"GPL|AGPL|LGPL|CDDL|EPL|MPL", k)]
+    if flagged:
+        lines += ["", "## Libraries under licences that need attention", ""]
+        for k in flagged:
+            for lib in sorted(set(used[k])):
+                g = lib.split(":")[0]
+                state = "in the jar" if jar_listing is None or g not in PREFIX or (" " + PREFIX[g]) in jar_listing else "not in the jar (excluded by the iOS build)"
+                lines.append(f"- **{k}**: `{lib}`: {state}")
+    lines += ["", "## Licences resolved by hand", ""] + [f"- `{k}`: {sid} ({why})" for k, (sid, why) in OVERRIDES.items()]
+    if unknown:
+        lines += ["", "## Needs a manual look (no licence in the POM or its parents)", ""] + [f"- `{u}`" for u in unknown]
+    open(out_file, "w").write("\n".join(lines) + "\n")
+    print(f"{len(rows)} libraries, {len(unknown)} unknown, licences: {sorted(used)}")
+    if texts:
+        os.makedirs(texts, exist_ok=True)
+        for sid in sorted(used):
+            if not re.fullmatch(r"[A-Za-z0-9.\-+]+", sid) or sid in ("GPL", "LGPL", "AGPL", "CDDL"):
+                continue
+            try:
+                data = urllib.request.urlopen(f"https://raw.githubusercontent.com/spdx/license-list-data/main/text/{sid}.txt", timeout=30).read()
+                open(os.path.join(texts, sid + ".txt"), "wb").write(data)
+            except Exception as e:  # leave a gap in the output rather than a wrong file
+                print(f"no text for {sid}: {e}")
+
+main()
