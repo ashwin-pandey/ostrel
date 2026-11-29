@@ -36,13 +36,14 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "netHandler", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "netReply", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "netFail", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "takeFile", returnType: CAPPluginReturnPromise),
     ]
 
     /// The only place that knows the JSON shapes crossing the Capacitor boundary.
     enum Surface {
-        static func status(_ state: JvmLifecycle.State, heapMB: Int) -> [String: Any] {
+        static func status(_ state: JvmLifecycle.State, heapMB: Int, launchId: String?) -> [String: Any] {
             JvmStatusReport.make(state: state, snapshot: JvmRuntimeSnapshot(
-                runtimeEmbedded: runtimeEmbedded(), footprintMB: footprintMB(), availableMB: availableMB(), heapSettingMB: heapMB))
+                runtimeEmbedded: runtimeEmbedded(), footprintMB: footprintMB(), availableMB: availableMB(), heapSettingMB: heapMB, launchId: launchId))
         }
 
         /// The launcher is registered by the native shim and the runtime framework is in the bundle.
@@ -83,6 +84,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var session: URLSession?
     private var backgroundTimer: DispatchSourceTimer?
     private var startWaiters: [(Error?) -> Void] = []
+    /// Fresh for every launch of the VM; core uses the change to send stored extension preferences again.
+    private var launchId: String?
     private var heapMB = JvmLaunchOptions.resolveHeap(stored: UserDefaults.standard.object(forKey: "ostrel.jvm.heapMB") as? Int)
     private var observers: [NSObjectProtocol] = []
     private var webControllers: [String: ExtWebViewController] = [:]
@@ -112,7 +115,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         queue.async {
             self.startWaiters.append { error in
-                if let error { call.reject(error.localizedDescription, "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB)) }
+                if let error { call.reject(error.localizedDescription, "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId)) }
             }
             switch self.lifecycle.state {
             case .running: self.finishWaiters(nil)
@@ -129,11 +132,11 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        queue.async { self.handler != nil ? self.requestShutdown() : (); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB)) }
+        queue.async { self.handler != nil ? self.requestShutdown() : (); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId)) }
     }
 
     @objc func status(_ call: CAPPluginCall) {
-        queue.async { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB)) }
+        queue.async { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId)) }
     }
 
     /// `{ pkg, sourceKey?, method, args (array), timeoutMs, key }` resolves `{ value }` (untrusted JSON) or rejects with the protocol code.
@@ -185,6 +188,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     // MARK: APK install (needs device)
 
     /// Largest APK the host copies into the shared folder (the jar enforces its own limit too).
+    static let maxNetBodyBytes = 16 * 1024 * 1024
     static let maxApkBytes = 128 * 1024 * 1024
 
     /// `{ path (app-relative), sha256, pkg }` resolves `{ value }`: what the jar reports about the APK. The copy in the
@@ -280,9 +284,22 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let headers: [[String]] = (call.getArray("headers") ?? []).compactMap { ($0 as? [Any])?.compactMap { $0 as? String } }
         let b64 = call.getString("bodyB64") ?? ""
+        let bodyPath = call.getString("bodyPath")
         queue.async {
             defer { call.resolve() }
+            // A body core wrote to `jvm-net/<name>` in app storage: it is handed to the jar through the shared folder and the
+            // original is deleted whatever happens (also when the jar already gave up).
+            let source = bodyPath.flatMap { $0.hasPrefix("jvm-net/") ? DevicePlugin.resolve($0) : nil }
+            defer { if let source { try? FileManager.default.removeItem(at: source) } }
             guard let reply = self.netWaiting.removeValue(forKey: id) else { return } // aborted or already answered
+            if bodyPath != nil {
+                guard let source, let root = self.ioDir else { return reply(.failure(code: "internal", message: "bad body path")) }
+                do {
+                    let name = try JvmIoFolder.copyIn(from: source, root: root, maxBytes: Self.maxNetBodyBytes)
+                    let size = (try? FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int) ?? 0
+                    return reply(.response(status: status, headers: headers, finalUrl: finalUrl, bodyFile: name, bytes: size))
+                } catch { return reply(.failure(code: "too_large", message: "could not hand over the body")) }
+            }
             if b64.isEmpty { return reply(.response(status: status, headers: headers, finalUrl: finalUrl, bodyFile: nil, bytes: 0)) }
             if b64.utf8.count / 4 * 3 <= HostFrameHandler.maxInlineBodyBytes {
                 return reply(.inline(status: status, headers: headers, finalUrl: finalUrl, bodyBase64: b64))
@@ -293,6 +310,21 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 let name = try JvmIoFolder.write(data, root: root)
                 reply(.response(status: status, headers: headers, finalUrl: finalUrl, bodyFile: name, bytes: data.count))
             } catch { reply(.failure(code: "internal", message: "could not store the body")) }
+        }
+    }
+
+    /// `{ file (a plain name in the shared folder), to (app-relative path) }` moves a file the jar wrote (an image) into app
+    /// storage, where core's file port can read it. The jar never learns the path.
+    @objc func takeFile(_ call: CAPPluginCall) {
+        guard let file = call.getString("file"), let to = call.getString("to"), let destination = DevicePlugin.resolve(to) else {
+            return call.reject("file and a valid app-relative target are required", "bad_request")
+        }
+        queue.async {
+            guard let root = self.ioDir else { return call.reject("jar not running", "internal") }
+            do {
+                try JvmIoFolder.move(name: file, root: root, to: destination)
+                call.resolve()
+            } catch JvmIoError.unsafeName { call.reject("not a plain file name", "bad_request") } catch { call.reject("could not take the file", "internal") }
         }
     }
 
@@ -436,6 +468,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func launch() {
         guard let launcher = JvmLauncherRegistry.launcher else { return apply(.startFailed) }
         guard let token = LaunchToken.generate(random: LaunchToken.systemRandom) else { return apply(.startFailed) }
+        launchId = UUID().uuidString
         let fm = FileManager.default
         let support = fm.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Application Support/ostrel", isDirectory: true)
         let dirs = ["jvm-tmp", "jvm-home", "jvm-data"].map { support.appendingPathComponent($0, isDirectory: true) }

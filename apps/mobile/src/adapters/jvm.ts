@@ -1,6 +1,6 @@
 import { registerPlugin } from '@capacitor/core';
 import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '@ostrel/core';
-import type { JvmCall, JvmInstalled, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '@ostrel/core';
+import type { JvmCall, JvmImageRequest, JvmInstalled, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '@ostrel/core';
 
 /**
  * The native JvmServer plugin's surface (JvmServerPlugin.swift). This file and `Surface` in the Swift plugin are the only
@@ -15,6 +15,8 @@ export type NativeStatus = {
   footprintMB?: number;
   availableMB?: number;
   restartNeeded?: boolean;
+  /** Changes with every launch of the VM. */
+  launchId?: string;
 };
 
 export type JvmPluginLike = {
@@ -30,7 +32,10 @@ export type JvmPluginLike = {
   webSolvedAck(options: { callId: string }): Promise<void>;
   /** Turns the native network relay on or off. Off means the jar's requests fail closed on the native side. */
   netHandler(options: { enabled: boolean }): Promise<void>;
-  netReply(options: { id: string; status: number; headers: [string, string][]; finalUrl: string; bodyB64?: string }): Promise<void>;
+  /** `bodyPath` is an app-relative `jvm-net/<name>` file written by core: the host hands it to the jar and deletes it. */
+  netReply(options: { id: string; status: number; headers: [string, string][]; finalUrl: string; bodyB64?: string; bodyPath?: string }): Promise<void>;
+  /** Moves a file the jar wrote (a plain name in the shared folder) to an app-relative path, where core's file port reads it. */
+  takeFile(options: { file: string; to: string }): Promise<void>;
   netFail(options: { id: string; code: string; message: string }): Promise<void>;
   addListener(eventName: 'webSolved' | 'netRequest' | 'netAbort', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
 };
@@ -78,6 +83,12 @@ function netCode(e: unknown): string {
 function coded(message: string, code: string): Error {
   return Object.assign(new Error(message), { code });
 }
+
+/** The only place core puts large response bodies for the jar (`JvmNetResponse.bodyPath`). */
+const BODY_PATH_PATTERN = /^jvm-net\/[A-Za-z0-9._-]{1,64}$/;
+/** A file the jar wrote into the shared folder: a plain name only. */
+const IO_FILE_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+const IMAGE_DIR = 'jvm-img';
 
 const PKG_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -139,7 +150,11 @@ function mapState(native: NativeStatus): JvmStatus {
     case 'starting':
       return { state: 'starting' };
     case 'running':
-      return native.heapMB === undefined ? { state: 'running' } : { state: 'running', heapLimitMb: native.heapMB };
+      return {
+        state: 'running',
+        ...(native.heapMB === undefined ? {} : { heapLimitMb: native.heapMB }),
+        ...(typeof native.launchId === 'string' && native.launchId.length > 0 ? { launchId: native.launchId } : {}),
+      };
     case 'needsRelaunch':
       return { state: 'error', detail: 'Restart the app to run these sources again.' };
     default:
@@ -206,10 +221,11 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
       if (f.bodyB64 !== undefined) req.body = fromBase64(f.bodyB64);
       const res = await networkHandler(req, { signal: controller.signal });
       if (controller.signal.aborted) return; // the jar gave up; nothing is sent for it
-      if (res.bodyPath !== undefined) return void (await fail(f.id, 'internal', 'a response body path is not supported yet'));
+      if (res.bodyPath !== undefined && !BODY_PATH_PATTERN.test(res.bodyPath)) return void (await fail(f.id, 'internal', 'the response body path is not a jvm-net file'));
       const pairs: [string, string][] = Object.entries(res.headers).flatMap(([n, vs]) => vs.map((v): [string, string] => [n, v]));
       const reply: Parameters<JvmPluginLike['netReply']>[0] = { id: f.id, status: res.status, headers: pairs, finalUrl: f.url };
-      if (res.body !== undefined && res.body.length > 0) reply.bodyB64 = toBase64(res.body);
+      if (res.bodyPath !== undefined) reply.bodyPath = res.bodyPath;
+      else if (res.body !== undefined && res.body.length > 0) reply.bodyB64 = toBase64(res.body);
       await plugin.netReply(reply).catch(() => {});
     } catch (e) {
       if (!controller.signal.aborted) await fail(f.id, netCode(e), e instanceof Error ? e.message.slice(0, 200) : 'request failed');
@@ -238,6 +254,56 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     }
     await plugin.webSolvedAck({ callId: data.callId }).catch(() => {});
   };
+  // Work that does not come through core's runner (inspect, install, image fetch) needs the jar running, and the native side
+  // answers "jar not running" otherwise. The heap is the one the host stored from the user's setting.
+  let starting: Promise<void> | null = null;
+  const ensureRunning = (): Promise<void> => {
+    starting ??= (async () => {
+      let native: NativeStatus;
+      try {
+        native = await plugin.status();
+      } catch {
+        throw coded('This build has no extension runtime.', 'unavailable');
+      }
+      if (native.runtimeEmbedded === false) throw coded('This build has no extension runtime.', 'unavailable');
+      if (native.state !== 'running') await plugin.start();
+    })().finally(() => {
+      starting = null;
+    });
+    return starting;
+  };
+
+  /**
+   * One rpc.call. The key is core's call id when it gave one: the jar puts that id on the network requests of the call, and
+   * core's network handler finds the call (its budget, its source) by it.
+   */
+  async function runCall(req: JvmCall, signal: AbortSignal | undefined): Promise<unknown> {
+    if (signal?.aborted) throw abortError();
+    const key = req.callId ?? newKey();
+    if (activeCalls.has(key)) throw coded('a call with this id is already running', 'bad_request');
+    activeCalls.set(key, req.sourceKey === undefined ? { pkg: req.pkg } : { pkg: req.pkg, sourceKey: req.sourceKey });
+    const timeoutMs = Math.min(req.budgetMs ?? MAX_JVM_CALL_MS, MAX_JVM_CALL_MS);
+    const options: Parameters<JvmPluginLike['call']>[0] = { key, pkg: req.pkg, method: req.method, args: req.args, timeoutMs };
+    if (req.sourceKey !== undefined) options.sourceKey = req.sourceKey;
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      if (!signal) return;
+      onAbort = () => {
+        void plugin.cancel({ key }).catch(() => {});
+        reject(abortError());
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      const done = plugin.call(options);
+      done.catch(() => {}); // an abort wins the race; the late native result must not be an unhandled rejection
+      return (await Promise.race([done, aborted])).value;
+    } finally {
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
+      activeCalls.delete(key);
+    }
+  }
+
   return {
     async status() {
       try {
@@ -246,19 +312,29 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
         return { state: 'unavailable', detail: 'This build has no extension runtime.' };
       }
     },
-    async start() {
-      await plugin.start();
+    async start(opts) {
+      await (opts?.heapLimitMb === undefined ? plugin.start() : plugin.start({ heapMB: opts.heapLimitMb }));
     },
     async stop() {
       await plugin.stop();
     },
-    // The jar side (J3.7) and the plugin do not do image calls yet; core falls back to the gateway on `unsupported`.
-    async fetchImage() {
-      throw coded('fetching images through the extension is not supported by the native side yet', 'unsupported');
+    // The extension fetches the image itself (its interceptors rewrite or descramble it) and leaves it in the shared folder;
+    // the host moves that file into app storage and core takes it over. A jar without the method answers `unsupported`.
+    async fetchImage(req: JvmImageRequest, opts?: { signal?: AbortSignal }) {
+      await ensureRunning();
+      const value = await runCall({ pkg: req.pkg, ...(req.sourceKey === undefined ? {} : { sourceKey: req.sourceKey }), ...(req.callId === undefined ? {} : { callId: req.callId }), method: 'fetchImage', args: [{ url: req.url, headers: req.headers }], ...(req.budgetMs === undefined ? {} : { budgetMs: req.budgetMs }) }, opts?.signal);
+      const v = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+      if (typeof v.file !== 'string' || !IO_FILE_PATTERN.test(v.file) || /^\.+$/.test(v.file) || typeof v.mime !== 'string') {
+        throw coded('the extension runtime returned an image answer that is not a file name and a content type', 'internal');
+      }
+      const to = `${IMAGE_DIR}/${globalThis.crypto.randomUUID()}`;
+      await plugin.takeFile({ file: v.file, to });
+      return { path: to, mime: v.mime };
     },
     // The jar verifies the signature and reports the facts without loading anything; `sources` is empty on purpose
     // (core takes them from the repository index). The package comes from the answer, not from the caller.
     async inspectApk(req: { path: string }) {
+      await ensureRunning();
       const res = await plugin.inspectApk({ path: req.path });
       return toInstalled(res.value);
     },
@@ -266,6 +342,7 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     // it as an extra field; without it the install is refused before anything is sent.
     async installApk(req: { path: string; sha256: string; pkg?: string }) {
       if (typeof req.pkg !== 'string' || req.pkg.length === 0) throw coded('installApk needs the package id (pkg)', 'bad_request');
+      await ensureRunning();
       const res = await plugin.installApk({ path: req.path, sha256: req.sha256, pkg: req.pkg });
       return toInstalled(res.value, req.pkg);
     },
@@ -273,32 +350,7 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
       if (pkg.length === 0) throw coded('uninstallApk needs the package id (pkg)', 'bad_request');
       await plugin.uninstallApk({ pkg });
     },
-    async call(req: JvmCall, opts?: { signal?: AbortSignal }) {
-      const signal = opts?.signal;
-      if (signal?.aborted) throw abortError();
-      const key = newKey();
-      activeCalls.set(key, req.sourceKey === undefined ? { pkg: req.pkg } : { pkg: req.pkg, sourceKey: req.sourceKey });
-      const timeoutMs = Math.min(req.budgetMs ?? MAX_JVM_CALL_MS, MAX_JVM_CALL_MS);
-      const options: Parameters<JvmPluginLike['call']>[0] = { key, pkg: req.pkg, method: req.method, args: req.args, timeoutMs };
-      if (req.sourceKey !== undefined) options.sourceKey = req.sourceKey;
-      let onAbort: (() => void) | undefined;
-      const aborted = new Promise<never>((_, reject) => {
-        if (!signal) return;
-        onAbort = () => {
-          void plugin.cancel({ key }).catch(() => {});
-          reject(abortError());
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
-      });
-      try {
-        const done = plugin.call(options);
-        done.catch(() => {}); // an abort wins the race; the late native result must not be an unhandled rejection
-        return (await Promise.race([done, aborted])).value;
-      } finally {
-        if (onAbort) signal?.removeEventListener('abort', onAbort);
-        activeCalls.delete(key);
-      }
-    },
+    call: (req: JvmCall, opts?: { signal?: AbortSignal }) => runCall(req, opts?.signal),
     setNetworkHandler(handler) {
       networkHandler = handler;
       if (handler && netSubs.length === 0) {

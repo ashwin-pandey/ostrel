@@ -8,10 +8,12 @@ public struct JvmRuntimeSnapshot: Equatable {
     /// Memory the app may still use before the system steps in, in MB, nil when it could not be read.
     public let availableMB: Double?
     public let heapSettingMB: Int
+    /// Changes with every launch of the VM, nil before the first one. Core resends stored extension preferences when it changes.
+    public let launchId: String?
 
-    public init(runtimeEmbedded: Bool, footprintMB: Double?, availableMB: Double?, heapSettingMB: Int) {
+    public init(runtimeEmbedded: Bool, footprintMB: Double?, availableMB: Double?, heapSettingMB: Int, launchId: String? = nil) {
         self.runtimeEmbedded = runtimeEmbedded; self.footprintMB = footprintMB
-        self.availableMB = availableMB; self.heapSettingMB = heapSettingMB
+        self.availableMB = availableMB; self.heapSettingMB = heapSettingMB; self.launchId = launchId
     }
 }
 
@@ -24,6 +26,7 @@ public enum JvmStatusReport {
             "heapMB": JvmLaunchOptions.resolveHeap(stored: s.heapSettingMB),
             "restartNeeded": state == .needsRelaunch,
         ]
+        if let id = s.launchId { r["launchId"] = id }
         if let f = s.footprintMB, f >= 0 { r["footprintMB"] = Int(f.rounded()) }
         if let a = s.availableMB, a >= 0 { r["availableMB"] = Int(a.rounded()) }
         return r

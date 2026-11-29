@@ -1,7 +1,8 @@
-import type { ClockPort, HttpPort, Ports } from '@ostrel/core';
+import type { ClockPort, HttpPort, JvmPort, Ports } from '@ostrel/core';
 import { createIosDb } from './adapters/db';
 import { createIosFiles } from './adapters/files';
 import { createIosHttp } from './adapters/http';
+import { createIosJvm } from './adapters/jvm';
 import { createIosSecrets } from './adapters/secrets';
 
 const realClock: ClockPort = {
@@ -20,12 +21,15 @@ const realClock: ClockPort = {
   },
 };
 
-export async function openIosPorts(opts: { http?: HttpPort } = {}): Promise<Ports> {
+export async function openIosPorts(opts: { http?: HttpPort; jvm?: JvmPort } = {}): Promise<Ports> {
   return {
     db: await createIosDb({ name: 'ostrel' }),
     files: createIosFiles(),
     secrets: createIosSecrets(),
     clock: realClock,
     http: opts.http ?? createIosHttp(),
+    // Android extensions (decision D8). Always present: a build without the runtime reports `unavailable` from `status()`,
+    // which core turns into a plain message, instead of pretending that the platform has no such port.
+    jvm: opts.jvm ?? createIosJvm(),
   };
 }
