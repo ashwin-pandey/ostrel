@@ -46,6 +46,7 @@
 		B2C3D4E5F60718293A4B0614 /* OstrelJvmShim.m in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0613 /* OstrelJvmShim.m */; };
 		B2C3D4E5F60718293A4B0702 /* ExtWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0701 /* ExtWeb.swift */; };
 		B2C3D4E5F60718293A4B0704 /* ExtWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0703 /* ExtWebViewController.swift */; };
+		B2C3D4E5F60718293A4B0706 /* JvmStatusReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0705 /* JvmStatusReport.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -93,6 +94,7 @@
 		B2C3D4E5F60718293A4B0616 /* OstrelJvm-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OstrelJvm-Bridging-Header.h; sourceTree = "<group>"; };
 		B2C3D4E5F60718293A4B0701 /* ExtWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ExtWeb.swift; path = ../NetCore/Sources/JvmCore/ExtWeb.swift; sourceTree = "<group>"; };
 		B2C3D4E5F60718293A4B0703 /* ExtWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtWebViewController.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0705 /* JvmStatusReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = JvmStatusReport.swift; path = ../NetCore/Sources/JvmCore/JvmStatusReport.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -176,6 +178,7 @@
 			isa = PBXGroup;
 			children = (
 				B2C3D4E5F60718293A4B0601 /* JvmBridge.swift */,
+				B2C3D4E5F60718293A4B0705 /* JvmStatusReport.swift */,
 				B2C3D4E5F60718293A4B0701 /* ExtWeb.swift */,
 				B2C3D4E5F60718293A4B0603 /* FrameEnvelope.swift */,
 				B2C3D4E5F60718293A4B0605 /* HostFrameHandler.swift */,
@@ -324,6 +327,7 @@
 				B2C3D4E5F60718293A4B060C /* LaunchToken.swift in Sources */,
 				B2C3D4E5F60718293A4B060E /* LoopbackUpgradeValidator.swift in Sources */,
 				B2C3D4E5F60718293A4B0610 /* JvmServerPlugin.swift in Sources */,
+				B2C3D4E5F60718293A4B0706 /* JvmStatusReport.swift in Sources */,
 				B2C3D4E5F60718293A4B0702 /* ExtWeb.swift in Sources */,
 				B2C3D4E5F60718293A4B0704 /* ExtWebViewController.swift in Sources */,
 				B2C3D4E5F60718293A4B0612 /* JvmHostShim.swift in Sources */,
