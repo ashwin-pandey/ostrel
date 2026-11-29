@@ -2,7 +2,7 @@ import { SandboxError, SandboxMemory, SandboxTimeout } from '@ostrel/source-runt
 import { ImageError } from '../images/errors';
 import { GatewayError } from '../net/errors';
 import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '../ports';
-import { RepoFetchError, SourceDisabledError, SourceError, SourceResultError, WrongContentTypeError } from '../sources/errors';
+import { RepoFetchError, RepoKeyChangedError, SourceDisabledError, SourceError, SourceResultError, WrongContentTypeError } from '../sources/errors';
 
 export type ErrorClass = 'offline' | 'timeout' | 'blocked' | 'source' | 'unknown';
 
@@ -12,7 +12,7 @@ const BLOCKING_GATEWAY_CODES = new Set(['BAD_URL', 'PERMISSION', 'DOMAIN', 'REDI
 
 function classifyOne(e: unknown): ErrorClass | null {
   if (e instanceof HttpTimeoutError || e instanceof SandboxTimeout) return 'timeout';
-  if (e instanceof BlockedAddressError) return 'blocked';
+  if (e instanceof BlockedAddressError || e instanceof RepoKeyChangedError) return 'blocked';
   if (e instanceof GatewayError) return BLOCKING_GATEWAY_CODES.has(e.code) ? 'blocked' : e.code === 'ABORTED' ? null : 'source';
   if (e instanceof RepoFetchError) return e.code === 'NETWORK' ? 'offline' : null;
   if (e instanceof SourceResultError || e instanceof SourceError || e instanceof SandboxMemory || e instanceof SandboxError) return 'source';
