@@ -6,6 +6,9 @@ export type JvmRunnerOptions = {
   watchdogMs?: number;
 };
 
+/** No call may ask for more than this, whatever `budgetMs` says (the host's own deadline is the call timeout plus 5 s). */
+export const MAX_JVM_CALL_MS = 120_000;
+
 /**
  * A `Runner` for Android extensions on the on-device JVM (decision D8). It sits at the same seam as the QuickJS runner,
  * so the invoker's validation, error counting and call registry apply unchanged. It starts the JVM on demand.
@@ -31,7 +34,7 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
       if (req.kind !== 'jvm') throw new SandboxError('this runner only runs Android extensions', { fatal: true });
       const aborted = () => new SandboxError('the call was aborted', { fatal: true });
       if (req.signal?.aborted) throw aborted();
-      const budgetMs = req.budgetMs ?? watchdogMs;
+      const budgetMs = Math.min(req.budgetMs ?? watchdogMs, MAX_JVM_CALL_MS);
       const inner = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       let onAbort: (() => void) | undefined;
@@ -53,7 +56,7 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
           (async () => {
             await ensureRunning();
             if (inner.signal.aborted) throw aborted();
-            return jvm.call({ pkg: req.pkg, ...(req.sourceKey === undefined ? {} : { sourceKey: req.sourceKey }), method: req.method, args: req.args, budgetMs }, { signal: inner.signal });
+            return jvm.call({ pkg: req.pkg, ...(req.callId === undefined ? {} : { callId: req.callId }), ...(req.sourceKey === undefined ? {} : { sourceKey: req.sourceKey }), method: req.method, args: req.args, budgetMs }, { signal: inner.signal });
           })(),
           ended,
         ]);

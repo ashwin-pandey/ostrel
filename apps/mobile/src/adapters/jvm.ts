@@ -122,6 +122,9 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     async stop() {
       await plugin.stop();
     },
+    async inspectApk() {
+      throw new Error('inspecting APKs is not supported by the native side yet');
+    },
     async installApk() {
       throw new Error('installing APKs is not supported by the native side yet');
     },

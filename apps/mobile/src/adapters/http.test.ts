@@ -208,3 +208,11 @@ describe('parseFixtureArgument', () => {
     for (const bad of ['x', 'h=1.2.3.4', 'h=1.2.3.4:0', 'h=1.2.3.4:70000', 'h=::1:80']) expect(parseFixtureArgument(['-ostrel-fixture', bad])).toBeNull();
   });
 });
+
+describe('createIosHttp and plain http (ITT-98 J6.1)', () => {
+  it('refuses http until the native plugin supports it, and never calls the plugin', async () => {
+    const f = fakeNet(() => rejectWith('TIMEOUT'));
+    const http = createIosHttp({ net: f.net });
+    await expect(http.request({ ...request(), url: { scheme: 'http', host: 'site.example.invalid', port: 80, pathAndQuery: '/' } })).rejects.toThrow(/plain http/);
+  });
+});

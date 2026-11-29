@@ -7,9 +7,14 @@ import { hostMatches } from './url';
 
 export { MAX_COOKIE_BYTES, MAX_COOKIES_PER_SOURCE };
 
+/** A cookie handed over by the extension WebView after the user solved a challenge. */
+export type ImportedCookie = { name: string; value: string; domain: string; path: string; secure: boolean; expires: number | null };
+
 export interface CookieJar {
   cookieHeaderFor(url: HttpUrl, scheme: 'https' | 'http'): Promise<string | null>;
   store(url: HttpUrl, setCookie: string[]): Promise<void>;
+  /** Stores WebView cookies for `url` under the same rules as `Set-Cookie` (domain must cover the page, size and count caps). */
+  storeFromWebView(url: HttpUrl, cookies: readonly ImportedCookie[]): Promise<void>;
   clear(): Promise<void>;
 }
 
@@ -34,13 +39,14 @@ function defaultPath(pathAndQuery: string): string {
 }
 
 /** A `Domain` attribute is acceptable when it is a suffix of the request host with two or more labels and the source may talk to it. */
-function domainAllowed(domain: string, host: string, sourceDomains: readonly string[]): boolean {
+function domainAllowed(domain: string, host: string, sourceDomains: readonly string[], anyDomain = false): boolean {
   if (!domain.includes('.')) return false;
   if (host !== domain && !host.endsWith(`.${domain}`)) return false;
+  if (anyDomain) return true; // the public policy has no domain list: the page's own host is the limit
   return hostMatches(domain, sourceDomains) || sourceDomains.some((d) => d.startsWith('*.') && d.slice(2) === domain);
 }
 
-export function createCookieJar(ports: Ports, sourceId: number, sourceDomains: readonly string[]): CookieJar {
+export function createCookieJar(ports: Ports, sourceId: number, sourceDomains: readonly string[], opts: { anyDomain?: boolean } = {}): CookieJar {
   const { db, secrets, clock } = ports;
 
   async function key(create: boolean): Promise<Uint8Array | null> {
@@ -108,7 +114,7 @@ export function createCookieJar(ports: Ports, sourceId: number, sourceDomains: r
       const val = i === -1 ? '' : part.slice(i + 1).trim();
       if (attr === 'domain') {
         const d = val.replace(/^\./, '').toLowerCase();
-        if (!domainAllowed(d, url.host, sourceDomains)) return null;
+        if (!domainAllowed(d, url.host, sourceDomains, opts.anyDomain === true)) return null;
         domain = d;
         hostOnly = false;
       } else if (attr === 'path') {
@@ -126,7 +132,7 @@ export function createCookieJar(ports: Ports, sourceId: number, sourceDomains: r
     return { cookie: { name, value, domain, hostOnly, path, expires, secure }, remove: expires !== null && expires <= now };
   }
 
-  return {
+  const jar: CookieJar = {
     async cookieHeaderFor(url, scheme) {
       const now = clock.now().getTime();
       const usable = (await load())
@@ -162,8 +168,29 @@ export function createCookieJar(ports: Ports, sourceId: number, sourceDomains: r
       if (changed) await save(cookies);
     },
 
+    async storeFromWebView(url, cookies) {
+      const now = clock.now().getTime();
+      const headers: string[] = [];
+      for (const c of cookies) {
+        // Everything goes through the Set-Cookie parser, so nothing may carry a character that would end its attribute.
+        const plain = (v: string) => !/[;\r\n\0]/.test(v);
+        if (!plain(c.name) || !plain(c.value) || !plain(c.domain) || !plain(c.path) || c.name === '' || c.name.includes('=')) continue;
+        if (c.secure && url.scheme !== 'https') continue;
+        if (c.expires !== null && c.expires <= now) continue;
+        const domain = c.domain.replace(/^\./, '').toLowerCase();
+        let header = `${c.name}=${c.value}`;
+        if (domain !== '' && domain !== url.host) header += `; Domain=${domain}`;
+        if (c.path.startsWith('/')) header += `; Path=${c.path}`;
+        if (c.expires !== null) header += `; Max-Age=${Math.max(1, Math.floor((c.expires - now) / 1000))}`;
+        if (c.secure) header += '; Secure';
+        headers.push(header);
+      }
+      if (headers.length > 0) await jar.store(url, headers);
+    },
+
     async clear() {
       await db.exec('DELETE FROM source_cookie_jar WHERE source_id = ?', [sourceId]);
     },
   };
+  return jar;
 }

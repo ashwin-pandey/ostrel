@@ -129,6 +129,8 @@ export type UpdatePlan = {
   signerSha256?: string;
   signerChanged?: boolean;
   apkSha256?: string;
+  /** Android permissions the new APK declares and the installed one did not (shown; Ostrel grants none). */
+  addedAndroidPermissions?: string[];
 };
 
 export type SourceUpdateInfo = { pkgRowId: number; pkgId: string; name: string; from: number; to: number; requiresReapproval: boolean };

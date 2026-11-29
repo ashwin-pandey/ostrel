@@ -94,7 +94,9 @@ export function createNodeHttp(opts: NodeHttpOptions = {}): HttpPort {
   async function run(req: HttpRequest, signal: AbortSignal | undefined): Promise<HttpResponse> {
     if (signal?.aborted) throw abortError();
     const { url } = req;
-    if (url.scheme !== 'https' || url.port !== 443) throw new Error('only https on port 443 is allowed');
+    // https on 443 always; http on 80 only for Android extensions (the gateway's public policy). The private-address block applies to both.
+    const plain = url.scheme === 'http' && url.port === 80;
+    if (!plain && (url.scheme !== 'https' || url.port !== 443)) throw new Error('only https on port 443 or http on port 80 is allowed');
     const host = url.host.toLowerCase();
     const target = req.saveTo === undefined ? null : savePath(req.saveTo);
 
@@ -109,7 +111,7 @@ export function createNodeHttp(opts: NodeHttpOptions = {}): HttpPort {
     const body = req.method === 'POST' ? req.body : undefined;
     if (body) headers['content-length'] = String(body.length);
 
-    const common = { host: address, port: isFixture ? override.port : 443, method: req.method, path: url.pathAndQuery, headers, setHost: false, agent: false } as const;
+    const common = { host: address, port: isFixture ? override.port : plain ? 80 : 443, method: req.method, path: url.pathAndQuery, headers, setHost: false, agent: false } as const;
 
     return new Promise<HttpResponse>((resolveResponse, reject) => {
       let settled = false;
@@ -186,7 +188,7 @@ export function createNodeHttp(opts: NodeHttpOptions = {}): HttpPort {
         out.on('end', () => succeed({ ...base, body: new Uint8Array(Buffer.concat(chunks)) }));
       };
 
-      const creq = isFixture ? http.request(common, onResponse) : https.request({ ...common, servername: host }, onResponse);
+      const creq = isFixture || plain ? http.request(common, onResponse) : https.request({ ...common, servername: host }, onResponse);
       creq.on('error', (e: Error) => fail(e));
       if (body) creq.write(body);
       creq.end();

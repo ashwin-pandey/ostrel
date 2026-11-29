@@ -11,7 +11,7 @@ describe('J1 interface: JvmPort and the core API additions (ITT-98)', () => {
     expect(asPorts.jvm).toBeUndefined();
   });
 
-  it('JvmPort has the six operations of J1.1', () => {
+  it('JvmPort has the operations of J1.1 plus inspectApk', () => {
     const status: JvmStatus = { state: 'stopped' };
     const call: JvmCall = { pkg: 'com.example.ext', method: 'getPopular', args: [1], budgetMs: 45_000 };
     const handler: JvmNetHandler = async () => ({ status: 200, headers: {}, bodyPath: 'tmp/x' });
@@ -19,13 +19,14 @@ describe('J1 interface: JvmPort and the core API additions (ITT-98)', () => {
       status: async () => status,
       start: async () => undefined,
       stop: async () => undefined,
+      inspectApk: async () => ({ pkg: call.pkg, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] }),
       installApk: async () => ({ pkg: call.pkg, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] }),
       uninstallApk: async () => undefined,
       call: async () => null,
       setNetworkHandler: () => undefined,
       onWebViewEvent: () => () => undefined,
     };
-    expect(Object.keys(port).sort()).toEqual(['call', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
+    expect(Object.keys(port).sort()).toEqual(['call', 'inspectApk', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
     expect(typeof handler).toBe('function');
   });
 
@@ -46,10 +47,10 @@ describe('J1 interface: JvmPort and the core API additions (ITT-98)', () => {
     expect([info.backend, jvmInfo.backend, apkPlan.trustTier, update.signerChanged]).toEqual([undefined, 'jvm', 'unsandboxed', false]);
   });
 
-  it('an APK repository is refused until its task lands, and a catalog repository is unchanged', async () => {
+  it('RepoService accepts the apk variant in its types, and listed catalog repositories carry no kind', async () => {
     const core = await createCore(createFakePorts());
-    await expect(core.repos.add('https://r.example.invalid/x', { understood: true, understoodUnsandboxed: true }, { kind: 'apk' })).rejects.toThrow(/not implemented/);
-    await expect(core.repos.preview('https://r.example.invalid/x', { kind: 'apk' })).rejects.toThrow(/not implemented/);
-    expect((await core.repos.list()).every((r) => r.kind === undefined || r.kind === 'catalog')).toBe(true);
+    const add: typeof core.repos.add = core.repos.add;
+    expect(typeof add).toBe('function');
+    expect((await core.repos.list()).every((r) => r.kind === undefined)).toBe(true);
   });
 });

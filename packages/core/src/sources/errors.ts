@@ -55,7 +55,7 @@ export class PackageError extends Error {
   }
 }
 
-export type PackageVerifyCode = 'HASH_MISMATCH' | 'BAD_SIGNATURE' | 'MANIFEST_INVALID' | 'MANIFEST_MISMATCH';
+export type PackageVerifyCode = 'HASH_MISMATCH' | 'BAD_SIGNATURE' | 'MANIFEST_INVALID' | 'MANIFEST_MISMATCH' | 'SIGNER_MISMATCH';
 
 /** The package bytes do not match what the (pinned, signed) index promised. */
 export class PackageVerifyError extends Error {
@@ -214,11 +214,32 @@ export class ReapprovalRequiredError extends Error {
   readonly addedDomains: string[];
   readonly addedPermissions: string[];
   readonly contentWarningChanged: boolean;
-  constructor(widening: { addedDomains: string[]; addedPermissions: string[]; contentWarningChanged: boolean }) {
+  /** Only for Android extensions. */
+  readonly addedAndroidPermissions: string[];
+  constructor(widening: { addedDomains: string[]; addedPermissions: string[]; contentWarningChanged: boolean; addedAndroidPermissions?: string[] }) {
     super('this update widens what the source may do and needs the user\'s explicit approval');
     this.name = 'ReapprovalRequiredError';
     this.addedDomains = widening.addedDomains;
     this.addedPermissions = widening.addedPermissions;
     this.contentWarningChanged = widening.contentWarningChanged;
+    this.addedAndroidPermissions = widening.addedAndroidPermissions ?? [];
+  }
+}
+
+/** The device has no JVM adapter, so Android extensions cannot be installed or run here. */
+export class JvmUnavailableError extends Error {
+  readonly code = 'JVM_UNAVAILABLE';
+  constructor(message = 'this device cannot run Android extensions') {
+    super(message);
+    this.name = 'JvmUnavailableError';
+  }
+}
+
+/** The APK is signed by a different certificate than the one pinned for this package: a hard stop, never an approvable widening. */
+export class SignerChangedError extends Error {
+  readonly code = 'SIGNER_CHANGED';
+  constructor(message = 'the extension is signed by a different certificate than before') {
+    super(message);
+    this.name = 'SignerChangedError';
   }
 }

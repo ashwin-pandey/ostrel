@@ -66,6 +66,12 @@ describe('createJvmRunner (ITT-98 J4.1)', () => {
     await expect(createJvmRunner(jvm).call({ ...req, method: 'getFilters' })).rejects.toBeInstanceOf(SandboxError);
   });
 
+  it('a budget above 120 s is cut to 120 s, and the callId travels to the JVM', async () => {
+    const jvm = createFakeJvm('running');
+    await createJvmRunner(jvm).call({ ...req, budgetMs: 10_000_000, callId: 'c1' });
+    expect(jvm.calls[0]).toMatchObject({ budgetMs: 120_000, callId: 'c1' });
+  });
+
   it('dispose fails later calls', async () => {
     const jvm = createFakeJvm('running');
     const runner = createJvmRunner(jvm);

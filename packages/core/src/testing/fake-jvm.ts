@@ -10,18 +10,25 @@ export type FakeJvm = JvmPort & {
   onCall: (req: FakeJvmCall) => Promise<unknown> | unknown;
   setState(state: JvmStatus['state'], detail?: string): void;
   installed: Map<string, JvmInstalled>;
+  /** What `inspectApk` and `installApk` report for a path. Default: a package named after the path with a made-up signer. */
+  inspect: (path: string) => JvmInstalled | Promise<JvmInstalled>;
+  inspected: string[];
   networkHandler: JvmNetHandler | null;
   emitWebView(event: JvmWebViewEvent): void;
+  /** Like emitWebView, but returns what the listeners returned, so a test can wait for them like the host does. */
+  emitWebViewAsync(event: JvmWebViewEvent): Promise<void>[];
 };
 
 /** An in-memory JvmPort for tests. Starts `stopped`; `start()` makes it `running`. */
 export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm {
   let status: JvmStatus = { state: initial };
-  const listeners = new Set<(e: JvmWebViewEvent) => void>();
+  const listeners = new Set<(e: JvmWebViewEvent) => void | Promise<void>>();
   const fake: FakeJvm = {
     calls: [],
     starts: 0,
     installed: new Map(),
+    inspected: [],
+    inspect: (path) => ({ pkg: path, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] }),
     networkHandler: null,
     onCall: () => null,
     setState(state, detail) {
@@ -38,8 +45,12 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
     async stop() {
       status = { state: 'stopped' };
     },
+    async inspectApk(req) {
+      fake.inspected.push(req.path);
+      return fake.inspect(req.path);
+    },
     async installApk(req) {
-      const info: JvmInstalled = { pkg: req.path, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] };
+      const info = await fake.inspect(req.path);
       fake.installed.set(info.pkg, info);
       return info;
     },
@@ -59,7 +70,10 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
       return () => listeners.delete(listener);
     },
     emitWebView(event) {
-      for (const l of listeners) l(event);
+      for (const l of listeners) void l(event);
+    },
+    emitWebViewAsync(event) {
+      return [...listeners].map((l) => Promise.resolve(l(event)));
     },
   };
   return fake;
