@@ -74,6 +74,7 @@
   --brand-text:         var(--rust-600);   /* rust text, links and thin icons on paper (at least 4.5:1) */
   --brand-tint:         #FBE6DF;           /* selected and active backgrounds */
   --brand-tint-border:  #F4C3B3;
+  --danger-fill:        var(--rust-600);   /* destructive buttons: white text (5.8:1) */
   --focus-ring:         var(--rust-500);   /* 3:1 or more on paper */
 
   /* ---------- Semantic ---------- */

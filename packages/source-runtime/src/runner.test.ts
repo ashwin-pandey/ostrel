@@ -114,7 +114,9 @@ describe('createRunner', () => {
       const { runner } = makeRunner({ watchdogMs: 20_000 });
       const ac = new AbortController();
       const running = runner.call({ code: src('async getPopular() { await http.slow(5000); return "late"; }'), method: 'getPopular', args: [1], host, signal: ac.signal, budgetMs: 15_000 });
-      await new Promise((r) => setTimeout(r, 600)); // worker start plus the call reaching http.slow
+      // wait until the call has really reached http.slow (worker start time varies a lot under load), then abort
+      for (let i = 0; i < 200 && !calls.some((c) => c.fn === 'slow'); i++) await new Promise((r) => setTimeout(r, 50));
+      expect(calls.some((c) => c.fn === 'slow')).toBe(true);
       ac.abort();
       await expect(running).rejects.toBeInstanceOf(SandboxError);
       expect(calls.some((c) => c.fn === 'slow-aborted')).toBe(true);

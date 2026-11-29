@@ -20,6 +20,7 @@ export function createFakeHost(): { host: HostApi; calls: Array<{ ns: string; fn
       },
       slow: (ctx, ms: unknown) =>
         new Promise((resolve) => {
+          calls.push({ ns: 'http', fn: 'slow', args: [ms] }); // lets a test wait until the call has really arrived
           const t = setTimeout(() => resolve('slow-done'), Number(ms));
           ctx.signal.addEventListener('abort', () => {
             clearTimeout(t);

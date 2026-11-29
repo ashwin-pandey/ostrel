@@ -1,12 +1,17 @@
 /* Component styles for the source-management screens. Ported from docs/mock-design/v1/assets/mock.css (class names are BEM-style here). */
 
-a.btn,
+/* A link looks like what it is styled as. `a.btn { color: inherit }` used to sit here: it outranks `.btn--primary` and took the
+   white label off every filled button that is a link. Every .btn variant sets its own colour. */
+a.btn {
+  text-decoration: none;
+}
 a.row {
   text-decoration: none;
   color: inherit;
 }
 .btn--primary.btn--sm {
   background: var(--brand-fill-strong); /* small white text needs the darker rust (5.8:1) */
+  color: #fff; /* fixed: the fill is the same dark rust in every scheme */
 }
 .btn--sm {
   height: 32px;
@@ -15,12 +20,12 @@ a.row {
   border-radius: 8px;
 }
 .btn--danger {
-  background: #fbe6df;
-  color: var(--rust-600);
+  background: var(--danger-fill);
+  color: #fff;
 }
 .btn:disabled {
   background: var(--ink-100);
-  color: var(--fg-4);
+  color: var(--fg-3); /* readable: 5.3:1 on its fill (the mock's fg-4 is 2.8:1) */
   cursor: default;
 }
 .btn:not(.btn--primary):not(.btn--danger) {
