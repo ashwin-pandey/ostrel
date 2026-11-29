@@ -326,11 +326,13 @@ internal class BridgeSocket(
         runAsync(id, if (budget.isMissingNode) DEFAULT_LOAD_TIMEOUT_MS else budget.asLong(), progress) {
             progress.move("reading")
             val bytes = Files.readAllBytes(file.toPath())
+            if (bytes.size > MAX_APK_BYTES) throw BadRequest("file too large")
             val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             if (!actual.equals(sha, ignoreCase = true)) throw BadRequest("sha256 does not match the file")
-            // Verify before anything is loaded: loading runs the extension's code.
+            // Verify before anything is loaded: loading runs the extension's code. The checks run on a private copy of
+            // these same bytes, and these same bytes are loaded: the shared file is never read again (S-05).
             progress.move("checking")
-            val facts = services.host.inspect(file)
+            val facts = ApkSnapshot.inspecting(bytes, services.privateDir) { services.host.inspect(it) }
             if (facts.path("pkg").asText() != pkg) throw BadRequest("the package inside the APK is not the package asked for")
             progress.move("converting")
             val loaded = services.host.load(pkg, bytes)
@@ -349,7 +351,11 @@ internal class BridgeSocket(
         val file = ioFile(frame.path("file").asText("")) ?: return resultError(id, "bad_request", "bad file name")
         if (!file.isFile) return resultError(id, "bad_request", "no such file")
         if (file.length() > MAX_APK_BYTES) return resultError(id, "bad_request", "file too large")
-        runAsync(id, MAX_TIMEOUT_MS) { services.host.inspect(file) }
+        runAsync(id, MAX_TIMEOUT_MS) {
+            val bytes = Files.readAllBytes(file.toPath())
+            if (bytes.size > MAX_APK_BYTES) throw BadRequest("file too large")
+            ApkSnapshot.inspecting(bytes, services.privateDir) { services.host.inspect(it) }
+        }
     }
 
     private fun apkUnload(

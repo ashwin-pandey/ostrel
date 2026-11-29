@@ -245,10 +245,10 @@ class BridgeRpcTest {
     ): String {
         val apk = "apk bytes $pkg".toByteArray()
         Files.write(ioDir.resolve("$pkg.apk"), apk)
-        // the verified package is the one named by the file, so each fake APK claims its own package
+        // the inspected copy has a random name; the fake APK's bytes name the package it claims
         fake.inspector = { f ->
             JsonResponses.mapper.readTree(
-                """{"pkg":"${f.name.removeSuffix(".apk")}","versionCode":1,"libVersion":15,"signerSha256":"${"ab".repeat(
+                """{"pkg":"${f.readText().removePrefix("apk bytes ")}","versionCode":1,"libVersion":15,"signerSha256":"${"ab".repeat(
                     32,
                 )}","androidPermissions":[],"sources":[]}""",
             )
@@ -354,6 +354,65 @@ class BridgeRpcTest {
         val r = client.next()
         assertEquals("bad_request", error(r))
         assertTrue(r["error"]["message"].asText().contains("unsigned"))
+    }
+
+    // ---- S-05: the bytes that are hashed, inspected and loaded are one copy, never re-read from the shared folder
+
+    private val factsJson =
+        """{"pkg":"com.example.ext","versionCode":7,"libVersion":15,"signerSha256":"${"ab".repeat(32)}","androidPermissions":[],"sources":[]}"""
+
+    @Test
+    fun `apk load inspects a private copy of the hashed bytes, and loads those bytes, even if the shared file is swapped meanwhile`() {
+        val original = "original apk bytes".toByteArray()
+        Files.write(ioDir.resolve("a.apk"), original)
+        var inspected: java.io.File? = null
+        var seen: ByteArray? = null
+        fake.inspector = { f ->
+            inspected = f
+            // the extension swaps the file in the shared folder while it is being inspected
+            Files.write(ioDir.resolve("a.apk"), "hostile bytes".toByteArray())
+            seen = f.readBytes()
+            JsonResponses.mapper.readTree(factsJson)
+        }
+        client.send("""{"v":1,"t":"apk.load","id":"l1","pkg":"com.example.ext","file":"a.apk","sha256":"${sha(original)}"}""")
+        val r = client.next()
+        assertTrue(r["ok"].asBoolean(), r.toString())
+        assertTrue(inspected!!.canonicalFile.parentFile != ioDir.toFile().canonicalFile, "the inspector is not given the shared-folder file")
+        assertEquals(sha(original), sha(seen!!), "the inspector saw the bytes that were hashed")
+        assertEquals(sha(original), sha(fake.loaded["com.example.ext"]!!), "the load got the bytes that were hashed")
+        assertTrue(!inspected!!.exists(), "the private copy is removed afterwards")
+    }
+
+    @Test
+    fun `a private copy that changes while it is inspected is refused and nothing is loaded`() {
+        val apk = "apk bytes".toByteArray()
+        Files.write(ioDir.resolve("a.apk"), apk)
+        fake.inspector = { f ->
+            f.writeBytes("tampered".toByteArray())
+            JsonResponses.mapper.readTree(factsJson)
+        }
+        client.send("""{"v":1,"t":"apk.load","id":"l1","pkg":"com.example.ext","file":"a.apk","sha256":"${sha(apk)}"}""")
+        val r = client.next()
+        assertEquals("bad_request", error(r))
+        assertTrue(fake.loaded.isEmpty())
+    }
+
+    @Test
+    fun `apk inspect also reads the file once and inspects a private copy`() {
+        val original = "original apk bytes".toByteArray()
+        Files.write(ioDir.resolve("a.apk"), original)
+        var inspected: java.io.File? = null
+        var seen: ByteArray? = null
+        fake.inspector = { f ->
+            inspected = f
+            Files.write(ioDir.resolve("a.apk"), "hostile bytes".toByteArray())
+            seen = f.readBytes()
+            JsonResponses.mapper.readTree(factsJson)
+        }
+        client.send("""{"v":1,"t":"apk.inspect","id":"i1","file":"a.apk"}""")
+        assertTrue(client.next()["ok"].asBoolean())
+        assertTrue(inspected!!.canonicalFile.parentFile != ioDir.toFile().canonicalFile)
+        assertEquals(sha(original), sha(seen!!))
     }
 
     // ---- rpc.call

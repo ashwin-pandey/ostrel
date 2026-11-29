@@ -42,6 +42,8 @@ class BridgeServices(
     val ioDir: File,
     maxCalls: Int = 4,
     maxAbandoned: Int = 2,
+    /** Where private copies of APKs are made for checking: outside the shared folder. */
+    val privateDir: File = File(ioDir.absoluteFile.parentFile, "jvm-private"),
 ) : AutoCloseable {
     val maxCalls = maxCalls
     val runner = CallRunner(maxCalls, maxAbandoned)
