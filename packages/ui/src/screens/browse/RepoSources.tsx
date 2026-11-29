@@ -1,4 +1,4 @@
-import { Check } from 'lucide-react';
+import { Check, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import type { AvailablePackage } from '@ostrel/core';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -11,7 +11,8 @@ import { browseRoutes } from '../../routes';
 import { describeError } from './errors';
 import { InstallSheet } from './InstallSheet';
 import { KeyChanged } from './KeyChanged';
-import { useApplyUpdate, useAvailable, useHideNsfw, useInstall, useInstallPlan, usePkgRows, useRemoveRepo, useRepos, useUpdatePlan } from './queries';
+import { RemoveRepository } from './RemoveRepository';
+import { useApplyUpdate, useAvailable, useHideNsfw, useInstall, useInstallPlan, usePkgRows, useRefreshRepos, useRemoveRepo, useRepos, useUpdatePlan } from './queries';
 import { SourceRow } from './SourceRow';
 import { UpdateApproval } from './UpdateApproval';
 
@@ -32,12 +33,14 @@ export function RepoSources() {
   const pkgRows = usePkgRows();
   const hideNsfw = useHideNsfw();
   const removeRepo = useRemoveRepo();
+  const refresh = useRefreshRepos();
 
   const [query, setQuery] = useState('');
   const [lang, setLang] = useState<string | null>(null);
   const [installTarget, setInstallTarget] = useState<string | null>(null);
   const [updateTarget, setUpdateTarget] = useState<number | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const installPlan = useInstallPlan(repoId, installTarget);
   const install = useInstall();
@@ -100,7 +103,25 @@ export function RepoSources() {
 
   return (
     <main className="screen">
-      <ScreenBar title={repo.name} back={{ to: browseRoutes.repositories, label: 'Back' }} />
+      <ScreenBar
+        title={repo.name}
+        back={{ to: browseRoutes.repositories, label: 'Back' }}
+        actions={
+          <button type="button" className="icon-btn" aria-label="Refresh repository" disabled={refresh.isPending} onClick={() => refresh.mutate([repo.id])}>
+            {refresh.isPending ? <Loader size={20} label="Refreshing" /> : <RefreshCw size={20} strokeWidth={1.5} aria-hidden="true" />}
+          </button>
+        }
+      />
+      {refresh.isPending ? (
+        <div className="note note--info" role="status">
+          <span>Refreshing…</span>
+        </div>
+      ) : refresh.isSuccess ? (
+        <div className="note note--info" role="status">
+          <span>Catalog refreshed.</span>
+        </div>
+      ) : null}
+      {refresh.isError ? <InlineError message={describeError(refresh.error)} /> : null}
       <input type="search" className="search" aria-label="Search sources" value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="chips chips--filters">
         <button type="button" className="chip-btn" aria-pressed={lang === null} onClick={() => setLang(null)}>
@@ -171,6 +192,12 @@ export function RepoSources() {
       <p className="help">
         Sources can be written by anyone. <Link to={browseRoutes.repositories}>Back to repositories</Link>
       </p>
+      <div className="btns btns--stack">
+        <button type="button" className="btn btn--danger" onClick={() => setRemoving(true)}>
+          Remove repository
+        </button>
+      </div>
+      {removing ? <RemoveRepository repo={repo} onClose={() => setRemoving(false)} onRemoved={() => navigate(browseRoutes.repositories)} /> : null}
 
       {installPlan.data ? (
         <InstallSheet

@@ -1,4 +1,5 @@
-import { Package, Plus, RefreshCw } from 'lucide-react';
+import { Package, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
 import type { Repo } from '@ostrel/core';
 import { Link } from 'react-router';
 import { Chip } from '../../components/Chip';
@@ -7,14 +8,42 @@ import { InlineError } from '../../components/InlineError';
 import { formatAgo, hostOf } from '../../lib/format';
 import { browseRoutes } from '../../routes';
 import { describeError } from './errors';
+import { RemoveRepository } from './RemoveRepository';
 import { useAvailable, useRefreshRepos, useRepos } from './queries';
 
-function RepoRow({ repo }: { repo: Repo }) {
+const LONG_PRESS_MS = 500;
+
+function RepoRow({ repo, onRemove }: { repo: Repo; onRemove: () => void }) {
   const available = useAvailable(repo.id, !repo.keyChanged);
   const count = available.data?.length;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const swallowClick = useRef(false);
+  const clear = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
   return (
-    <li>
-      <Link to={browseRoutes.repo(repo.id)} className={`row${repo.keyChanged ? ' row--rust' : ''}`}>
+    <li className="row-with-action">
+      <Link
+        to={browseRoutes.repo(repo.id)}
+        className={`row${repo.keyChanged ? ' row--rust' : ''}`}
+        onPointerDown={() => {
+          swallowClick.current = false;
+          clear();
+          timer.current = setTimeout(() => {
+            timer.current = null;
+            swallowClick.current = true;
+            onRemove();
+          }, LONG_PRESS_MS);
+        }}
+        onPointerUp={clear}
+        onPointerCancel={clear}
+        onPointerLeave={clear}
+        onContextMenu={(e) => e.preventDefault()}
+        onClick={(e) => {
+          if (swallowClick.current) e.preventDefault();
+        }}
+      >
         <Package size={22} strokeWidth={1.5} aria-hidden="true" />
         <span className="grow">
           <span className="t">{repo.name}</span>
@@ -25,6 +54,9 @@ function RepoRow({ repo }: { repo: Repo }) {
         </span>
         {repo.keyChanged ? <Chip tone="rust">Key changed</Chip> : <Chip tone="leaf">Key pinned</Chip>}
       </Link>
+      <button type="button" className="icon-btn" aria-label={`Remove ${repo.name}`} onClick={onRemove}>
+        <Trash2 size={20} strokeWidth={1.5} aria-hidden="true" />
+      </button>
     </li>
   );
 }
@@ -33,6 +65,7 @@ function RepoRow({ repo }: { repo: Repo }) {
 export function Repositories() {
   const repos = useRepos();
   const refresh = useRefreshRepos();
+  const [removeId, setRemoveId] = useState<number | null>(null);
 
   if (repos.isError) return <InlineError message={describeError(repos.error)} onRetry={() => void repos.refetch()} />;
   if (!repos.data) return null;
@@ -65,10 +98,11 @@ export function Repositories() {
       {refresh.isError ? <InlineError message={describeError(refresh.error)} /> : null}
       <ul className="list">
         {repos.data.map((repo) => (
-          <RepoRow key={repo.id} repo={repo} />
+          <RepoRow key={repo.id} repo={repo} onRemove={() => setRemoveId(repo.id)} />
         ))}
       </ul>
       <p className="help">{refreshedAt > 0 ? `Refreshed ${formatAgo(Date.now(), refreshedAt)}. ` : 'Not refreshed yet. '}Repositories are never added automatically.</p>
+      {removeId !== null && repos.data.find((r) => r.id === removeId) ? <RemoveRepository repo={repos.data.find((r) => r.id === removeId)!} onClose={() => setRemoveId(null)} /> : null}
       <div className="floating-action">
         <Link to={browseRoutes.add} className="btn btn--primary btn--block">
           <Plus size={18} strokeWidth={1.5} aria-hidden="true" />

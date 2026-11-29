@@ -48,7 +48,11 @@ a.row {
   align-items: center;
   justify-content: space-between;
   padding: 0 14px;
-  position: relative;
+  /* Stays at the top of the scrolling area while the list moves under it. */
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg-page);
 }
 .bar__title {
   position: absolute;
@@ -724,4 +728,18 @@ h2.sh,
   background: #fbe6df;
   color: var(--rust-600);
   text-decoration: line-through;
+}
+
+/* A list row with a trailing icon button (for example Remove on a repository). */
+.row-with-action {
+  display: flex;
+  align-items: center;
+}
+.row-with-action > .row {
+  flex: 1;
+  min-width: 0;
+}
+.row-with-action > .icon-btn {
+  flex: none;
+  margin-right: 8px;
 }

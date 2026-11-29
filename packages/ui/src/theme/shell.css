@@ -22,6 +22,13 @@ body,
 #root {
   height: 100%;
 }
+/* The document itself never scrolls or bounces: only `.app-shell__body` does. Otherwise the web view drags the top bar
+   and the floating tab bar along with the content (seen on an iPhone). */
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
 body {
   margin: 0;
   background: var(--bg-page);
@@ -36,15 +43,18 @@ body {
   --tabbar-bottom: max(10px, calc(env(safe-area-inset-bottom) - 16px));
 }
 .app-shell {
-  position: relative;
-  height: 100%;
+  position: fixed;
+  inset: 0;
   overflow: hidden;
+  /* The status-bar inset lives here, outside the scroller, so content never scrolls up under the clock. */
+  padding-top: env(safe-area-inset-top);
 }
 .app-shell__body {
   height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain; /* its own bounce stays inside it */
+  -webkit-overflow-scrolling: touch;
   padding-bottom: calc(96px + var(--tabbar-bottom)); /* room for the floating tab bar */
-  padding-top: env(safe-area-inset-top);
 }
 .screen {
   display: block;
