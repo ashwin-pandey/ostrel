@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckCheck, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Category, Manga } from '@ostrel/core';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { Link } from 'react-router';
@@ -48,6 +48,19 @@ export function MangaDetail() {
   const refreshKind = useErrorKind(refresh.error);
   const actions = useChapterActions(mangaId);
   const setInLibrary = useSetInLibrary(mangaId);
+
+  // A series that was only seen in a list has no chapters and was never checked: fetch its details and chapters once on
+  // open. The ref keeps a failure from retrying by itself; Retry and Refresh are the user's.
+  const autoRefreshed = useRef<number | null>(null);
+  const startRefresh = refresh.mutate;
+  useEffect(() => {
+    const d = detail.data;
+    if (!d || autoRefreshed.current === mangaId) return;
+    if (d.manga.lastCheckedAt === null && d.chapters.length === 0) {
+      autoRefreshed.current = mangaId;
+      startRefresh();
+    }
+  }, [detail.data, mangaId, startRefresh]);
 
   const [selected, setSelected] = useState<Set<number> | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -157,7 +170,20 @@ export function MangaDetail() {
             </button>
           </div>
 
-          {refresh.isError ? <InlineError message={refreshKind === 'offline' ? "You're offline. The chapter list below is from your last refresh." : 'Could not refresh. The chapter list below is unchanged.'} onRetry={() => refresh.mutate()} /> : null}
+          {refresh.isError ? (
+            <InlineError
+              message={
+                refreshKind === 'offline'
+                  ? chapters.length === 0
+                    ? "You're offline. Chapters will load when you are back online."
+                    : "You're offline. The chapter list below is from your last refresh."
+                  : chapters.length === 0
+                    ? describeError(refresh.error)
+                    : 'Could not refresh. The chapter list below is unchanged.'
+              }
+              onRetry={() => refresh.mutate()}
+            />
+          ) : null}
           {openInBrowser.isError ? <InlineError message="This series has no web page to open." /> : null}
           {setInLibrary.isError ? <InlineError message="Could not update your library. Try again." /> : null}
           {refresh.isSuccess ? (
@@ -196,7 +222,11 @@ export function MangaDetail() {
           </button>
         ) : null}
       </div>
-      <ChapterList chapters={chapters} mangaId={mangaId} selected={selected} onToggle={toggle} onBeginSelection={(id) => setSelected(new Set([id]))} />
+      {refresh.isPending && chapters.length === 0 ? (
+        <Loader label="Loading chapters" />
+      ) : (
+        <ChapterList chapters={chapters} mangaId={mangaId} selected={selected} onToggle={toggle} onBeginSelection={(id) => setSelected(new Set([id]))} />
+      )}
 
       {selected ? (
         <ChapterSelectionBar
