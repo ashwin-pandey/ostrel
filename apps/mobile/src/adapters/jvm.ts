@@ -48,7 +48,7 @@ export type JvmPluginLike = {
   /** Moves a file the jar wrote (a plain name in the shared folder) to an app-relative path, where core's file port reads it. */
   takeFile(options: { file: string; to: string }): Promise<void>;
   netFail(options: { id: string; code: string; message: string }): Promise<void>;
-  addListener(eventName: 'webSolved' | 'netRequest' | 'netAbort' | 'loadProgress', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(eventName: 'webSolved' | 'netRequest' | 'netAbort' | 'loadProgress' | 'solveState', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
 };
 
 /**
@@ -326,6 +326,7 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
   };
   let networkHandler: JvmNetHandler | null = null;
   let subscription: Promise<{ remove(): Promise<void> }> | null = null;
+  let solveSubscription: Promise<{ remove(): Promise<void> }> | null = null;
   const activeCalls = new Map<string, { pkg: string; sourceKey?: string }>();
   const netControllers = new Map<string, AbortController>();
   let netSubs: Promise<{ remove(): Promise<void> }>[] = [];
@@ -388,6 +389,23 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     for (const s of subs) void s.then((h) => h.remove()).catch(() => {});
   };
 
+  // The host says a challenge solve began or ended for a call. Core stops the call's clock while it runs, so the key is core's own call
+  // id. A start for a call that is not running is dropped; an end is always passed on (core tolerates one it does not need).
+  const relaySolveState = (data: unknown): void => {
+    if (typeof data !== 'object' || data === null) return;
+    const d = data as Record<string, unknown>;
+    if (typeof d.key !== 'string' || d.key.length === 0 || (d.state !== 'started' && d.state !== 'ended')) return;
+    if (d.state === 'started' && !activeCalls.has(d.key)) return;
+    diag(`solve ${d.state} call=${short(d.key)}`);
+    const event: JvmWebViewEvent = { kind: 'solve', callId: d.key, state: d.state };
+    for (const l of [...webListeners]) {
+      try {
+        void Promise.resolve(l(event)).catch(() => {});
+      } catch {
+        // one bad listener must not stop the others
+      }
+    }
+  };
   // A solve is relayed to every listener; the host is acked only if all of them resolve. A listener that fails (or no
   // listener at all) means no ack, and the host fails the solve after its own timeout rather than wait forever.
   const relaySolved = async (data: unknown): Promise<void> => {
@@ -558,12 +576,13 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     onWebViewEvent(listener) {
       webListeners.add(listener);
       subscription ??= plugin.addListener('webSolved', (data) => void relaySolved(data));
+      solveSubscription ??= plugin.addListener('solveState', relaySolveState);
       return () => {
         webListeners.delete(listener);
-        if (webListeners.size === 0 && subscription) {
-          const s = subscription;
+        if (webListeners.size === 0) {
+          for (const s of [subscription, solveSubscription]) if (s) void s.then((h) => h.remove()).catch(() => {});
           subscription = null;
-          void s.then((h) => h.remove()).catch(() => {});
+          solveSubscription = null;
         }
       };
     },

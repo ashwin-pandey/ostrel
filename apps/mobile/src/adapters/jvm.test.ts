@@ -869,3 +869,91 @@ describe('what the runtime says about an APK is bounded (S-06)', () => {
     expect((await createIosJvm(plugin({ status: async () => ({ state: 'running', heapMB: -3, launchId: 'x'.repeat(200) }) }).p).status())).toEqual({ state: 'running' });
   });
 });
+
+describe('challenge solve events for core (the call clock)', () => {
+  const pending = () => plugin({ call: (() => new Promise(() => undefined)) as never });
+  async function withCall(jvm: ReturnType<typeof createIosJvm>, key = 'core-1') {
+    void jvm.call({ pkg: 'p.one', sourceKey: 's1', callId: key, method: 'm', args: [] }).catch(() => {});
+    await tick();
+  }
+
+  it('relays the host solve edges as solve events under core own call id', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onWebViewEvent((e) => void seen.push(e));
+    await withCall(jvm);
+    expect(listeners.has('solveState')).toBe(true);
+    listeners.get('solveState')!({ key: 'core-1', state: 'started' });
+    listeners.get('solveState')!({ key: 'core-1', state: 'ended' });
+    expect(seen).toEqual([
+      { kind: 'solve', callId: 'core-1', state: 'started' },
+      { kind: 'solve', callId: 'core-1', state: 'ended' },
+    ]);
+  });
+
+  it('an end for a call that already finished is still relayed (core tolerates it), a start for an unknown call is not', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    const seen: { state: string }[] = [];
+    jvm.onWebViewEvent(((e: never) => void seen.push(e)) as never);
+    await tick();
+    listeners.get('solveState')!({ key: 'gone', state: 'started' });
+    expect(seen).toEqual([]);
+    listeners.get('solveState')!({ key: 'gone', state: 'ended' });
+    expect(seen.map((e) => e.state)).toEqual(['ended']);
+  });
+
+  it('ignores a payload that is not a key and a known state', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onWebViewEvent((e) => void seen.push(e));
+    await withCall(jvm);
+    const fire = listeners.get('solveState')!;
+    for (const bad of [null, 'x', { key: 5, state: 'started' }, { key: 'core-1', state: 'paused' }, { state: 'started' }, { key: '', state: 'started' }]) fire(bad);
+    expect(seen).toEqual([]);
+  });
+
+  it('needs no ack and does not touch the solved relay', async () => {
+    const { p, calls } = pending();
+    const jvm = createIosJvm(p);
+    jvm.onWebViewEvent(() => {});
+    await withCall(jvm);
+    listeners.get('solveState')!({ key: 'core-1', state: 'started' });
+    await tick();
+    expect(calls.some((c) => c.method === 'webSolvedAck')).toBe(false);
+  });
+
+  it('listens to the plugin only while someone listens', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    expect(listeners.has('solveState')).toBe(false);
+    const off = jvm.onWebViewEvent(() => {});
+    await tick();
+    expect(listeners.has('solveState')).toBe(true);
+    off();
+    await tick();
+    expect(listeners.has('solveState')).toBe(false);
+  });
+
+  it('a listener that throws does not stop the others', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onWebViewEvent(() => { throw new Error('bad listener'); });
+    jvm.onWebViewEvent((e) => void seen.push(e));
+    await withCall(jvm);
+    listeners.get('solveState')!({ key: 'core-1', state: 'started' });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('logs the edges without any address', async () => {
+    const { p, calls } = pending();
+    const jvm = createIosJvm(p);
+    jvm.onWebViewEvent(() => {});
+    await withCall(jvm);
+    listeners.get('solveState')!({ key: 'core-1', state: 'started' });
+    expect(logged(calls)).toMatch(/solve started call=core-1/);
+  });
+});
