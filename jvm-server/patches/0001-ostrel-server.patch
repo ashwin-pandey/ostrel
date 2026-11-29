@@ -63,7 +63,7 @@ index c8749a5..2af4679 100644
      implementation(libs.appdirs)
      if (iosRuntime) {
 diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
-index 8364aa0..fdbb748 100644
+index 8364aa0..36f7ada 100644
 --- a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
 +++ b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
 @@ -32,7 +32,7 @@ class NetworkHelper(
@@ -83,6 +83,15 @@ index 8364aa0..fdbb748 100644
          builder.build()
      }
  
+@@ -68,7 +69,7 @@ class NetworkHelper(
+         }
+     }
+ 
+-    fun defaultUserAgentProvider() = defaultUserAgent
++    fun defaultUserAgentProvider() = mextensionserver.net.LoopbackNet.userAgent ?: defaultUserAgent
+ 
+     // A Cloudflare clearance cookie is only accepted with the user-agent that
+     // solved the challenge, while clients send their own with every call. A
 @@ -82,7 +83,9 @@ class NetworkHelper(
          solvedUserAgents[host] = ua
      }

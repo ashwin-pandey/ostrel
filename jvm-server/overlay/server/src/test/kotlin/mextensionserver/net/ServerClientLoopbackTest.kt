@@ -134,4 +134,62 @@ class ServerClientLoopbackTest {
         assertEquals(200_000, fetch(client, async = false))
         assertEquals(200_000, fetch(client, async = true))
     }
+
+    @Test
+    fun `an extension that builds its headers from the default provider sends the host's User-Agent`() {
+        val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
+        LoopbackNet.ioDir = dir.toFile()
+        LoopbackNet.loopbackOnly = true
+        LoopbackNet.userAgent = "Host/9.9 (from hello)"
+        LoopbackNet.transport =
+            object : NetTransport {
+                override fun send(
+                    req: NetRequest,
+                    timeoutMs: Long,
+                    cancelled: () -> Boolean,
+                ): NetReply {
+                    req.headers.filter { it.first.equals("User-Agent", true) }.forEach { seen += it.second }
+                    return NetReply(200, emptyList(), req.url, ByteArray(0), null)
+                }
+            }
+        try {
+            val network = NetworkHelper(App())
+            // what a Mihon-style extension does in headersBuilder()
+            val own =
+                Request
+                    .Builder()
+                    .url("https://a.example.invalid/x")
+                    .header("User-Agent", network.defaultUserAgentProvider())
+                    .build()
+            network.client
+                .newCall(own)
+                .execute()
+                .close()
+            // an extension that sets a literal string of its own still wins
+            network.client
+                .newCall(
+                    Request
+                        .Builder()
+                        .url("https://a.example.invalid/y")
+                        .header("User-Agent", "Literal/1.0")
+                        .build(),
+                ).execute()
+                .close()
+            // an extension that sets nothing gets the default, which is the host's
+            network.client
+                .newCall(Request.Builder().url("https://a.example.invalid/z").build())
+                .execute()
+                .close()
+            assertEquals(listOf("Host/9.9 (from hello)", "Literal/1.0", "Host/9.9 (from hello)"), seen.toList())
+            assertEquals("Host/9.9 (from hello)", network.defaultUserAgentProvider())
+        } finally {
+            LoopbackNet.userAgent = null
+        }
+    }
+
+    @Test
+    fun `without a host User-Agent the upstream default is unchanged`() {
+        LoopbackNet.userAgent = null
+        assertTrue(NetworkHelper(App()).defaultUserAgentProvider().isNotBlank())
+    }
 }
