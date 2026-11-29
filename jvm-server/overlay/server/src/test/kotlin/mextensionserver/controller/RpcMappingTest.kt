@@ -137,6 +137,30 @@ class RpcMappingTest {
     }
 
     @Test
+    fun `fetchImage carries the address and headers and converts to file and mime`() {
+        val c = call("fetchImage", """[{"url":"https://img.example.invalid/p1.jpg","headers":{"Referer":"https://a.example.invalid/"}}]""")
+        assertEquals("fetchImage", c.extensionMethod)
+        assertEquals("https://img.example.invalid/p1.jpg", c.imageUrl)
+        assertEquals(mapOf("Referer" to "https://a.example.invalid/"), c.imageHeaders)
+        val out = c.convert(json("""{"file":"img-1.bin","mime":"image/jpeg"}"""))
+        assertEquals("img-1.bin", out["file"].asText())
+        assertEquals("image/jpeg", out["mime"].asText())
+        assertEquals(emptyMap(), call("fetchImage", """[{"url":"http://img.example.invalid/p1.jpg"}]""").imageHeaders)
+    }
+
+    @Test
+    fun `fetchImage refuses bad arguments and an answer that names a path`() {
+        assertFailsWith<RpcMapping.BadArguments> { RpcMapping.plan("fetchImage", json("[]")) }
+        assertFailsWith<RpcMapping.BadArguments> { RpcMapping.plan("fetchImage", json("""[{"headers":{}}]""")) }
+        assertFailsWith<RpcMapping.BadArguments> { RpcMapping.plan("fetchImage", json("""[{"url":"file:///etc/passwd"}]""")) }
+        assertFailsWith<RpcMapping.BadArguments> { RpcMapping.plan("fetchImage", json("""[{"url":"ftp://x.example.invalid/a"}]""")) }
+        assertFailsWith<RpcMapping.BadArguments> { RpcMapping.plan("fetchImage", json("""[{"url":"https://x.example.invalid/a","headers":{"A":1}}]""")) }
+        val c = call("fetchImage", """[{"url":"https://x.example.invalid/a"}]""")
+        assertFailsWith<RpcMapping.BadResult> { c.convert(json("""{"file":"../x","mime":"image/png"}""")) }
+        assertFailsWith<RpcMapping.BadResult> { c.convert(json("""{"file":"a.bin"}""")) }
+    }
+
+    @Test
     fun `methods this version does not map are unsupported`() {
         for (m in listOf("getImageUrl", "settings", "getNovelChapter", "frobnicate")) {
             assertFailsWith<RpcMapping.UnsupportedMethod>(m) { RpcMapping.plan(m, json("[]")) }

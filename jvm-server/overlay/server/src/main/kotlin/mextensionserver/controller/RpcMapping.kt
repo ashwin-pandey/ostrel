@@ -22,6 +22,9 @@ object RpcMapping {
         val search: String? = null,
         val mangaData: MangaData? = null,
         val chapterData: ChapterData? = null,
+        /** `fetchImage` only: the address to fetch and the headers the caller wants on the request. */
+        val imageUrl: String? = null,
+        val imageHeaders: Map<String, String> = emptyMap(),
         val convert: (JsonNode) -> JsonNode,
     ) : Plan
 
@@ -65,6 +68,7 @@ object RpcMapping {
             "getPages" -> Call("getPageList", chapterData = chapterData(args), convert = ::pageList)
             "getMangaUrl" -> Call("getMangaUrl", mangaData = mangaData(args), convert = ::text)
             "getChapterUrl" -> Call("getChapterUrl", chapterData = chapterData(args), convert = ::text)
+            "fetchImage" -> imagePlan(args)
             else -> throw UnsupportedMethod("method $method is not supported for Android extensions")
         }
     }
@@ -124,7 +128,34 @@ object RpcMapping {
 
     private fun statusNumber(name: String?): Int = statusNames.indexOf(name).coerceAtLeast(0)
 
+    private fun imagePlan(args: JsonNode): Call {
+        val a = args.path(0)
+        val url = a.path("url")
+        if (!url.isTextual || !Regex("^https?://[^\\s]+$").matches(url.asText()) || url.asText().length > 2048) throw BadArguments("url must be an http or https address")
+        val headers = LinkedHashMap<String, String>()
+        val h = a.path("headers")
+        if (!h.isMissingNode && !h.isNull) {
+            if (!h.isObject) throw BadArguments("headers must be an object")
+            h.fields().forEach { (k, v) ->
+                if (!v.isTextual) throw BadArguments("header values must be text")
+                headers[k] = v.asText()
+            }
+        }
+        return Call("fetchImage", imageUrl = url.asText(), imageHeaders = headers, convert = ::imageAnswer)
+    }
+
     // ---- answers
+
+    private fun imageAnswer(result: JsonNode): JsonNode {
+        val file = result.path("file")
+        val mime = result.path("mime")
+        if (!file.isTextual || !Regex("^[A-Za-z0-9_.-]{1,64}$").matches(file.asText()) || file.asText().all { it == '.' }) throw BadResult("the image file name is not a plain name")
+        if (!mime.isTextual) throw BadResult("the image has no content type")
+        return f.objectNode().apply {
+            put("file", file.asText())
+            put("mime", mime.asText().take(200))
+        }
+    }
 
     private fun mangaPage(result: JsonNode): JsonNode {
         val list = result.path("mangas")

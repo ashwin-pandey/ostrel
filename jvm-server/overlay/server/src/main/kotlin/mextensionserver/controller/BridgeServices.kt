@@ -50,9 +50,14 @@ class BridgeServices(
     val pool: ExecutorService =
         Executors.newCachedThreadPool { r -> Thread(r, "bridge-rpc").apply { isDaemon = true } }
 
+    /** Runs the periodic status push. */
+    val scheduler: java.util.concurrent.ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "bridge-status").apply { isDaemon = true } }
+
     override fun close() {
         runner.close()
         pool.shutdownNow()
+        scheduler.shutdownNow()
     }
 }
 
@@ -100,6 +105,7 @@ class LoaderExtensionHost : ExtensionHost {
         call: RpcMapping.Call,
     ): JsonNode {
         val handle = handles[pkg] ?: throw PackageNotLoadedException(pkg)
+        if (call.extensionMethod == "fetchImage") return fetchImage(handle, sourceKey, call)
         val data =
             DataBody(
                 method = call.extensionMethod,
@@ -117,5 +123,27 @@ class LoaderExtensionHost : ExtensionHost {
                     MihonInvoker.invokeMethod(ext, data)
                 }.result
         return mapper.valueToTree(result)
+    }
+
+    /** The extension builds the request (its headers and any address rewriting), its client runs it (descrambling interceptors included). */
+    private fun fetchImage(
+        handle: String,
+        sourceKey: String?,
+        call: RpcMapping.Call,
+    ): JsonNode {
+        val ioDir = mextensionserver.net.LoopbackNet.ioDir ?: throw IllegalStateException("no shared folder")
+        val data = DataBody(method = "fetchImage", sourceId = sourceKey)
+        val fetched =
+            MExtensionServerLoader
+                .invokeWithExtension(null, handle) { ext ->
+                    val source = MihonInvoker.selectSource(ext.sources, data)
+                    if (source !is eu.kanade.tachiyomi.source.online.HttpSource) throw RpcMapping.UnsupportedMethod("this source has no image client")
+                    val url = call.imageUrl!!
+                    val own = source.imageRequest(eu.kanade.tachiyomi.source.model.Page(0, url, url))
+                    val builder = own.newBuilder()
+                    call.imageHeaders.forEach { (k, v) -> if (own.header(k) == null) builder.header(k, v) }
+                    ImageFetcher.fetch(source.client, builder.build(), ioDir)
+                }.result
+        return mapper.createObjectNode().put("file", fetched.file.name).put("mime", fetched.mime)
     }
 }

@@ -295,6 +295,29 @@ class BridgeRpcTest {
     }
 
     @Test
+    fun `fetchImage reaches the host with its address and headers and its answer passes through`() {
+        load()
+        var seen: RpcMapping.Call? = null
+        fake.handler = { _, c ->
+            seen = c
+            JsonResponses.mapper.readTree("""{"file":"img-9.bin","mime":"image/webp"}""")
+        }
+        call("c1", "fetchImage", """[{"url":"https://img.example.invalid/p.webp","headers":{"Referer":"https://a.example.invalid/"}}]""")
+        val r = client.next()
+        assertTrue(r["ok"].asBoolean(), r.toString())
+        assertEquals("img-9.bin", r["value"]["file"].asText())
+        assertEquals("https://img.example.invalid/p.webp", seen!!.imageUrl)
+    }
+
+    @Test
+    fun `a host that cannot fetch images answers unsupported so the caller can fall back`() {
+        load()
+        fake.handler = { _, _ -> throw RpcMapping.UnsupportedMethod("this source has no image client") }
+        call("c1", "fetchImage", """[{"url":"https://img.example.invalid/p.webp"}]""")
+        assertEquals("unsupported", error(client.next()))
+    }
+
+    @Test
     fun `getFilters is answered without running the extension`() {
         load()
         fake.handler = { _, _ -> error("must not be called") }

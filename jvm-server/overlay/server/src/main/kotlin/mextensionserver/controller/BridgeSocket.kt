@@ -43,6 +43,7 @@ internal class BridgeSocket(
     /** Requests the extension made that the host has not answered yet, by request id. */
     private val pending = ConcurrentHashMap<String, CompletableFuture<JsonNode>>()
     private val netCounter = AtomicLong()
+    private val perCall = ConcurrentHashMap<String, java.util.concurrent.Semaphore>()
 
     override fun onOpen() {
         services.ioDir.mkdirs()
@@ -56,6 +57,7 @@ internal class BridgeSocket(
         initiatedByRemote: Boolean,
     ) {
         logger.info { "loopback socket closed" }
+        statusTask?.cancel(false)
         if (LoopbackNet.transport === this) LoopbackNet.transport = null
         val gone =
             JsonResponses.mapper
@@ -76,6 +78,13 @@ internal class BridgeSocket(
         cancelled: () -> Boolean,
     ): NetReply {
         val id = "n${netCounter.incrementAndGet()}"
+        val limit = perCall.computeIfAbsent(req.callId) { java.util.concurrent.Semaphore(MAX_NET_PER_CALL) }
+        // At most 8 requests of one call are in flight; the others wait for a free place.
+        val waitUntil = System.nanoTime() + timeoutMs * 1_000_000
+        while (!limit.tryAcquire(100, TimeUnit.MILLISECONDS)) {
+            if (cancelled()) throw NetException("aborted", "the call was cancelled")
+            if (System.nanoTime() > waitUntil) throw NetException("timeout", "too many requests at once for this call")
+        }
         val future = CompletableFuture<JsonNode>()
         pending[id] = future
         try {
@@ -111,6 +120,7 @@ internal class BridgeSocket(
             }
         } finally {
             pending.remove(id)
+            limit.release()
         }
     }
 
@@ -158,7 +168,13 @@ internal class BridgeSocket(
         if (!ready) {
             if (type != "hello") return fail(CODE_PROTOCOL, "hello first")
             if (frame.path("v").asInt(-1) != VERSION) return fail(CODE_PROTOCOL, "unsupported version")
+            if (frame.has("userAgent")) {
+                val ua = frame.path("userAgent")
+                if (!ua.isTextual || !UA_PATTERN.matches(ua.asText())) return fail(CODE_PROTOCOL, "bad userAgent")
+                LoopbackNet.userAgent = ua.asText()
+            }
             ready = true
+            startStatusPush()
             return reply("ready", id) {
                 put("server", "${BuildConfig.VERSION}-${BuildConfig.REVISION}")
                 putArray("libs").apply { LIBS.forEach { add(it) } }
@@ -294,6 +310,7 @@ internal class BridgeSocket(
                     resultError(id, code, message)
                 } finally {
                     CallContext.unregister(id)
+                    perCall.remove(id)
                     inFlight.remove(id)
                 }
             }
@@ -312,6 +329,7 @@ internal class BridgeSocket(
             is BadRequest -> "bad_request" to (e.message ?: "bad request")
             is ApkInspector.Rejected -> "bad_request" to (e.message ?: "rejected")
             is PackageNotLoadedException -> "not_loaded" to (e.message ?: "not loaded")
+            is RpcMapping.UnsupportedMethod -> "unsupported" to (e.message ?: "unsupported")
             is RpcMapping.BadResult -> "source_error" to (e.message ?: "unexpected answer")
             else -> ErrorKinds.classify(e).let { it.kind to it.message }
         }.let { (code, message) -> code to message.take(MAX_MESSAGE) }
@@ -334,6 +352,21 @@ internal class BridgeSocket(
             put("code", code)
             put("message", message.take(MAX_MESSAGE))
         }
+    }
+
+    private var statusTask: java.util.concurrent.ScheduledFuture<*>? = null
+    private val statusCounter = AtomicLong()
+
+    /** `status` every 30 s (the interval can be shortened with -Dostrel.statusIntervalMs, for tests). */
+    private fun startStatusPush() {
+        val every = System.getProperty("ostrel.statusIntervalMs")?.toLongOrNull()?.coerceAtLeast(50) ?: STATUS_EVERY_MS
+        statusTask =
+            services.scheduler.scheduleWithFixedDelay(
+                { runCatching { reply("status", "s${statusCounter.incrementAndGet()}") { statusFields(this) } } },
+                every,
+                every,
+                TimeUnit.MILLISECONDS,
+            )
     }
 
     private fun statusFields(node: ObjectNode) {
@@ -387,6 +420,9 @@ internal class BridgeSocket(
         const val MAX_FRAME = 1 shl 20
         const val MAX_TIMEOUT_MS = 120_000L
         const val NET_GRACE_MS = 5_000L
+        const val STATUS_EVERY_MS = 30_000L
+        const val MAX_NET_PER_CALL = 8
+        val UA_PATTERN = Regex("^[\\x20-\\x7e]{1,512}$")
         const val MAX_APK_BYTES = 128L shl 20
         const val MAX_MESSAGE = 512
         val PKG_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}$")

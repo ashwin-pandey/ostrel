@@ -1,5 +1,6 @@
 package mextensionserver
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
@@ -139,6 +140,25 @@ class BridgeSocketTest {
     private fun hello(c: Client): String {
         c.send("""{"v":1,"t":"hello","id":"h1","host":"test","caps":["net"]}""")
         return c.next()
+    }
+
+    @Test
+    fun `the user agent from hello becomes the default for the server's requests`() {
+        val c = Client().open(port, token)
+        c.send("""{"v":1,"t":"hello","id":"h1","host":"test","caps":["net"],"userAgent":"Example/1.0 (host constant)"}""")
+        assertTrue(c.next().contains("\"t\":\"ready\""))
+        assertEquals("Example/1.0 (host constant)", mextensionserver.net.LoopbackNet.userAgent)
+        assertEquals("Example/1.0 (host constant)", eu.kanade.tachiyomi.network.NetworkHelper(eu.kanade.tachiyomi.App()).userAgentFor("https://a.example.invalid/".toHttpUrl()))
+    }
+
+    @Test
+    fun `a user agent that is not plain text closes the socket`() {
+        for (bad in listOf("\"a\\nb\"", "\"${"x".repeat(600)}\"", "5", "\"\"")) {
+            val c = Client().open(port, token)
+            c.send("""{"v":1,"t":"hello","id":"h1","host":"test","caps":[],"userAgent":$bad}""")
+            assertEquals(4400, c.nextClose(), "user agent $bad")
+            return // one upgrade per launch: the first violation ends the test
+        }
     }
 
     @Test

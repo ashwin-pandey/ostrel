@@ -72,6 +72,10 @@ object LoopbackNet {
     @Volatile
     var loopbackOnly: Boolean = false
 
+    /** The host's default User-Agent (one host-owned constant, sent in `hello`); null until the host says. */
+    @Volatile
+    var userAgent: String? = null
+
     /** The folder shared with the host for large bodies. */
     @Volatile
     var ioDir: File? = null

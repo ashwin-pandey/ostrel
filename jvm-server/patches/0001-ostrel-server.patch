@@ -63,7 +63,7 @@ index c8749a5..2af4679 100644
      implementation(libs.appdirs)
      if (iosRuntime) {
 diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
-index 8364aa0..870cbec 100644
+index 8364aa0..c0a6799 100644
 --- a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
 +++ b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
 @@ -50,6 +50,7 @@ class NetworkHelper(
@@ -73,6 +73,15 @@ index 8364aa0..870cbec 100644
 +        mextensionserver.net.LoopbackNet.install(builder)
          builder.build()
      }
+ 
+@@ -82,7 +83,7 @@ class NetworkHelper(
+         solvedUserAgents[host] = ua
+     }
+ 
+-    fun userAgentFor(url: HttpUrl) = solvedUserAgents[url.host] ?: defaultUserAgent
++    fun userAgentFor(url: HttpUrl) = solvedUserAgents[url.host] ?: mextensionserver.net.LoopbackNet.userAgent ?: defaultUserAgent
+ 
+     fun hasSolvedClearance(host: String): Boolean = solvedUserAgents.containsKey(host)
  
 diff --git a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
 index 4ffd257..d8c8a1c 100644
@@ -176,7 +185,7 @@ index 6a77e1a..5a28abe 100644
                      when (error) {
                          is MExtensionServerLoader.ExtensionNotLoadedException -> 409
 diff --git a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
-index e59c6c9..916641b 100644
+index e59c6c9..e00cc55 100644
 --- a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
 +++ b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
 @@ -1,18 +1,30 @@
@@ -218,7 +227,7 @@ index e59c6c9..916641b 100644
          logger.info { "mextensionserver server stopped" }
      }
  
-@@ -49,17 +62,72 @@ class MExtensionServerController(
+@@ -49,17 +62,77 @@ class MExtensionServerController(
  
      private inner class WebServer(
          port: Int,
@@ -227,7 +236,12 @@ index e59c6c9..916641b 100644
 +        override fun openWebSocket(handshake: IHTTPSession): WebSocket = BridgeSocket(handshake, requireNotNull(services))
 +
          override fun serve(session: IHTTPSession): Response =
-+            if (session.uri == HOST_PATH) hostEndpoint(session) else authorize(session) ?: route(session)
++            when {
++                session.uri == HOST_PATH -> hostEndpoint(session)
++                // The embedded jar serves the loopback socket and nothing else.
++                authRequired && services != null -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
++                else -> authorize(session) ?: route(session)
++            }
 +
 +        /**
 +         * The loopback channel (J3.2). Refusals come before the upgrade, in this order: path, not an upgrade (426),
@@ -294,7 +308,7 @@ index e59c6c9..916641b 100644
                      )
                  "/stop" -> {
                      newFixedLengthResponse("Server stopping").also {
-@@ -79,4 +147,14 @@ class MExtensionServerController(
+@@ -79,4 +152,14 @@ class MExtensionServerController(
                      }
              }
      }
@@ -590,10 +604,21 @@ index 5e01814..0000000
 -    val label: String,
 -)
 diff --git a/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt b/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
-index 70fe740..c679c68 100644
+index 70fe740..cc63739 100644
 --- a/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
 +++ b/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
-@@ -10,6 +10,8 @@ import kotlin.test.assertEquals
+@@ -1,46 +1,39 @@
+ package mextensionserver
+ 
+-import java.net.HttpURLConnection
+-import java.net.URI
++import java.net.Socket
+ import java.nio.file.Files
+ import kotlin.io.path.deleteRecursively
+ import kotlin.test.AfterTest
+ import kotlin.test.Test
+ import kotlin.test.assertEquals
++import kotlin.test.assertFailsWith
  import kotlin.test.assertFalse
  import kotlin.test.assertTrue
  
@@ -602,37 +627,37 @@ index 70fe740..c679c68 100644
  class EmbeddedBridgeTest {
      @AfterTest
      fun stopBridge() {
-@@ -20,14 +22,16 @@ class EmbeddedBridgeTest {
-     fun `starts on loopback and can be restarted`() {
+         EmbeddedBridge.stop()
+     }
+ 
++    private fun answers(port: Int): Boolean =
++        runCatching { Socket("127.0.0.1", port).use { true } }.getOrDefault(false)
++
+     @Test
+-    fun `starts on loopback and can be restarted`() {
++    fun `starts on loopback and can be paused and restarted on the same port`() {
          val appDir = Files.createTempDirectory("mextension-embedded-test")
          try {
 -            val port = EmbeddedBridge.start(0, appDir.toString())
+-
 +            val port = EmbeddedBridge.start(0, appDir.toString(), TOKEN)
- 
              assertTrue(port > 0)
              assertTrue(EmbeddedBridge.isRunning())
 -            assertEquals(port, EmbeddedBridge.start(0, appDir.toString()))
-+            assertEquals(port, EmbeddedBridge.start(0, appDir.toString(), TOKEN))
- 
-             val connection =
+-
+-            val connection =
 -                URI("http://127.0.0.1:$port/").toURL().openConnection() as HttpURLConnection
-+                (URI("http://127.0.0.1:$port/").toURL().openConnection() as HttpURLConnection).apply {
-+                    setRequestProperty("Authorization", "Bearer $TOKEN")
-+                }
-             try {
-                 assertEquals(200, connection.responseCode)
-                 assertEquals("mextensionserver Server Running", connection.inputStream.bufferedReader().readText())
-@@ -35,12 +39,15 @@ class EmbeddedBridgeTest {
-                 connection.disconnect()
-             }
-             val capabilities =
+-            try {
+-                assertEquals(200, connection.responseCode)
+-                assertEquals("mextensionserver Server Running", connection.inputStream.bufferedReader().readText())
+-            } finally {
+-                connection.disconnect()
+-            }
+-            val capabilities =
 -                URI("http://127.0.0.1:$port/capabilities").toURL().readText()
 -            assertTrue(capabilities.contains("\"youtubeResolver\":true"))
-+                (URI("http://127.0.0.1:$port/capabilities").toURL().openConnection() as HttpURLConnection).run {
-+                    setRequestProperty("Authorization", "Bearer $TOKEN")
-+                    inputStream.bufferedReader().readText()
-+                }
-+            assertTrue(capabilities.contains("\"youtubeResolver\":false"))
++            assertEquals(port, EmbeddedBridge.start(0, appDir.toString(), TOKEN))
++            assertTrue(answers(port))
  
              EmbeddedBridge.pause()
              assertFalse(EmbeddedBridge.isRunning())
@@ -641,6 +666,24 @@ index 70fe740..c679c68 100644
              assertTrue(EmbeddedBridge.isRunning())
  
              EmbeddedBridge.stop()
+@@ -49,4 +42,17 @@ class EmbeddedBridgeTest {
+             appDir.deleteRecursively()
+         }
+     }
++
++    @Test
++    fun `a token that is not 64 lower-case hex characters is refused, and a running bridge refuses another token`() {
++        val appDir = Files.createTempDirectory("mextension-embedded-test")
++        try {
++            assertFailsWith<IllegalArgumentException> { EmbeddedBridge.start(0, appDir.toString(), "short") }
++            assertFailsWith<IllegalArgumentException> { EmbeddedBridge.start(0, appDir.toString(), TOKEN.uppercase()) }
++            EmbeddedBridge.start(0, appDir.toString(), TOKEN)
++            assertFailsWith<IllegalStateException> { EmbeddedBridge.start(0, appDir.toString(), "f".repeat(64)) }
++        } finally {
++            appDir.deleteRecursively()
++        }
++    }
+ }
 diff --git a/server/src/test/kotlin/mextensionserver/controller/YouTubeHandlerTest.kt b/server/src/test/kotlin/mextensionserver/controller/YouTubeHandlerTest.kt
 deleted file mode 100644
 index c300108..0000000
