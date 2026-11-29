@@ -1,5 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
-import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError, PathEscapeError, StorageFullError, type HttpPort, type HttpRequest } from '@ostrel/core';
+import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError, InsecureAddressError, PathEscapeError, StorageFullError, type HttpPort, type HttpRequest } from '@ostrel/core';
 import { base64ToBytes, bytesToBase64 } from '@ostrel/shared';
 
 /**
@@ -75,7 +75,7 @@ export function createIosHttp(opts: IosHttpOptions = {}): HttpPort {
       const signal = o?.signal;
       if (signal?.aborted) throw abortError();
       // Plain http (port 80) exists only for Android extensions under the gateway's public policy; the native plugin does not do it yet, so refuse.
-      if (req.url.scheme !== 'https') throw new Error('plain http is not supported on this device yet');
+      if (req.url.scheme !== 'https') throw new InsecureAddressError();
       const id = newId();
       const call = net.request({
         id,

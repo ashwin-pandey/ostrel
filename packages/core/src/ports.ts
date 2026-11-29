@@ -190,6 +190,13 @@ export class BlockedAddressError extends Error {
     this.name = 'BlockedAddressError';
   }
 }
+/** The platform cannot make this request because the address is not https (iOS blocks plain http for now). */
+export class InsecureAddressError extends Error {
+  constructor(message = 'plain http is not supported on this device yet') {
+    super(message);
+    this.name = 'InsecureAddressError';
+  }
+}
 export class HttpTimeoutError extends Error {
   constructor(message = 'request timed out') {
     super(message);

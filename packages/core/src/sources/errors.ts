@@ -193,6 +193,13 @@ export class WrongContentTypeError extends Error {
   }
 }
 
+/**
+ * Why the app itself refused a request an Android extension made. The extension only sees a failed connection and reports its
+ * own vague message, so core carries the reason on the `SourceError` code.
+ */
+export type SourceRefusalCode = 'BLOCKED_PRIVATE' | 'BLOCKED_STRICT' | 'INSECURE_ADDRESS' | 'DOWNGRADE';
+export const SOURCE_REFUSAL_CODES: ReadonlySet<string> = new Set<SourceRefusalCode>(['BLOCKED_PRIVATE', 'BLOCKED_STRICT', 'INSECURE_ADDRESS', 'DOWNGRADE']);
+
 /** A source call failed inside the sandbox or the gateway. Carries what the source logged during the call. */
 export class SourceError extends Error {
   readonly code: string;

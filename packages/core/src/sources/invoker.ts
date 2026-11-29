@@ -245,6 +245,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
 
     const release = await slots.acquire(controller.signal);
     let raw: unknown;
+    let jvmCallId: string | undefined;
     try {
       // The state may have changed while this call waited for a slot (or while the files were read).
       ensureUsable(await load(sourceId));
@@ -252,6 +253,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       if (backend === 'jvm') {
         // The JVM's requests name the call by id; the bridge answers them with this call's budget and abort signal.
         const callId = globalThis.crypto.randomUUID();
+        jvmCallId = callId;
         const unregister = options.jvmBridge?.register(callId, { sourceId, budget, signal: controller.signal });
         try {
           if (method !== 'setPreference' && options.jvmPrefs) {
@@ -280,7 +282,11 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       if (state.breach || e instanceof SandboxError) await recordError(pkg.id, state.breach ? `limit reached: ${state.breach}` : message);
       if (state.breach) throw new SourceError(`the source went over its per-call limit (${state.breach})`, { code: state.breach, logs, cause: e });
       if (e instanceof SandboxTimeout || e instanceof SandboxMemory) throw e;
-      if (e instanceof SandboxError) throw new SourceError(message, { causeName: e.name, logs, cause: e });
+      if (e instanceof SandboxError) {
+        // Why the app refused one of the extension's requests, if it did: the extension's own message rarely says.
+        const refusal = jvmCallId === undefined ? undefined : options.jvmBridge?.takeRefusal(jvmCallId);
+        throw new SourceError(message, { causeName: e.name, logs, cause: e, ...(refusal ? { code: refusal } : {}) });
+      }
       throw e;
     } finally {
       release();
