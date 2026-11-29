@@ -177,6 +177,35 @@ class BridgeRpcTest {
         assertTrue(r["ok"].asBoolean(), r.toString())
         assertEquals("1", r["value"]["sources"][0]["key"].asText())
         assertTrue(fake.loaded.containsKey("com.example.ext"))
+        // the same verified facts apk.inspect gives, so the host never loads an APK it has not seen verified
+        assertEquals("com.example.ext", r["value"]["pkg"].asText())
+        assertEquals(7, r["value"]["versionCode"].asInt())
+        assertEquals(15, r["value"]["libVersion"].asInt())
+        assertEquals(64, r["value"]["signerSha256"].asText().length)
+        assertEquals("android.permission.INTERNET", r["value"]["androidPermissions"][0].asText())
+    }
+
+    @Test
+    fun `apk load refuses an APK that does not verify, and loads nothing`() {
+        val apk = "apk bytes".toByteArray()
+        Files.write(ioDir.resolve("a.apk"), apk)
+        fake.inspector = { throw mextensionserver.controller.ApkInspector.Rejected("unsigned file: classes.dex") }
+        client.send("""{"v":1,"t":"apk.load","id":"l1","pkg":"com.example.ext","file":"a.apk","sha256":"${sha(apk)}"}""")
+        val r = client.next()
+        assertEquals("bad_request", error(r))
+        assertTrue(r["error"]["message"].asText().contains("unsigned"))
+        assertTrue(fake.loaded.isEmpty(), "an unverified APK is never loaded")
+    }
+
+    @Test
+    fun `apk load refuses when the package inside is not the package asked for`() {
+        val apk = "apk bytes".toByteArray()
+        Files.write(ioDir.resolve("a.apk"), apk)
+        client.send("""{"v":1,"t":"apk.load","id":"l1","pkg":"some.other.pkg","file":"a.apk","sha256":"${sha(apk)}"}""")
+        val r = client.next()
+        assertEquals("bad_request", error(r))
+        assertTrue(r["error"]["message"].asText().contains("package"))
+        assertTrue(fake.loaded.isEmpty())
     }
 
     @Test

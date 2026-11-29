@@ -12,8 +12,8 @@ import java.util.jar.JarFile
  * the signer. The signer is only taken from a signature that verifies, with every file covered by one signer; anything
  * else is refused (fail closed), because the host pins this value as the package's identity.
  *
- * Only the v1 (JAR) signature is checked, with the JDK's own verifier, which also applies the JDK's disabled-algorithm
- * policy (an old SHA-1 signature counts as unsigned). APKs signed only with v2 or v3 are refused for now.
+ * A v2 or v3 signing block is checked by [ApkSigningBlock]; without one, the v1 (JAR) signature is checked with the
+ * JDK's own verifier, which also applies the JDK's disabled-algorithm policy (an old SHA-1 signature counts as unsigned).
  */
 object ApkInspector {
     class Rejected(
@@ -63,6 +63,8 @@ object ApkInspector {
 
     /** SHA-256 (lower-case hex) of the signing certificate, if every file is covered by exactly one verified signer. */
     fun verifiedSigner(apk: File): String {
+        // A v2 or v3 block decides if there is one; a bad block is never excused by a v1 signature beside it.
+        ApkSigningBlock.verifiedSigner(apk)?.let { return it }
         val signers = HashSet<String>()
         var files = 0
         val jar =

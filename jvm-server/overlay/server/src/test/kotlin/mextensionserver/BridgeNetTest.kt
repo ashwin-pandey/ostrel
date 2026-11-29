@@ -51,6 +51,9 @@ class BridgeNetTest {
 
         override fun unload(pkg: String) {}
 
+        override fun inspect(file: File): JsonNode =
+            JsonResponses.mapper.readTree("""{"pkg":"com.example.ext","versionCode":1,"libVersion":15,"signerSha256":"${"cd".repeat(32)}","androidPermissions":[],"sources":[]}""")
+
         override fun call(
             pkg: String,
             sourceKey: String?,

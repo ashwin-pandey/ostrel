@@ -31,7 +31,13 @@ class ServerClientLoopbackTest {
         dir.deleteRecursively()
     }
 
-    private val json = listOf("Date" to "Sun, 29 Nov 2026 12:00:00 GMT", "Accept-Ranges" to "bytes", "Content-Type" to "application/json; charset=utf-8", "Server" to "s")
+    private val json =
+        listOf(
+            "Date" to "Sun, 29 Nov 2026 12:00:00 GMT",
+            "Accept-Ranges" to "bytes",
+            "Content-Type" to "application/json; charset=utf-8",
+            "Server" to "s",
+        )
     private val html =
         listOf(
             "Server" to "s",
@@ -52,9 +58,25 @@ class ServerClientLoopbackTest {
         LoopbackNet.loopbackOnly = true
         LoopbackNet.transport =
             object : NetTransport {
-                override fun send(req: NetRequest, timeoutMs: Long, cancelled: () -> Boolean): NetReply {
+                override fun send(
+                    req: NetRequest,
+                    timeoutMs: Long,
+                    cancelled: () -> Boolean,
+                ): NetReply {
                     val body = ByteArray(size) { ('a'.code + it % 20).toByte() }
-                    return if (inFile) NetReply(200, headers, req.url, null, File(dir.toFile(), "r-${System.nanoTime()}.bin").apply { writeBytes(body) }) else NetReply(200, headers, req.url, body, null)
+                    return if (inFile) {
+                        NetReply(
+                            200,
+                            headers,
+                            req.url,
+                            null,
+                            File(dir.toFile(), "r-${System.nanoTime()}.bin").apply {
+                                writeBytes(body)
+                            },
+                        )
+                    } else {
+                        NetReply(200, headers, req.url, body, null)
+                    }
                 }
             }
     }
@@ -70,12 +92,18 @@ class ServerClientLoopbackTest {
         var err: Throwable? = null
         call.enqueue(
             object : okhttp3.Callback {
-                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                override fun onFailure(
+                    call: okhttp3.Call,
+                    e: java.io.IOException,
+                ) {
                     err = e
                     done.countDown()
                 }
 
-                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                override fun onResponse(
+                    call: okhttp3.Call,
+                    response: okhttp3.Response,
+                ) {
                     len = response.body.string().length
                     done.countDown()
                 }

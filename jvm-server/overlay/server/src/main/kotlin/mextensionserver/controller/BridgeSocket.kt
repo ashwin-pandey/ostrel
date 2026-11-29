@@ -232,7 +232,15 @@ internal class BridgeSocket(
             val bytes = Files.readAllBytes(file.toPath())
             val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             if (!actual.equals(sha, ignoreCase = true)) throw BadRequest("sha256 does not match the file")
-            services.host.load(pkg, bytes)
+            // Verify before anything is loaded: loading runs the extension's code.
+            val facts = services.host.inspect(file)
+            if (facts.path("pkg").asText() != pkg) throw BadRequest("the package inside the APK is not the package asked for")
+            val loaded = services.host.load(pkg, bytes)
+            val out = facts.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+            loaded.path("name").takeIf { it.isTextual }?.let { out.put("name", it.asText()) }
+            loaded.path("versionName").takeIf { it.isTextual }?.let { out.put("versionName", it.asText()) }
+            out.set<JsonNode>("sources", loaded.path("sources"))
+            out
         }
     }
 
