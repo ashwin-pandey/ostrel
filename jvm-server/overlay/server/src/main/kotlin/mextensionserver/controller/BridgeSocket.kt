@@ -86,6 +86,12 @@ internal class BridgeSocket(
         timeoutMs: Long,
         cancelled: () -> Boolean,
     ): NetReply {
+        // The call and package named in the frame come from a context the jar registered, not from the request's say-so.
+        if (!CallContext.isRegistered(req.ctx)) throw NetException("aborted", "the request does not belong to a running call")
+        // The host closes the whole channel on a frame over 1 MiB: keep every request far below that, whatever built it.
+        val size =
+            req.url.length + req.headers.sumOf { it.first.length + it.second.length + 8 } + (req.body?.let { (it.size / 3 + 1) * 4 } ?: 0) + 512
+        if (size > MAX_NET_FRAME) throw NetException("too_large", "the request is too large")
         val id = "n${netCounter.incrementAndGet()}"
         val limit = perCall.computeIfAbsent(req.callId) { java.util.concurrent.Semaphore(MAX_NET_PER_CALL) }
         // At most 8 requests of one call are in flight; the others wait for a free place.
@@ -98,7 +104,8 @@ internal class BridgeSocket(
         pending[id] = future
         try {
             reply("net.request", id) {
-                put("callId", req.callId)
+                put("callId", req.ctx.callId)
+                put("pkg", req.ctx.pkg)
                 put("method", req.method)
                 put("url", req.url)
                 putArray("headers").apply { req.headers.forEach { (n, v) -> addArray().add(n).add(v) } }
@@ -138,6 +145,7 @@ internal class BridgeSocket(
     override fun solve(
         callId: String,
         sourceKey: String?,
+        pkg: String,
         url: String,
         userAgent: String,
         timeoutMs: Long,
@@ -149,6 +157,7 @@ internal class BridgeSocket(
         try {
             reply("web.open", id) {
                 put("callId", callId)
+                put("pkg", pkg)
                 if (sourceKey != null) put("sourceKey", sourceKey)
                 put("url", url)
                 put("userAgent", userAgent)
@@ -304,7 +313,7 @@ internal class BridgeSocket(
             }
         if (plan is RpcMapping.Local) return resultOk(id, plan.value)
         plan as RpcMapping.Call
-        runAsync(id, timeout.asLong(), sourceKey = sourceKey) { services.host.call(pkg, sourceKey, plan).let(plan.convert) }
+        runAsync(id, timeout.asLong(), sourceKey = sourceKey, pkg = pkg) { services.host.call(pkg, sourceKey, plan).let(plan.convert) }
     }
 
     private fun apkLoad(
@@ -323,7 +332,7 @@ internal class BridgeSocket(
             return resultError(id, "bad_request", "timeoutMs must be 1 to $MAX_LOAD_TIMEOUT_MS")
         }
         val progress = LoadProgress()
-        runAsync(id, if (budget.isMissingNode) DEFAULT_LOAD_TIMEOUT_MS else budget.asLong(), progress) {
+        runAsync(id, if (budget.isMissingNode) DEFAULT_LOAD_TIMEOUT_MS else budget.asLong(), progress, pkg = pkg) {
             progress.move("reading")
             val bytes = Files.readAllBytes(file.toPath())
             if (bytes.size > MAX_APK_BYTES) throw BadRequest("file too large")
@@ -386,10 +395,11 @@ internal class BridgeSocket(
         timeoutMs: Long,
         progress: LoadProgress? = null,
         sourceKey: String? = null,
+        pkg: String = "",
         work: () -> JsonNode,
     ) {
         if (!inFlight.add(id)) return resultError(id, "bad_request", "id already in flight")
-        val ctx = CallContext.Ctx(id, System.nanoTime() + timeoutMs * 1_000_000, sourceKey)
+        val ctx = CallContext.Ctx(id, System.nanoTime() + timeoutMs * 1_000_000, sourceKey, pkg)
         try {
             services.pool.execute {
                 CallContext.register(ctx)
@@ -544,6 +554,7 @@ internal class BridgeSocket(
         const val NET_GRACE_MS = 5_000L
         const val STATUS_EVERY_MS = 30_000L
         const val MAX_NET_PER_CALL = 8
+        const val MAX_NET_FRAME = 256 * 1024
         val UA_PATTERN = Regex("^[\\x20-\\x7e]{1,512}$")
         const val MAX_APK_BYTES = 128L shl 20
         const val MAX_MESSAGE = 512

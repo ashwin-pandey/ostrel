@@ -162,6 +162,98 @@ class BridgeNetTest {
     }
 
     @Test
+    fun `the request frame names the package of the call, taken from the call and not from anything the extension passes`() {
+        callUrl("c1")
+        val req = next()
+        assertEquals("c1", req["callId"].asText())
+        assertEquals("com.example.ext", req["pkg"].asText())
+        send("""{"v":1,"t":"net.response","id":"${req["id"].asText()}","status":200,"headers":[],"finalUrl":"u","body":null}""")
+        assertEquals("rpc.result", next()["t"].asText())
+    }
+
+    @Test
+    fun `a request made with a call context the jar never issued is refused and sends no frame`() {
+        host.action = { _ ->
+            val forged = mextensionserver.net.CallContext.Ctx("c1", System.nanoTime() + 5_000_000_000L, null, "com.example.other")
+            try {
+                LoopbackNet.transport!!.send(mextensionserver.net.NetRequest(forged, "GET", "https://a.example.invalid/p", emptyList(), null), 2000) { false }
+                "sent"
+            } catch (e: java.io.IOException) {
+                "refused"
+            }
+        }
+        callUrl("c1")
+        val r = next()
+        assertEquals("refused", r["value"].asText(), "no net.request frame must precede this: $r")
+    }
+
+    @Test
+    fun `an oversized request fails locally, sends no frame, and the next request still works (N-03)`() {
+        var calls = 0
+        host.action = { c ->
+            calls++
+            if (calls == 1) {
+                val b = Request.Builder().url("https://a.example.invalid/p")
+                repeat(200) { i -> b.addHeader("X-Big-$i", "v".repeat(8 * 1024)) }
+                try {
+                    c.newCall(b.build()).execute().close()
+                    "sent"
+                } catch (e: java.io.IOException) {
+                    "refused"
+                }
+            } else {
+                c.newCall(Request.Builder().url("https://a.example.invalid/p").build()).execute().use { it.body.string() }
+            }
+        }
+        callUrl("c1")
+        val first = next()
+        assertEquals("refused", first["value"]?.asText(), "an oversized request must not reach the host: $first")
+        callUrl("c2")
+        val req = next()
+        assertEquals("net.request", req["t"].asText())
+        assertTrue(req.toString().length < 256 * 1024)
+        send("""{"v":1,"t":"net.response","id":"${req["id"].asText()}","status":200,"headers":[],"finalUrl":"u","body":{"b64":"${b64("fine")}"}}""")
+        assertEquals("fine", next()["value"].asText())
+    }
+
+    @Test
+    fun `a long address or too many headers are refused, a normal large request is not`() {
+        var mode = 0
+        host.action = { c ->
+            val b = Request.Builder()
+            when (mode) {
+                0 -> b.url("https://a.example.invalid/" + "p".repeat(20_000))
+                1 -> {
+                    b.url("https://a.example.invalid/p")
+                    repeat(150) { i -> b.addHeader("X-$i", "v") }
+                }
+                else -> {
+                    b.url("https://a.example.invalid/p")
+                    repeat(20) { i -> b.addHeader("X-$i", "v".repeat(1000)) }
+                }
+            }
+            try {
+                c.newCall(b.build()).execute().close()
+                "sent"
+            } catch (e: java.io.IOException) {
+                "refused"
+            }
+        }
+        mode = 0
+        callUrl("c1")
+        assertEquals("refused", next()["value"].asText())
+        mode = 1
+        callUrl("c2")
+        assertEquals("refused", next()["value"].asText())
+        mode = 2
+        callUrl("c3")
+        val req = next()
+        assertEquals("net.request", req["t"].asText(), "20 headers of 1000 bytes are an ordinary request: $req")
+        send("""{"v":1,"t":"net.response","id":"${req["id"].asText()}","status":200,"headers":[],"finalUrl":"u","body":null}""")
+        assertEquals("sent", next()["value"].asText())
+    }
+
+    @Test
     fun `a reply body in a file of the shared folder is read and the file is removed`() {
         callUrl("c1")
         val req = next()

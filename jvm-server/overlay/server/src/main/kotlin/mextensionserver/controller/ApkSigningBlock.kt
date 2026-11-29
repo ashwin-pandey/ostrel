@@ -120,12 +120,24 @@ object ApkSigningBlock {
             if (len < 4 || len > pb.remaining()) bad("malformed signing block")
             val id = pb.int
             val n = (len - 4).toInt()
-            values[id] = pb.slice().order(ByteOrder.LITTLE_ENDIAN).also { it.limit(n) }
+            // the first pair with an id is the one that counts, as on Android; a later one never replaces it (Q-01)
+            values.putIfAbsent(id, pb.slice().order(ByteOrder.LITTLE_ENDIAN).also { it.limit(n) })
             pb.position(pb.position() + n)
         }
         val v3 = values.containsKey(V3_ID) || values.containsKey(V31_ID)
         val block = values[V3_ID] ?: values[V31_ID] ?: values[V2_ID] ?: return null
         return verifyBlock(raf, block, v3, Layout(blockStart, cdOffset, eocdPos, length), tail, eocdAt)
+    }
+
+    /** A floor for the signer's key: RSA at least 2048 bits, EC at least 256 (Q-02). */
+    fun requireStrongKey(key: java.security.PublicKey) {
+        val bits =
+            when (key) {
+                is java.security.interfaces.RSAPublicKey -> key.modulus.bitLength().also { if (it < 2048) bad("the signer's RSA key is too weak ($it bits)") }
+                is java.security.interfaces.ECPublicKey -> key.params.curve.field.fieldSize.also { if (it < 256) bad("the signer's EC key is too weak ($it bits)") }
+                else -> 0
+            }
+        if (bits == 0) bad("the signer's key type is not supported")
     }
 
     private fun verifyBlock(
@@ -167,6 +179,7 @@ object ApkSigningBlock {
         if (certList.isEmpty()) bad("the signer has no certificate")
         val cert = CertificateFactory.getInstance("X.509").generateCertificate(certList[0].inputStream()) as X509Certificate
         if (!cert.publicKey.encoded.contentEquals(publicKey)) bad("the public key does not match the certificate")
+        requireStrongKey(cert.publicKey)
         // ---- every signature we understand must verify; at least one must exist; its digest must match the archive
         var verified = 0
         val computed = HashMap<Boolean, ByteArray>()

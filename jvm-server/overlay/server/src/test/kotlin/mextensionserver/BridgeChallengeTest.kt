@@ -240,7 +240,8 @@ class BridgeChallengeTest {
     fun `two requests to the same host share one solve`() {
         host.action = { c ->
             val out = arrayOfNulls<String>(2)
-            val t = (0..1).map { i -> thread { out[i] = get(c, "https://site.example.invalid/p$i", null) } }
+            val ctx = mextensionserver.net.CallContext.current()!!
+            val t = (0..1).map { i -> thread { mextensionserver.net.CallContext.with(ctx) { out[i] = get(c, "https://site.example.invalid/p$i", null) } } }
             t.forEach { it.join() }
             out.joinToString("|")
         }

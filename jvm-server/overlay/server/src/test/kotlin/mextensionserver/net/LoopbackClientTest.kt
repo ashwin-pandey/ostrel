@@ -27,6 +27,12 @@ import kotlin.test.assertTrue
 
 /** The jar's only network exit: OkHttp's connection is an in-memory pipe whose far end sends every request to the host (J3.2, net.*). */
 class LoopbackClientTest {
+    @kotlin.test.BeforeTest
+    fun callForTheThread() = CallContext.bind(CallContext.Ctx("test-call", System.nanoTime() + 3_600_000_000_000L, null, "com.example.test"))
+
+    @kotlin.test.AfterTest
+    fun noCallAfter() = CallContext.bind(null)
+
     private val ioDir = Files.createTempDirectory("loopback-net-test")
 
     private class Fake : NetTransport {
@@ -66,18 +72,21 @@ class LoopbackClientTest {
             .build()
     }
 
+    /** Every request belongs to a call: these run inside one, as extension code does. */
     private fun get(
         c: OkHttpClient,
         url: String = "https://a.example.invalid/x",
         vararg headers: Pair<String, String>,
-    ) = c
-        .newCall(
-            Request
-                .Builder()
-                .url(url)
-                .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
-                .build(),
-        ).execute()
+    ) = CallContext.with(CallContext.Ctx("test-call", System.nanoTime() + 30_000_000_000L)) {
+        c
+            .newCall(
+                Request
+                    .Builder()
+                    .url(url)
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build(),
+            ).execute()
+    }
 
     @Test
     fun `sends the request to the host and turns the reply into a response`() {
@@ -321,7 +330,7 @@ class LoopbackClientTest {
         val t =
             Thread {
                 try {
-                    call.execute().close()
+                    CallContext.with(CallContext.Ctx("cancel-test", System.nanoTime() + 30_000_000_000L)) { call.execute().close() }
                 } catch (e: Throwable) {
                     failure.set(e)
                 }
@@ -427,7 +436,7 @@ class LoopbackClientTest {
     fun `without a host connection a loopback-only jar fails closed and does not open its own connection`() {
         val c = client()
         LoopbackNet.transport = null
-        val e = assertFailsWith<IOException> { get(c, "http://127.0.0.1:1/") }
+        val e = assertFailsWith<IOException> { get(c, "http://a.example.invalid/") }
         assertFalse(e is ConnectException, "it must not try the network itself")
         assertTrue(e.message!!.contains("not connected"))
     }
@@ -441,11 +450,10 @@ class LoopbackClientTest {
 
     @Test
     fun `the timeout sent to the host is at most the time left in the owning call`() {
-        CallContext.with(CallContext.Ctx("c1", System.nanoTime() + 2_000_000_000L)) { get(client()).close() }
+        CallContext.with(CallContext.Ctx("c1", System.nanoTime() + 2_000_000_000L)) {
+            client().newCall(Request.Builder().url("https://a.example.invalid/x").build()).execute().close()
+        }
         assertTrue(fake.timeouts.single() in 1..2000, "timeout was ${fake.timeouts}")
-        fake.timeouts.clear()
-        get(client()).close() // no call context: a default bound, never unbounded
-        assertTrue(fake.timeouts.single() in 1..120_000)
     }
 
     @Test
@@ -472,13 +480,5 @@ class LoopbackClientTest {
         }
         assertTrue(done.await(5, TimeUnit.SECONDS))
         assertEquals("c-async", fake.seen.single().callId)
-    }
-
-    @Test
-    fun `with no thread context the oldest running call owns the request`() {
-        CallContext.register(CallContext.Ctx("first", System.nanoTime() + 5_000_000_000L))
-        CallContext.register(CallContext.Ctx("second", System.nanoTime() + 5_000_000_000L))
-        get(client()).close()
-        assertEquals("first", fake.seen.single().callId)
     }
 }

@@ -115,6 +115,10 @@ internal class MemorySocket(
     private var connected = false
     private var remote: InetSocketAddress? = null
 
+    /** The far end has finished with this exchange (answered or refused it): nothing more will be read from the client. */
+    @Volatile
+    var served = false
+
     val isGone: Boolean get() = closedFlag
 
     override fun connect(
@@ -122,9 +126,11 @@ internal class MemorySocket(
         timeout: Int,
     ) {
         remote = endpoint as? InetSocketAddress
-        ContextTokens.lookup(remote?.address?.address)?.let { ctx = it }
+        // Sockets are made on OkHttp's connect threads, which may have been started by any earlier call, so the thread's
+        // context means nothing here: the call is the one the address token stands for, or there is none (N-02).
+        ctx = ContextTokens.lookup(remote?.address?.address)
+        val owner = ctx ?: throw java.io.IOException("a request needs a running call")
         connected = true
-        val owner = ctx
         val t = Thread({ HttpExchange.serve(this, owner) }, "loopback-conn")
         t.isDaemon = true
         t.start()
@@ -159,7 +165,7 @@ internal class MemorySocket(
                 len: Int,
             ) {
                 if (closedFlag) throw IOException("Socket closed")
-                toServer.write(b, off, len) { closedFlag }
+                toServer.write(b, off, len) { closedFlag || served }
             }
         }
 
@@ -212,7 +218,7 @@ internal class MemorySocket(
 
 /** Creates only in-memory sockets; asking for a real connection fails, so nothing can bypass the host. */
 internal object MemorySocketFactory : SocketFactory() {
-    override fun createSocket(): Socket = MemorySocket(CallContext.resolve())
+    override fun createSocket(): Socket = MemorySocket(null)
 
     private fun refuse(): Nothing = throw UnknownHostException("direct connections are not allowed")
 
@@ -246,7 +252,9 @@ internal object HttpExchange {
     private val hopByHop =
         setOf("host", "connection", "content-length", "transfer-encoding", "keep-alive", "proxy-connection", "te", "upgrade", "expect")
     private const val MAX_INLINE_BODY = 64 * 1024
-    private const val DEFAULT_TIMEOUT_MS = 30_000L
+    private const val MAX_LINE = 8 * 1024
+    private const val MAX_HEADERS = 100
+    private const val MAX_HEADER_BYTES = 64 * 1024
     private const val MAX_TIMEOUT_MS = 120_000L
 
     fun serve(
@@ -258,8 +266,9 @@ internal object HttpExchange {
         try {
             val request = readRequest(sock) ?: return
             val transport = LoopbackNet.transport ?: throw IOException("the host network is not connected")
-            val call = ctx ?: CallContext.resolve()
-            val remainingMs = call?.let { (it.deadlineNanos - System.nanoTime()) / 1_000_000 } ?: DEFAULT_TIMEOUT_MS
+            val call = ctx ?: throw IOException("a request needs a running call")
+            if (call.ended) throw IOException("the call has ended")
+            val remainingMs = (call.deadlineNanos - System.nanoTime()) / 1_000_000
             if (remainingMs <= 0) throw SocketTimeoutException("the call ran out of time")
             val body = request.body
             var inline: ByteArray? = null
@@ -274,7 +283,7 @@ internal object HttpExchange {
             val scheme = if (sock.tls) "https" else "http"
             val net =
                 NetRequest(
-                    call?.callId ?: "",
+                    call,
                     request.method,
                     "$scheme://${request.host}${request.target}",
                     request.headers,
@@ -297,6 +306,7 @@ internal object HttpExchange {
             sock.toClient.fail(IOException("loopback exchange failed: ${e.javaClass.simpleName}"))
         } finally {
             replyFile?.delete()
+            sock.served = true // a client still writing a refused request is told so instead of waiting
             sock.toClient.close()
         }
     }
@@ -311,17 +321,22 @@ internal object HttpExchange {
 
     private fun readRequest(sock: MemorySocket): Parsed? {
         val input = sock.toServer
-        val first = readLine(input) ?: return null
+        val first = readLine(input, MAX_LINE) ?: return null
         val parts = first.split(' ')
         if (parts.size < 3) throw IOException("bad request line")
+        // The frame for the host must stay small: one oversized request must never cost every call its channel (N-03).
+        if (first.length > MAX_LINE) throw IOException("request address too long")
         val headers = mutableListOf<Pair<String, String>>()
+        var headerBytes = 0
         var host = ""
         var length = -1L
         var chunked = false
         var expectContinue = false
         while (true) {
-            val line = readLine(input) ?: throw IOException("truncated request")
+            val line = readLine(input, MAX_LINE) ?: throw IOException("truncated request")
             if (line.isEmpty()) break
+            headerBytes += line.length
+            if (headers.size >= MAX_HEADERS || headerBytes > MAX_HEADER_BYTES) throw IOException("too many or too large request headers")
             val i = line.indexOf(':')
             if (i <= 0) throw IOException("bad header")
             val name = line.substring(0, i)
@@ -345,7 +360,10 @@ internal object HttpExchange {
         return Parsed(parts[0], parts[1], host, headers, body)
     }
 
-    private fun readLine(pipe: BytePipe): String? {
+    private fun readLine(
+        pipe: BytePipe,
+        max: Int = 64 * 1024,
+    ): String? {
         val out = ByteArrayOutputStream()
         val one = ByteArray(1)
         while (true) {
@@ -353,7 +371,7 @@ internal object HttpExchange {
             val b = one[0].toInt()
             if (b == '\n'.code) break
             if (b != '\r'.code) out.write(b)
-            if (out.size() > 64 * 1024) throw IOException("header line too long")
+            if (out.size() > max) throw IOException("request line too long")
         }
         return out.toString(Charsets.ISO_8859_1)
     }
