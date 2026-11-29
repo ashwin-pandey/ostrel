@@ -201,6 +201,7 @@ describe('RepoSources', () => {
     renderRepoSources({ ...base(), sources: { available: async () => catalogue, list: async () => [pkgRow({ id: 9, pkgId: 'com.example.four', repoId: 1 })], planUpdate, applyUpdate } });
     await userEvent.click(await screen.findByRole('button', { name: 'Review update of Test Archive' }));
     expect(planUpdate).toHaveBeenCalledWith(9);
+    await userEvent.click(await screen.findByRole('checkbox', { name: /approve what was added/i }));
     await userEvent.click(await screen.findByRole('button', { name: 'Approve and update' }));
     await waitFor(() => expect(applyUpdate).toHaveBeenCalledOnce());
     expect(applyUpdate.mock.calls[0]![1]).toBe(true);

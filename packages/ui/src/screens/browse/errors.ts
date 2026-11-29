@@ -5,6 +5,7 @@ const MESSAGES: Record<string, string> = {
   RepoExistsError: 'This repository is already added.',
   RepoNotFoundError: 'This repository no longer exists.',
   RepoKeyChangedError: 'The signing key of this repository changed.',
+  ReapprovalRequiredError: 'This update asks for more access than before. Review what was added and approve it again.',
   ConsentRequiredError: 'Read and accept the notice first.',
   PackageError: 'The package could not be verified or opened.',
   PackageVerifyError: 'The package could not be verified. Nothing was installed.',
