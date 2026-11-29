@@ -21,7 +21,10 @@ import { createSettingsService } from './settings/settings-service';
 import { createRepoManager } from './sources/repo-manager';
 import { createSourceInstaller, recoverInstalls, type InstallerOptions } from './sources/installer';
 import { createCallRegistry } from './sources/call-registry';
+import { createGateway } from './net/gateway';
 import { createInvoker } from './sources/invoker';
+import { createJvmBridge } from './sources/jvm-bridge';
+import { createJvmRunner } from './sources/jvm-runner';
 import { createUpdateChecker } from './sources/update-checker';
 
 export type { Core } from './core-api';
@@ -46,7 +49,11 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   const settings = createSettingsService(ports);
   const repos = createRepoManager(ports);
   const calls = createCallRegistry();
-  const invoker = createInvoker(ports, { calls, ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
+  // Android extensions: only on a device with a JVM adapter. The bridge answers the JVM's network requests through the same gateway.
+  const gateway = createGateway(ports);
+  const jvmBridge = ports.jvm ? createJvmBridge(ports, { gateway }) : undefined;
+  jvmBridge?.attach();
+  const invoker = createInvoker(ports, { calls, gateway, ...(ports.jvm && jvmBridge ? { jvmRunner: createJvmRunner(ports.jvm), jvmBridge } : {}), ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
   const images = createImageLoader(ports, { ...(options.runner ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
   const sources = {
     ...createSourceInstaller(ports, { ...options, onDeactivate: (id) => calls.abort(id) }),

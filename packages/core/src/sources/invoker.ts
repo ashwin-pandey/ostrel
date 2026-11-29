@@ -9,12 +9,15 @@ import type { Ports } from '../ports';
 import { NoRunnerError, RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError, SourceResultError, WrongContentTypeError } from './errors';
 import type { CallRegistry } from './call-registry';
 import { createHostApi, type LogLine } from './host-api';
+import type { JvmBridge } from './jvm-bridge';
 import { toSourcePkg } from './rows';
 
 export type InvokerOptions = {
   runner?: Runner;
   /** Runs packages whose backend is `jvm` (Android extensions). Without it such a source fails with NoRunnerError. */
   jvmRunner?: Runner;
+  /** Lets the JVM's network requests find the call (budget, abort) they belong to. Needed with `jvmRunner`. */
+  jvmBridge?: JvmBridge;
   /** Source calls running at once across all sources (default 4). The runner has its own worker limit; the lower one wins. */
   maxConcurrentCalls?: number;
   gateway?: Gateway;
@@ -236,7 +239,16 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       // The state may have changed while this call waited for a slot (or while the files were read).
       ensureUsable(await load(sourceId));
       if (controller.signal.aborted) throw new SourceDisabledError();
-      raw = await runner.call(backend === 'jvm' ? { kind: 'jvm', pkg: pkg.pkgId, sourceKey: source.key, method, args, signal: controller.signal } : { code, sourceKey: source.key, method, args, host, signal: controller.signal });
+      if (backend === 'jvm') {
+        // The JVM's requests name the call by id; the bridge answers them with this call's budget and abort signal.
+        const callId = globalThis.crypto.randomUUID();
+        const unregister = options.jvmBridge?.register(callId, { sourceId, budget, signal: controller.signal });
+        try {
+          raw = await runner.call({ kind: 'jvm', pkg: pkg.pkgId, callId, sourceKey: source.key, method, args, signal: controller.signal });
+        } finally {
+          unregister?.();
+        }
+      } else raw = await runner.call({ code, sourceKey: source.key, method, args, host, signal: controller.signal });
     } catch (e) {
       // Cancelled by revoke, disable or uninstall: not a fault of the source, so nothing is counted against it.
       if (controller.signal.aborted) throw new SourceDisabledError();

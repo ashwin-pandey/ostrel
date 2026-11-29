@@ -15,12 +15,14 @@ export type FakeJvm = JvmPort & {
   inspected: string[];
   networkHandler: JvmNetHandler | null;
   emitWebView(event: JvmWebViewEvent): void;
+  /** Like emitWebView, but returns what the listeners returned, so a test can wait for them like the host does. */
+  emitWebViewAsync(event: JvmWebViewEvent): Promise<void>[];
 };
 
 /** An in-memory JvmPort for tests. Starts `stopped`; `start()` makes it `running`. */
 export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm {
   let status: JvmStatus = { state: initial };
-  const listeners = new Set<(e: JvmWebViewEvent) => void>();
+  const listeners = new Set<(e: JvmWebViewEvent) => void | Promise<void>>();
   const fake: FakeJvm = {
     calls: [],
     starts: 0,
@@ -68,7 +70,10 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
       return () => listeners.delete(listener);
     },
     emitWebView(event) {
-      for (const l of listeners) l(event);
+      for (const l of listeners) void l(event);
+    },
+    emitWebViewAsync(event) {
+      return [...listeners].map((l) => Promise.resolve(l(event)));
     },
   };
   return fake;
