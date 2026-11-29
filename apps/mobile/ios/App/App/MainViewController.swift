@@ -7,6 +7,7 @@ class MainViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         // Local plugins are added here as their tasks land (signing, backup).
         bridge?.registerPluginInstance(SecretsPlugin())
+        bridge?.registerPluginInstance(DbCryptoPlugin())
         bridge?.registerPluginInstance(DevicePlugin())
         bridge?.registerPluginInstance(NetPlugin())
         bridge?.registerPluginInstance(SigningPlugin())
