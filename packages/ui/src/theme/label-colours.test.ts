@@ -126,3 +126,10 @@ describe('contrast of the labels', () => {
     expect(ratio(declared(color.slice(4, -1)), declared(bg.slice(4, -1)))).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe('tap targets of selectable buttons', () => {
+  it('the reader mode buttons are at least 44 px tall', () => {
+    const reader = rules.filter((r) => r.selector === '.seg__btn').map((r) => r.decls.get('min-height')).find(Boolean);
+    expect(reader).toBe('44px');
+  });
+});
