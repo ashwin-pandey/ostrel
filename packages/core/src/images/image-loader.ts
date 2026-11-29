@@ -2,13 +2,13 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import type { ImageRequest, ImageService, LoadedImage, SourceService } from '../core-api';
 import type { SourcePkgRow } from '../db/schema';
-import { createCallBudget } from '../net/budget';
+import { createCallBudget, unlimitedBudget } from '../net/budget';
 import { createGateway, type Gateway } from '../net/gateway';
 import type { DbTx, Ports } from '../ports';
 import { RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError } from '../sources/errors';
 import { toSourcePkg } from '../sources/rows';
 import { ImageError } from './errors';
-import { detectMime } from './magic';
+import { detectMime, extensionFor } from './magic';
 
 export type ImageLoaderOptions = {
   /** Cache size cap in bytes for unpinned images (default 500 MB). Pinned images may take the cache over it. */
@@ -35,7 +35,18 @@ type SourceRow = SourcePkgRow & { home_url: string | null; key_changed: number }
 
 const abortError = () => Object.assign(new Error('the image load was aborted'), { name: 'AbortError' });
 
-export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 'http' | 'secrets'>, options: ImageLoaderOptions = {}): ImageService {
+/** The image service plus the core-internal `fetchInto` used by the download service (not part of the frozen Core API). */
+export type ImageLoader = ImageService & {
+  /**
+   * Fetches one image through the gateway (unlimited budget: this is core's own transfer, sources never get one)
+   * into `<destBase>.partial`, checks the saved file (size, then the type from its first bytes), and atomically replaces
+   * it into `<destBase>.<ext>` with the extension of the sniffed type. Does not register the file in the cache.
+   * A non-image, an empty or an oversize file throws ImageError and leaves no temp file.
+   */
+  fetchInto(req: ImageRequest, destBase: string, signal?: AbortSignal): Promise<{ path: string; size: number; mime: LoadedImage['mime'] }>;
+};
+
+export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 'http' | 'secrets'>, options: ImageLoaderOptions = {}): ImageLoader {
   const { db, files, clock } = ports;
   const maxBytes = options.maxBytes ?? 500 * 1024 * 1024;
   const maxImageBytes = options.maxImageBytes ?? 10 * 1024 * 1024;
@@ -103,30 +114,41 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
     }
   }
 
-  async function fetchAndStore(req: ImageRequest, key: string, signal: AbortSignal): Promise<LoadedImage> {
+  /** Gateway fetch into `tmp`, then every check on the saved file. On any failure `tmp` is removed. */
+  async function fetchValidated(req: ImageRequest, tmp: string, signal: AbortSignal | undefined, budget: () => ReturnType<typeof createCallBudget>): Promise<{ size: number; mime: LoadedImage['mime'] }> {
     const row = await sourceRow(req.sourceId);
     const pkg = toSourcePkg(row);
     const imageUrl = await resolveImageUrl(req, row);
     const headers: Record<string, string> = { ...(req.headers ?? {}) };
     if (row.home_url && !Object.keys(headers).some((h) => h.toLowerCase() === 'referer')) headers['referer'] = row.home_url;
 
-    const tmp = `${DIR}/.tmp-${key.slice(0, 16)}-${++tmpCounter}`;
-    const final = pathOf(key);
     try {
       const res = await gateway.request(
         req.sourceId,
         { url: imageUrl, headers, saveTo: tmp },
-        { domains: pkg.domains, permissions: pkg.permissions.includes('net') ? pkg.permissions : [...pkg.permissions, 'net'], budget: createCallBudget(), signal },
+        { domains: pkg.domains, permissions: pkg.permissions.includes('net') ? pkg.permissions : [...pkg.permissions, 'net'], budget: budget(), ...(signal ? { signal } : {}) },
       );
-      if (signal.aborted) throw abortError();
-      if (res.status !== 200) throw new ImageError('BAD_STATUS', `the server answered ${res.status}`);
+      if (signal?.aborted) throw abortError();
+      if (res.status !== 200) throw new ImageError('BAD_STATUS', `the server answered ${res.status}`, res.status);
       const stat = await files.stat(tmp);
       if (!stat || stat.size === 0) throw new ImageError('NOT_AN_IMAGE', 'the server sent no data');
       if (stat.size > maxImageBytes) throw new ImageError('TOO_LARGE', `the image is ${stat.size} bytes, over the ${maxImageBytes} byte limit`);
       const mime = detectMime(await files.readHead(tmp, 16));
       if (!mime) throw new ImageError('NOT_AN_IMAGE', 'the downloaded file is not a supported image');
-      if (signal.aborted) throw abortError();
+      if (signal?.aborted) throw abortError();
+      return { size: stat.size, mime };
+    } catch (e) {
+      await files.remove(tmp).catch(() => undefined);
+      throw e;
+    }
+  }
 
+  async function fetchAndStore(req: ImageRequest, key: string, signal: AbortSignal): Promise<LoadedImage> {
+    const tmp = `${DIR}/.tmp-${key.slice(0, 16)}-${++tmpCounter}`;
+    const final = pathOf(key);
+    try {
+      const { size, mime } = await fetchValidated(req, tmp, signal, createCallBudget);
+      const stat = { size };
       await files.replace(tmp, final);
       let victims: string[];
       try {
@@ -252,6 +274,19 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
         return pinned ? [] : evict(tx);
       });
       await removeFiles(victims);
+    },
+
+    async fetchInto(req, destBase, signal) {
+      const tmp = `${destBase}.partial`;
+      const { size, mime } = await fetchValidated(req, tmp, signal, unlimitedBudget);
+      const path = `${destBase}.${extensionFor(mime) ?? 'bin'}`;
+      try {
+        await files.replace(tmp, path);
+      } catch (e) {
+        await files.remove(tmp).catch(() => undefined);
+        throw e;
+      }
+      return { path, size, mime };
     },
 
     async clear() {
