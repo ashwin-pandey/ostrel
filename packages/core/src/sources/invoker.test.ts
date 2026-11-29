@@ -125,8 +125,50 @@ describe('invoke: who may be called, and how', () => {
   });
 
   // S1-09 (security review, Phase 1): revoking or disabling a source used to let its running and queued calls carry on.
-  const slowCode = inline(`async getPopular() { await http.request({ url: 'https://fixture.example.invalid/slow?ms=4000' }); return { items: [], hasNext: false }; }`);
-  const slowManifest = { ...httpExampleManifest, id: ID };
+  // These tests start a real worker, so they must not depend on how fast the machine is: every step waits for the event it
+  // needs (the request reached the held route, the second call read its package and is about to wait for a slot, the call
+  // ended while the request was still held open) and nothing waits for a moment to pass.
+  const HOLD_HOST = 'hold.example.invalid';
+  const holdCode = inline(`async getPopular() { await http.request({ url: 'https://${HOLD_HOST}/x' }); return { items: [], hasNext: false }; }`);
+  const holdManifest = { ...httpExampleManifest, id: ID, domains: ['fixture.example.invalid', HOLD_HOST] };
+  const deferred = <T = void>() => {
+    let resolve!: (v: T) => void;
+    const promise = new Promise<T>((r) => (resolve = r));
+    return { promise, resolve };
+  };
+  /** Resolves on the next turn of the event loop: every promise continuation already queued has run by then. */
+  const drained = () => new Promise<void>((r) => setImmediate(r));
+
+  /** A source whose request is held open until released (or its call is aborted), and a way to see what happened. */
+  async function heldHarness() {
+    const h = await harness({ code: holdCode, manifest: holdManifest, core: { maxConcurrentCalls: 1 } });
+    const gate = deferred();
+    const reached = deferred();
+    let held = 0;
+    h.ports.http.route(
+      (r) => r.url.host === HOLD_HOST,
+      async (_r, ctx) => {
+        held++;
+        reached.resolve();
+        await new Promise<void>((resolve, reject) => {
+          void gate.promise.then(resolve);
+          ctx.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+        return { status: 200, headers: {}, body: new Uint8Array() };
+      },
+    );
+    // The second call reads the package file just before it waits for a slot: that read is the event "it is queued".
+    const reads = deferred();
+    let packageReads = 0;
+    const read = h.ports.files.read.bind(h.ports.files);
+    h.ports.files.read = async (path: string) => {
+      const out = await read(path);
+      if (path.endsWith('/index.js') && ++packageReads === 2) reads.resolve();
+      return out;
+    };
+    return { h, gate, reached: reached.promise, queuedReadIt: reads.promise, heldRequests: () => held };
+  }
+
   const deactivations: [string, (h: SourceHarness) => Promise<unknown>][] = [
     ['revoke', (h) => h.core.sources.revoke(h.pkgRowId)],
     ['revokeAll', (h) => h.core.sources.revokeAll()],
@@ -135,20 +177,24 @@ describe('invoke: who may be called, and how', () => {
   ];
   for (const [name, deactivate] of deactivations) {
     it(`${name} aborts a running call and a queued one, which never starts, without counting an error`, async () => {
-      const h = await harness({ code: slowCode, manifest: slowManifest, core: { maxConcurrentCalls: 1 } });
-      const running = h.invoke('getPopular', [1]).catch((e: unknown) => e);
-      await new Promise((r) => setTimeout(r, 1500)); // worker start and the request reaching the fixture site
-      const queued = h.invoke('getPopular', [1]).catch((e: unknown) => e);
-      await new Promise((r) => setTimeout(r, 50));
-      expect(h.site.log.filter((e) => e.path.startsWith('/slow')).length).toBe(1);
-      const t0 = Date.now();
-      await deactivate(h);
-      expect(await running).toBeInstanceOf(SourceDisabledError);
-      expect(await queued).toBeInstanceOf(SourceDisabledError);
-      expect(Date.now() - t0).toBeLessThan(2000); // not the 4 s the request would have taken
-      expect(h.site.log.filter((e) => e.path.startsWith('/slow')).length).toBe(1);
-      expect((await h.core.sources.list())[0]?.errorCount24h ?? 0).toBe(0);
-    }, 30_000);
+      const { h, gate, reached, queuedReadIt, heldRequests } = await heldHarness();
+      try {
+        const running = h.invoke('getPopular', [1]).catch((e: unknown) => e);
+        await reached; // the first call is running: its worker started and its request is held open
+        const queued = h.invoke('getPopular', [1]).catch((e: unknown) => e);
+        await queuedReadIt; // the second call has read its package and is about to wait for the only slot
+        await drained();
+        expect(heldRequests()).toBe(1);
+        await deactivate(h);
+        // Both calls end while the held request is still open: the abort did not wait for the request to finish.
+        expect(await running).toBeInstanceOf(SourceDisabledError);
+        expect(await queued).toBeInstanceOf(SourceDisabledError);
+        expect(heldRequests()).toBe(1); // the queued call never reached the network
+        expect((await h.core.sources.list())[0]?.errorCount24h ?? 0).toBe(0);
+      } finally {
+        gate.resolve(); // let the held route finish whatever happened
+      }
+    }, 60_000);
   }
 
   it('revoke makes the next call fail', async () => {
@@ -158,17 +204,22 @@ describe('invoke: who may be called, and how', () => {
   });
 
   it('a call that waited for a slot checks again whether the source is still usable', async () => {
-    const code = inline(`async getPopular() { await http.request({ url: 'https://fixture.example.invalid/slow?ms=3000' }); return { items: [], hasNext: false }; }`);
-    const h = await harness({ code, manifest: slowManifest, core: { maxConcurrentCalls: 1 } });
-    const first = h.invoke('getPopular', [1]);
-    await new Promise((r) => setTimeout(r, 1200));
-    const second = h.invoke('getPopular', [1]).catch((e: unknown) => e);
-    await new Promise((r) => setTimeout(r, 50));
-    await h.ports.db.exec('UPDATE source_pkg SET enabled = 0'); // changed behind the invoker's back: no abort signal is sent
-    await first.catch(() => undefined);
-    expect(await second).toBeInstanceOf(SourceDisabledError);
-    expect(h.site.log.filter((e) => e.path.startsWith('/slow')).length).toBe(1); // the second call never reached the network
-  }, 30_000);
+    const { h, gate, reached, queuedReadIt, heldRequests } = await heldHarness();
+    try {
+      const first = h.invoke('getPopular', [1]).catch(() => undefined);
+      await reached;
+      const second = h.invoke('getPopular', [1]).catch((e: unknown) => e);
+      await queuedReadIt;
+      await drained();
+      await h.ports.db.exec('UPDATE source_pkg SET enabled = 0'); // changed behind the invoker's back: no abort signal is sent
+      gate.resolve(); // the first call finishes and gives its slot to the second
+      await first;
+      expect(await second).toBeInstanceOf(SourceDisabledError);
+      expect(heldRequests()).toBe(1); // the second call never reached the network
+    } finally {
+      gate.resolve();
+    }
+  }, 60_000);
 
   it('a method the source does not define throws SourceError', async () => {
     const h = await harness({ code: inline('async getPopular() { return { items: [], hasNext: false }; }'), manifest: baseManifest });
