@@ -1,6 +1,7 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setDbSecuringForTest } from './adapters/db-open';
 import { BootstrapGate } from './BootstrapGate';
 
 const props = { appVersion: '0.1.0', osVersion: 'iOS 26.5' };
@@ -48,5 +49,18 @@ describe('BootstrapGate', () => {
     const text = writeText.mock.calls[0]![0] as string;
     expect(text).toMatch(/^Ostrel 0.4.1 \(337\)\nCommit abcdef0/);
     expect(text).toContain('Error: database is locked');
+  });
+
+  it('says "Securing your library" while the database is being converted, then goes back to the plain line', async () => {
+    let release!: (v: string) => void;
+    render(<BootstrapGate start={() => new Promise<string>((r) => (release = r))} {...props}>{() => <p>app</p>}</BootstrapGate>);
+    expect(screen.getByText('Starting Ostrel…')).toBeInTheDocument();
+    act(() => setDbSecuringForTest(true));
+    expect(screen.getByText('Securing your library…')).toBeInTheDocument();
+    expect(screen.getByText(/can take a moment/i)).toBeInTheDocument();
+    act(() => setDbSecuringForTest(false));
+    expect(screen.getByText('Starting Ostrel…')).toBeInTheDocument();
+    act(() => release('x'));
+    expect(await screen.findByText('app')).toBeInTheDocument();
   });
 });

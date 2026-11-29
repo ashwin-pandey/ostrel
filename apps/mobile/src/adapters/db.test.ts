@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createIosDb, type SqliteLike } from './db';
+import { createIosDb, openConnection, type SqliteLike } from './db';
 
 type Call = { method: 'execute' | 'run' | 'query'; sql: string; params?: unknown[]; transaction?: boolean };
 
@@ -155,5 +155,46 @@ describe('createIosDb', () => {
     await db.exec('CREATE TABLE x (a INTEGER)');
     await db.exec('PRAGMA foreign_keys = ON');
     expect(m.calls.map((c) => c.method)).toEqual(['execute', 'execute']);
+  });
+});
+
+describe('opening the connection (decision D9)', () => {
+  const fake = (exists: boolean) => {
+    const calls: unknown[][] = [];
+    const conn = { open: async () => undefined, execute: async () => undefined, run: async () => undefined, query: async () => ({ values: [] }) };
+    return {
+      calls,
+      sqlite: {
+        isConnection: async () => ({ result: exists }),
+        retrieveConnection: async (...a: unknown[]) => (calls.push(['retrieve', ...a]), conn),
+        createConnection: async (...a: unknown[]) => (calls.push(['create', ...a]), conn),
+      },
+    };
+  };
+
+  it('an encrypted file is opened in secret mode, so the plugin reads the key from the Keychain itself', async () => {
+    const f = fake(false);
+    await openConnection('ostrel', true, f.sqlite as never);
+    expect(f.calls).toEqual([['create', 'ostrel', true, 'secret', 1, false]]);
+  });
+
+  it('a plain file is opened without encryption', async () => {
+    const f = fake(false);
+    await openConnection('ostrel', false, f.sqlite as never);
+    expect(f.calls).toEqual([['create', 'ostrel', false, 'no-encryption', 1, false]]);
+  });
+
+  it('a connection that survived a web view reload is reused', async () => {
+    const f = fake(true);
+    await openConnection('ostrel', true, f.sqlite as never);
+    expect(f.calls[0]![0]).toBe('retrieve');
+  });
+
+  it('the encrypted flag reaches the opener', async () => {
+    const seen: [string, boolean][] = [];
+    const m = mockConnection();
+    await createIosDb({ name: `enc-${++n}`, encrypted: true, open: async (name, encrypted) => (seen.push([name, encrypted]), m.conn) });
+    await createIosDb({ name: `plain-${++n}`, open: async (name, encrypted) => (seen.push([name, encrypted]), m.conn) });
+    expect(seen.map((s) => s[1])).toEqual([true, false]);
   });
 });

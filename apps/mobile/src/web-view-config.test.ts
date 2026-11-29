@@ -31,3 +31,15 @@ describe('the native web view settings', () => {
     expect(config).not.toMatch(/zoomEnabled|allowsLinkPreview:\s*true/);
   });
 });
+
+describe('the SQLite plugin configuration (decision D9)', () => {
+  const config = readFileSync(resolve(root, 'capacitor.config.ts'), 'utf8');
+  it('turns encryption on and names the Keychain item prefix the native code writes under', () => {
+    expect(config).toMatch(/iosIsEncryption:\s*true/);
+    expect(config).toMatch(/iosKeychainPrefix:\s*'ostrel'/);
+  });
+  it('keeps the database in the storage root, where core files port can replace it', () => {
+    expect(config).toMatch(/iosDatabaseLocation:\s*'Library\/Application Support\/ostrel\/db'/);
+  });
+});
+
