@@ -1,0 +1,56 @@
+diff --git a/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt b/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt
+index 919d36b..80dbb9d 100644
+--- a/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt
++++ b/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt
+@@ -398,6 +398,42 @@ object BytecodeEditor {
+         return pair.first to cw.toByteArray()
+     }
+ 
++    /**
++     * The runtime's own classes can be newer than the bytecode library knows (it refuses a class file version it has
++     * not heard of); only their shape is read, so the version is set to one it knows.
++     */
++    internal fun clampedReader(bytes: ByteArray): ClassReader {
++        if (bytes.size > 8) {
++            val major = ((bytes[6].toInt() and 0xff) shl 8) or (bytes[7].toInt() and 0xff)
++            if (major > 65) {
++                bytes[6] = 0
++                bytes[7] = 65
++            }
++        }
++        return ClassReader(bytes)
++    }
++
++    /** The constructors a host class declares (test hook for [clampedReader]). */
++    internal fun hostClassConstructors(bytes: ByteArray): Set<String> {
++        val out = mutableSetOf<String>()
++        clampedReader(bytes).accept(
++            object : ClassVisitor(Opcodes.ASM9) {
++                override fun visitMethod(
++                    access: Int,
++                    name: String?,
++                    descriptor: String?,
++                    signature: String?,
++                    exceptions: Array<out String>?,
++                ): MethodVisitor? {
++                    if (name == "<init>" && descriptor != null) out.add(descriptor)
++                    return null
++                }
++            },
++            ClassReader.SKIP_CODE,
++        )
++        return out
++    }
++
+     private data class ClassInfo(
+         val superName: String?,
+         val interfaces: List<String>,
+@@ -1214,7 +1250,7 @@ object BytecodeEditor {
+                         Optional.ofNullable(
+                             hostClassLoader
+                                 .getResourceAsStream("$className.class")
+-                                ?.use { ClassReader(it).toClassInfo() },
++                                ?.use { clampedReader(it.readAllBytes()).toClassInfo() },
+                         )
+                     }.orElse(null)
+ 
