@@ -2,7 +2,7 @@ import { BlockedAddressError, InsecureAddressError, type Ports, type JvmNetReque
 import { GatewayError } from '../net/errors';
 import type { SourceRefusalCode } from './errors';
 import type { CallBudget } from '../net/budget';
-import { createCookieJar } from '../net/cookie-jar';
+import { createCookieJar, type ImportedCookie } from '../net/cookie-jar';
 import type { Gateway } from '../net/gateway';
 import { parsePublicUrl } from '../net/url';
 import type { HostPolicy } from './host-policy';
@@ -66,12 +66,15 @@ export function createJvmBridge(ports: Ports, deps: { gateway: Gateway; policy: 
       );
     } catch (e) {
       const why = refusalOf(e);
-      if (why && req.callId !== undefined) {
+      // Only while the call is still running: a refusal that arrives after the call ended belongs to nobody.
+      if (why && req.callId !== undefined && running.has(req.callId)) {
         if (refusals.size >= MAX_REFUSALS) refusals.delete(refusals.keys().next().value as string);
         refusals.set(req.callId, why);
       }
       throw e;
     }
+    // The call got an answer after the refusal: if it fails later, that is not because of the refusal.
+    if (req.callId !== undefined) refusals.delete(req.callId);
     if (res.body.length <= INLINE_BODY_MAX) return { status: res.status, headers: res.headers, body: res.body };
     // A large body goes to a file so it does not cross the channel; the adapter hands it over and deletes it.
     const bodyPath = `${NET_BODY_DIR}/${globalThis.crypto.randomUUID()}`;
@@ -88,14 +91,45 @@ export function createJvmBridge(ports: Ports, deps: { gateway: Gateway; policy: 
     return row?.id ?? null;
   }
 
+  type Solved = { callId?: string; pkg?: string; sourceKey?: string; url: string; cookies: unknown[] };
+  const obj = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+
+  /** The solved payload, whether the adapter put it at the top of the event or under `data` (the iOS adapter does the latter). */
+  function solvedOf(event: JvmWebViewEvent): Solved | null {
+    const top = obj(event);
+    const d = top && Array.isArray(top['cookies']) ? top : obj(top?.['data']);
+    if (!d || typeof d['url'] !== 'string' || !Array.isArray(d['cookies'])) return null;
+    const pick = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : top && typeof top[k] === 'string' ? (top[k] as string) : undefined);
+    const out: Solved = { url: d['url'] as string, cookies: d['cookies'] as unknown[] };
+    const callId = pick('callId');
+    const pkg = pick('pkg');
+    const sourceKey = pick('sourceKey');
+    if (callId !== undefined) out.callId = callId;
+    if (pkg !== undefined) out.pkg = pkg;
+    if (sourceKey !== undefined) out.sourceKey = sourceKey;
+    return out;
+  }
+
+  const asCookie = (c: unknown): ImportedCookie | null => {
+    const o = obj(c);
+    if (!o || typeof o['name'] !== 'string' || typeof o['value'] !== 'string' || typeof o['domain'] !== 'string' || typeof o['path'] !== 'string' || typeof o['secure'] !== 'boolean') return null;
+    const expires = o['expires'];
+    if (expires !== null && (typeof expires !== 'number' || !Number.isFinite(expires))) return null;
+    return { name: o['name'], value: o['value'], domain: o['domain'], path: o['path'], secure: o['secure'], expires };
+  };
+
   async function handleWebView(event: JvmWebViewEvent): Promise<void> {
-    if (event.kind !== 'solved' || !('cookies' in event) || event.pkg === undefined) return;
+    if (event.kind !== 'solved') return;
+    const solved = solvedOf(event);
+    if (!solved) return;
     try {
-      const sourceId = await sourceFor(event.pkg, event.sourceKey);
+      // A running call names its own source; only without a call id is the package and source id looked up (and must be trusted).
+      const sourceId = solved.callId !== undefined ? (running.get(solved.callId)?.sourceId ?? null) : solved.pkg !== undefined ? await sourceFor(solved.pkg, solved.sourceKey) : null;
       if (sourceId === null) return;
-      const url = parsePublicUrl(event.url ?? '');
+      const url = parsePublicUrl(solved.url);
       if (!(await deps.policy.hooks(sourceId).admit(url.host))) return; // strict mode: not an allowed host
-      await createCookieJar(ports, sourceId, [], { anyDomain: true }).storeFromWebView(url, event.cookies);
+      const cookies = solved.cookies.map(asCookie).filter((c): c is ImportedCookie => c !== null);
+      await createCookieJar(ports, sourceId, [], { anyDomain: true }).storeFromWebView(url, cookies);
     } catch {
       // A bad event is dropped; the host's retry then simply fails again and the call reports it.
     }

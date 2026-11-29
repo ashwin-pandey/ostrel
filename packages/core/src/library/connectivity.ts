@@ -8,7 +8,7 @@ export type ErrorClass = 'offline' | 'timeout' | 'blocked' | 'source' | 'unknown
 
 const NETWORK_CODES = new Set(['ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH', 'EAI_AGAIN', 'EPIPE']);
 const NETWORK_MESSAGE = /failed to fetch|network request failed|internet connection appears to be offline|network connection was lost|not connected to the internet/i;
-const BLOCKING_GATEWAY_CODES = new Set(['BAD_URL', 'PERMISSION', 'DOMAIN', 'REDIRECTS', 'DOWNGRADE']);
+const BLOCKING_GATEWAY_CODES = new Set(['BAD_URL', 'PERMISSION', 'DOMAIN', 'REDIRECTS', 'DOWNGRADE', 'BLOCKED_STRICT']);
 
 function classifyOne(e: unknown): ErrorClass | null {
   if (e instanceof HttpTimeoutError || e instanceof SandboxTimeout) return 'timeout';

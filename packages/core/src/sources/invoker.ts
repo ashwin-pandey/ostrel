@@ -10,6 +10,7 @@ import { NoRunnerError, RepoKeyChangedError, SourceDisabledError, SourceError, S
 import type { CallRegistry } from './call-registry';
 import { createHostApi, type LogLine } from './host-api';
 import type { JvmBridge } from './jvm-bridge';
+import type { SourceRefusalCode } from './errors';
 import type { SettingValue } from '../core-api';
 import { toSourcePkg } from './rows';
 
@@ -165,6 +166,18 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
     });
   }
 
+  const REFUSAL_NOTES: Record<SourceRefusalCode, string> = {
+    BLOCKED_PRIVATE: 'A request of this extension to a private network address was refused by the app.',
+    BLOCKED_STRICT: 'A request of this extension to a host outside its allowed list was refused by the app (strict mode).',
+    INSECURE_ADDRESS: 'A request of this extension over plain http was refused: this device cannot make it.',
+    DOWNGRADE: 'A request of this extension was refused because it was redirected to an unencrypted address.',
+  };
+  /** Writes the refusal as the package's last error without counting it. */
+  async function noteRefusal(pkgRowId: number, why: SourceRefusalCode): Promise<void> {
+    const at = clock.now().getTime();
+    await db.exec('INSERT INTO app_setting(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [`last_error:${pkgRowId}`, JSON.stringify({ message: REFUSAL_NOTES[why], at })]);
+  }
+
   async function load(sourceId: number): Promise<Row> {
     const [row] = await db.query<Row>(
       `SELECT p.*, s.id AS source_id, s.key AS source_key, s.name AS source_name, s.lang AS source_lang,
@@ -245,7 +258,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
 
     const release = await slots.acquire(controller.signal);
     let raw: unknown;
-    let jvmCallId: string | undefined;
+    let refusal: SourceRefusalCode | undefined; // why the app refused a request of this JVM call, if it did
     try {
       // The state may have changed while this call waited for a slot (or while the files were read).
       ensureUsable(await load(sourceId));
@@ -253,7 +266,6 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       if (backend === 'jvm') {
         // The JVM's requests name the call by id; the bridge answers them with this call's budget and abort signal.
         const callId = globalThis.crypto.randomUUID();
-        jvmCallId = callId;
         const unregister = options.jvmBridge?.register(callId, { sourceId, budget, signal: controller.signal });
         try {
           if (method !== 'setPreference' && options.jvmPrefs) {
@@ -268,6 +280,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
           raw = await runner.call({ kind: 'jvm', pkg: pkg.pkgId, callId, sourceKey: source.key, method, args, signal: controller.signal });
         } finally {
           unregister?.();
+          refusal = options.jvmBridge?.takeRefusal(callId); // always read, so the record never outlives the call
         }
       } else raw = await runner.call({ code, sourceKey: source.key, method, args, host, signal: controller.signal });
     } catch (e) {
@@ -279,12 +292,13 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       if (!state.breach && e instanceof SandboxError && !(e instanceof SandboxTimeout) && !(e instanceof SandboxMemory) && /source has no method/.test(message)) {
         throw new SourceError(message, { code: 'NO_METHOD', causeName: e.name, logs, cause: e });
       }
-      if (state.breach || e instanceof SandboxError) await recordError(pkg.id, state.breach ? `limit reached: ${state.breach}` : message);
+      // Strict mode and a device limit (plain http on iOS) are not the extension's fault: they do not count against its health.
+      const notItsFault = !state.breach && (refusal === 'BLOCKED_STRICT' || refusal === 'INSECURE_ADDRESS');
+      if ((state.breach || e instanceof SandboxError) && !notItsFault) await recordError(pkg.id, state.breach ? `limit reached: ${state.breach}` : message);
       if (state.breach) throw new SourceError(`the source went over its per-call limit (${state.breach})`, { code: state.breach, logs, cause: e });
       if (e instanceof SandboxTimeout || e instanceof SandboxMemory) throw e;
       if (e instanceof SandboxError) {
         // Why the app refused one of the extension's requests, if it did: the extension's own message rarely says.
-        const refusal = jvmCallId === undefined ? undefined : options.jvmBridge?.takeRefusal(jvmCallId);
         throw new SourceError(message, { causeName: e.name, logs, cause: e, ...(refusal ? { code: refusal } : {}) });
       }
       throw e;
@@ -295,6 +309,9 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       await recordError(pkg.id, `limit reached: ${state.breach}`);
       throw new SourceError(`the source went over its per-call limit (${state.breach})`, { code: state.breach, logs });
     }
+    // The extension carried on after the app refused one of its requests (an empty list, say): nothing failed, so there is no
+    // error, but the reason is kept in its health note so it can be found.
+    if (refusal) await noteRefusal(pkg.id, refusal);
     try {
       return validateResult(method, raw, backend) as T;
     } catch (e) {
