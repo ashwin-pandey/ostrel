@@ -194,7 +194,7 @@ function ReaderBody({ manga, chapters, chapter, pages, refs, defaults, startPage
     store.setMode(currentDefaults().mode);
     core.manga.setReadingMode(manga.id, null).then(refreshManga, () => undefined);
   };
-  const toggle = (key: 'showPageNumber' | 'keepAwake' | 'cropBorders', value: boolean) => {
+  const toggle = (key: 'showPageNumber' | 'keepAwake' | 'cropBorders' | 'doubleTapZoom', value: boolean) => {
     const nextDefaults = { ...currentDefaults(), [key]: value };
     client.setQueryData(settingsKey, nextDefaults);
     saveDefaults.mutate(nextDefaults);
@@ -204,9 +204,9 @@ function ReaderBody({ manga, chapters, chapter, pages, refs, defaults, startPage
   return (
     <div className="reader">
       {webtoon ? (
-        <WebtoonView state={state} request={request} onIndex={(i) => store.onScrollIndex(i)} onTap={() => store.toggleControls()} footer={<ChapterTransition mangaId={manga.id} current={chapter} next={next} />} />
+        <WebtoonView crop={defaults.cropBorders ? 'sides' : false} state={state} request={request} onIndex={(i) => store.onScrollIndex(i)} onTap={() => store.toggleControls()} footer={<ChapterTransition mangaId={manga.id} current={chapter} next={next} />} />
       ) : (
-        <PagedView state={state} request={request} onAction={act} />
+        <PagedView state={state} request={request} onAction={act} crop={defaults.cropBorders ? 'all' : false} zoom={defaults.doubleTapZoom} />
       )}
       {ended && !webtoon ? (
         <div className="reader__overlay">

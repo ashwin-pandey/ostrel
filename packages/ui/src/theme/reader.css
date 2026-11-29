@@ -232,3 +232,41 @@
   flex: none;
   accent-color: var(--brand-fill);
 }
+
+/* ---------- Crop borders ---------- */
+.reader__uncropped {
+  display: contents;
+}
+/* Paged: a box with the cropped page's ratio that fits the screen like a contained image (container units). */
+.reader__page {
+  container-type: size;
+}
+.reader__crop--all {
+  position: relative;
+  overflow: hidden;
+  width: min(100cqw, calc(100cqh * var(--crop-ar)));
+  aspect-ratio: var(--crop-ar);
+}
+.reader__crop--all .reader__img--cropped {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+}
+/* Webtoon: the slot's width is the page's width; the sides are pushed out of view. */
+.reader__crop--sides {
+  overflow: hidden;
+  width: 100%;
+}
+.reader__scroll .reader__crop--sides .reader__img--cropped {
+  display: block;
+  max-width: none;
+}
+
+/* ---------- Zoom with double tap ---------- */
+.reader__paged[data-zoomed='true'] {
+  touch-action: none;
+}
+.reader__paged[data-zoomed='true'] .reader__page {
+  transform-origin: center;
+}

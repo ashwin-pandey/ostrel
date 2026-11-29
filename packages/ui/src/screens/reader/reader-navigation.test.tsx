@@ -11,7 +11,7 @@ import { ReaderRoute } from './Reader';
 // The history stack must be Browse > source catalogue > series > reader, and each Back pops exactly one entry.
 beforeEach(() => vi.stubGlobal('IntersectionObserver', undefined));
 
-const DEFAULTS: ReaderDefaults = { mode: 'paged-ltr', showPageNumber: true, keepAwake: false, cropBorders: false, doubleTapZoom: true };
+const DEFAULTS: ReaderDefaults = { mode: 'paged-ltr', showPageNumber: true, keepAwake: false, cropBorders: false, doubleTapZoom: false };
 const CHAPTERS: Chapter[] = [chapter({ id: 3, name: 'Chapter 3', position: 0 }), chapter({ id: 2, name: 'Chapter 2', position: 1 }), chapter({ id: 1, name: 'Chapter 1', position: 2 })];
 
 function Probe() {

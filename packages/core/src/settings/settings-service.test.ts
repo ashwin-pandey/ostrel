@@ -58,6 +58,12 @@ describe('SettingsService', () => {
     expect(await settings.get('lastUpdateRunAt')).toBeNull();
   });
 
+  it('double-tap zoom is off by default, so single taps stay instant until the reader opts in', async () => {
+    const { settings } = await setup();
+    expect((await settings.get('readerDefaults')).doubleTapZoom).toBe(false);
+    expect(SETTING_DEFAULTS.readerDefaults.doubleTapZoom).toBe(false);
+  });
+
   it('a returned default is a copy: changing it does not change later reads', async () => {
     const { settings } = await setup();
     const r = await settings.get('readerDefaults');

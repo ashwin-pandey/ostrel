@@ -8,7 +8,7 @@ import { Reader } from './Reader';
 
 // Offline reading: a downloaded chapter is read from its files (`chapters.pageRefs` says which), without the image
 // loader, and a chapter that is not downloaded still goes through the loader.
-const DEFAULTS: ReaderDefaults = { mode: 'paged-ltr', showPageNumber: true, keepAwake: false, cropBorders: false, doubleTapZoom: true };
+const DEFAULTS: ReaderDefaults = { mode: 'paged-ltr', showPageNumber: true, keepAwake: false, cropBorders: false, doubleTapZoom: false };
 
 function setup(refs: Awaited<ReturnType<ReturnType<typeof createFakeOffline>['pageRefs']>>, opts: { withPageRefs?: boolean } = {}) {
   const fake = createFakeOffline();
