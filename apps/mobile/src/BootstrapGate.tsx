@@ -1,4 +1,4 @@
-import { ErrorScreen, type BuildInfo } from '@ostrel/ui';
+import { ErrorScreen, Loader, type BuildInfo } from '@ostrel/ui';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { buildDiagnostics } from './bootstrap';
 
@@ -24,7 +24,7 @@ export function BootstrapGate<T>({ start, appVersion, osVersion, buildInfo, chil
   useEffect(run, [run]);
 
   if (state.status === 'ready') return <>{children(state.value)}</>;
-  if (state.status === 'loading') return <main className="error-screen" aria-busy="true"><p>Starting Ostrel…</p></main>;
+  if (state.status === 'loading') return <main className="error-screen" aria-busy="true"><Loader label="Starting Ostrel" /><p>Starting Ostrel…</p></main>;
   const diagnostics = buildDiagnostics({ appVersion, osVersion, error: state.error, ...(buildInfo ? { buildInfo } : {}) });
   return (
     <>

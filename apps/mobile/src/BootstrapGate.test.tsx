@@ -12,6 +12,7 @@ describe('BootstrapGate', () => {
   it('shows a loading state, then renders the app with the core', async () => {
     render(<BootstrapGate start={async () => 'CORE'} {...props}>{(core) => <p>app with {String(core)}</p>}</BootstrapGate>);
     expect(screen.getByText(/Starting/)).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Starting Ostrel' })).toBeInTheDocument(); // the brand loader, named
     expect(await screen.findByText('app with CORE')).toBeInTheDocument();
   });
 

@@ -1,3 +1,4 @@
+import { Loading } from '../../components/Loading';
 import { Check, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import type { AvailablePackage } from '@ostrel/core';
@@ -50,7 +51,7 @@ export function RepoSources() {
   const applyUpdate = useApplyUpdate();
 
   if (repos.isError) return <InlineError message={describeError(repos.error)} onRetry={() => void repos.refetch()} />;
-  if (!repos.data) return <Loader />;
+  if (!repos.data) return <Loading label="Loading repository" />;
   if (!repo) {
     return (
       <main className="screen">
@@ -150,7 +151,7 @@ export function RepoSources() {
           <span>Checking the package…</span>
         </div>
       ) : null}
-      {available.isPending ? <Loader /> : null}
+      {available.isPending ? <Loading label="Loading sources" /> : null}
 
       <ul className="list" data-testid="source-list">
         {shown.map((pkg) => (

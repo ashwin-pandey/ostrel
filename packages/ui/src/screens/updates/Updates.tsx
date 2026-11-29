@@ -6,7 +6,7 @@ import { useOffline } from '../../offline/types';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
 import { PullToRefresh } from '../../components/PullToRefresh';
-import { Loader } from '../../brand/Loader';
+import { Loading } from '../../components/Loading';
 import { formatDate } from '../../lib/format';
 import { mangaRoutes } from '../../routes';
 import { describeError } from '../browse/errors';
@@ -83,7 +83,7 @@ export function Updates() {
         ) : null}
 
         {feed.isError && items.length === 0 ? <InlineError message={describeError(feed.error)} onRetry={() => void feed.refetch()} /> : null}
-        {feed.isPending ? <Loader /> : null}
+        {feed.isPending ? <Loading label="Loading updates" /> : null}
         {feed.isSuccess && items.length === 0 ? <EmptyState Icon={BellOff} title="No new chapters yet" text="New chapters of the series in your library show up here after the library updates." /> : null}
 
         {days.map((day) => (

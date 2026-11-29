@@ -1,4 +1,5 @@
 import type { Repo } from '@ostrel/core';
+import { BusyButton } from '../../components/BusyButton';
 import { InlineError } from '../../components/InlineError';
 import { Sheet } from '../../components/Sheet';
 import { describeError } from './errors';
@@ -25,10 +26,9 @@ export function RemoveRepository({ repo, onClose, onRemoved }: { repo: Repo; onC
         <button type="button" className="btn" disabled={remove.isPending} onClick={onClose}>
           Cancel
         </button>
-        <button
-          type="button"
+        <BusyButton
+          pending={remove.isPending}
           className="btn btn--danger"
-          disabled={remove.isPending}
           onClick={() =>
             remove.mutate(repo.id, {
               onSuccess: () => {
@@ -39,7 +39,7 @@ export function RemoveRepository({ repo, onClose, onRemoved }: { repo: Repo; onC
           }
         >
           {remove.isPending ? 'Removing…' : 'Remove'}
-        </button>
+        </BusyButton>
       </div>
     </Sheet>
   );

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { LibraryItem, LibraryQuery } from '@ostrel/core';
 import { Link } from 'react-router';
 import { Loader } from '../../brand/Loader';
+import { Loading } from '../../components/Loading';
 import type { CoverItem } from '../../components/Cover';
 import { CoverGrid } from '../../components/CoverGrid';
 import { EmptyState } from '../../components/EmptyState';
@@ -59,7 +60,7 @@ export function Library() {
 
   // With no installed source the library cannot hold anything, whatever the library query says: this is the first run.
   if (!pkgs.isPending && pkgs.data?.length === 0) return <EmptyLibrary />;
-  if (pkgs.isPending) return <main className="screen"><Loader /></main>;
+  if (pkgs.isPending) return <main className="screen"><Loading label="Loading library" /></main>;
 
   const items = library.data;
 

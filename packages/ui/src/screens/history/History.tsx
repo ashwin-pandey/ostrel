@@ -1,3 +1,4 @@
+import { BusyButton } from '../../components/BusyButton';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { History as HistoryIcon, Play, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -136,9 +137,9 @@ export function History() {
             <button type="button" className="btn" disabled={clear.isPending} onClick={() => setConfirmClear(false)}>
               Cancel
             </button>
-            <button type="button" className="btn btn--danger" disabled={clear.isPending} onClick={() => clear.mutate()}>
+            <BusyButton pending={clear.isPending} className="btn btn--danger" onClick={() => clear.mutate()}>
               Clear
-            </button>
+            </BusyButton>
           </div>
         </Sheet>
       ) : null}

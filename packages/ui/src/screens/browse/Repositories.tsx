@@ -1,3 +1,4 @@
+import { Loader } from '../../brand/Loader';
 import { Package, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { Repo } from '@ostrel/core';
@@ -86,8 +87,8 @@ export function Repositories() {
   return (
     <PullToRefresh onRefresh={() => refresh.mutateAsync(repos.data.map((r) => r.id))}>
       <div className="toolbar">
-        <button type="button" className="btn btn--sm" aria-label="Refresh" disabled={refresh.isPending} onClick={() => refresh.mutate(repos.data.map((r) => r.id))}>
-          <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
+        <button type="button" className="btn btn--sm" aria-label="Refresh" disabled={refresh.isPending} aria-busy={refresh.isPending ? true : undefined} onClick={() => refresh.mutate(repos.data.map((r) => r.id))}>
+          {refresh.isPending ? <Loader size={16} decorative /> : <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />}
           Refresh
         </button>
       </div>
