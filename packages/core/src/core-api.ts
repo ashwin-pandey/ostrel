@@ -2,8 +2,9 @@
 // Changing it needs an "interface-change" commit logged in docs/status/INTERFACE_CHANGES.md and merged by the
 // integration owner first. Ids are numeric row ids everywhere (see amendments, section C).
 // Phase 4 (downloads, updates, storage, pageRefs) was added by the T4.0 interface change. Anime is reserved (contentType 'anime') and not built.
-import type { ContentType, ContentWarning, FilterDef, FilterValues, MangaStatus, NovelChapterContent, PageRef, Permission, ReadingMode, SChapter, SManga, Page, SubSource, UpdateStrategy } from '@ostrel/shared';
+import type { ContentType, ContentWarning, FilterDef, RepoKind, SettingDef, SourceBackend, FilterValues, MangaStatus, NovelChapterContent, PageRef, Permission, ReadingMode, SChapter, SManga, Page, SubSource, UpdateStrategy } from '@ostrel/shared';
 import type { Repo, SourcePkg } from './model';
+import type { JvmStatus } from './ports';
 
 export type { PageRef };
 
@@ -27,14 +28,21 @@ export type RepoPreview = {
   signingKey: string;
   /** The exact consent notice text (shared NOTICE_TEXT). */
   noticeText: string;
+  /** Absent means a signed catalog. For an APK repository `signingKey` is the fingerprint of the index's own key, if it has one. */
+  kind?: RepoKind;
+  /** Shown only for an APK repository: the second notice (runs unsandboxed code with network access). */
+  unsandboxedNoticeText?: string;
 };
 
 export interface RepoService {
   list(): Promise<Repo[]>;
-  /** Fetches and validates the index; writes nothing. */
-  preview(url: string): Promise<RepoPreview>;
-  /** Stores the repository with consented_at from the clock. Never installs anything. */
-  add(url: string, ack: { understood: true }): Promise<Repo>;
+  /** Fetches and validates the index; writes nothing. `opts.kind` defaults to a signed catalog. */
+  preview(url: string, opts?: { kind?: RepoKind }): Promise<RepoPreview>;
+  /**
+   * Stores the repository with consented_at from the clock. Never installs anything. An APK repository
+   * (`opts.kind: 'apk'`) also needs `ack.understoodUnsandboxed`, the tick for the second notice.
+   */
+  add(url: string, ack: { understood: true; understoodUnsandboxed?: true }, opts?: { kind?: RepoKind }): Promise<Repo>;
   refresh(id: number): Promise<RefreshResult>;
   remove(id: number): Promise<void>;
 }
@@ -57,6 +65,8 @@ export type SourceInfo = {
    * the new key (SOURCE_SPEC section 4). Such a source stays listed so the UI can explain, but every call is refused.
    */
   blocked?: 'key-changed';
+  /** Absent means `js`. */
+  backend?: SourceBackend;
 };
 
 export type AvailablePackage = {
@@ -88,6 +98,16 @@ export type InstallPlan = {
   signingKey: string;
   /** Host the package is downloaded from when it is not the repository host (shown on the install sheet). */
   extraHost: string | null;
+  /** Absent means `js`. The fields below are set only for `jvm` (APK) packages. */
+  backend?: SourceBackend;
+  /** SHA-256 of the APK's signer certificate; becomes the pinned signing identity. */
+  signerSha256?: string;
+  apkSha256?: string;
+  libVersion?: number;
+  /** Android permissions the APK declares, for display; Ostrel grants none of them. */
+  androidPermissions?: string[];
+  /** `unsandboxed` for APKs: the code runs on the JVM with network access, not in the QuickJS sandbox. */
+  trustTier?: 'sandboxed' | 'unsandboxed';
 };
 
 export type UpdatePlan = {
@@ -104,11 +124,19 @@ export type UpdatePlan = {
   /** True if domains or permissions widened, the content warning changed, or the key changed. */
   requiresReapproval: boolean;
   sha256: string;
+  /** Absent means `js`. For `jvm`: the signer certificate of the new APK, and whether it differs from the pinned one (a hard stop). */
+  backend?: SourceBackend;
+  signerSha256?: string;
+  signerChanged?: boolean;
+  apkSha256?: string;
 };
 
 export type SourceUpdateInfo = { pkgRowId: number; pkgId: string; name: string; from: number; to: number; requiresReapproval: boolean };
 
 export type SourceHealth = { pkgRowId: number; name: string; errors24h: number; lastError: string | null; lastErrorAt: number | null };
+
+export type SettingValue = string | boolean | string[];
+export type SourcePreferences = { defs: SettingDef[]; values: Record<string, SettingValue> };
 
 export interface SourceService {
   list(): Promise<SourcePkg[]>;
@@ -129,6 +157,12 @@ export interface SourceService {
   applyUpdate(plan: UpdatePlan, confirm: true, opts?: { approveWidening?: boolean }): Promise<SourcePkg>;
   setEnabled(pkgRowId: number, enabled: boolean): Promise<void>;
   setPinned(sourceId: number, pinned: boolean): Promise<void>;
+  /** State of the on-device JVM that runs APK sources; `unavailable` on platforms without one. */
+  jvmStatus(): Promise<JvmStatus>;
+  /** The source's own settings (for APK sources, the extension's preference screen) with their current values. */
+  preferences(sourceId: number): Promise<SourcePreferences>;
+  /** Validated against the definition the source supplied; an unknown key or a wrong type is refused. */
+  setPreference(sourceId: number, key: string, value: SettingValue): Promise<void>;
   /** Disables the package immediately and drops trust; keeps library data. */
   revoke(pkgRowId: number): Promise<void>;
   revokeAll(): Promise<void>;
@@ -473,7 +507,7 @@ type Surface = { [N in keyof Core]: readonly (keyof Core[N] & string)[] };
 /** Every method of every service. A compile-time check below fails if this list misses one. */
 export const CORE_API_SURFACE = {
   repos: ['list', 'preview', 'add', 'refresh', 'remove'],
-  sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
+  sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'preferences', 'setPreference', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
   browse: ['popular', 'latest', 'search', 'filters', 'globalSearch'],
   library: ['upsertFromSource', 'setInLibrary', 'list'],
   categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],

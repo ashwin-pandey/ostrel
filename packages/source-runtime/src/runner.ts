@@ -17,7 +17,10 @@ export interface RunnerOptions {
   maxWorkers?: number;
 }
 
-export interface CallRequest {
+/** A call into a JavaScript source package, run in a sandboxed worker. */
+export interface JsCallRequest {
+  /** Absent means JavaScript. */
+  kind?: 'js';
   code: string;
   /** Which sub-source to serve when the package's default export is a factory function (manifest `sources[].key`). */
   sourceKey?: string;
@@ -35,6 +38,25 @@ export interface CallRequest {
   signal?: AbortSignal;
 }
 
+/**
+ * A call into an Android extension on the on-device JVM (decision D8). The package is installed through `JvmPort`;
+ * `pkg` names it. Only a JVM runner serves this kind; `createRunner` (QuickJS) refuses it.
+ */
+export interface JvmCallRequest {
+  kind: 'jvm';
+  pkg: string;
+  /** The extension's own source id when the package holds several sources. */
+  sourceKey?: string;
+  method: string;
+  args: unknown[];
+  /** Overrides the runner's wall-clock budget for this call. */
+  budgetMs?: number;
+  /** Cancels the call; the JVM runner must also stop the work inside the JVM. */
+  signal?: AbortSignal;
+}
+
+export type CallRequest = JsCallRequest | JvmCallRequest;
+
 export interface Runner {
   call(req: CallRequest): Promise<unknown>;
   /** Terminates every worker and fails queued and in-flight calls. */
@@ -49,7 +71,7 @@ interface Slot {
 
 interface ActiveCall {
   id: number;
-  req: CallRequest;
+  req: JsCallRequest;
   controller: AbortController;
   timer: ReturnType<typeof setTimeout> | undefined;
   settle(result: { ok: true; value: unknown } | { ok: false; error: Error }): void;
@@ -83,7 +105,7 @@ export function createRunner(spawn: () => WorkerLike, opts: RunnerOptions = {}):
 
   const aborted = (): SandboxError => new SandboxError('the call was aborted', { fatal: true });
 
-  function start(req: CallRequest, resolve: (v: unknown) => void, reject: (e: Error) => void): void {
+  function start(req: JsCallRequest, resolve: (v: unknown) => void, reject: (e: Error) => void): void {
     if (req.signal?.aborted) {
       reject(aborted());
       drain();
@@ -210,6 +232,7 @@ export function createRunner(spawn: () => WorkerLike, opts: RunnerOptions = {}):
   return {
     call(req) {
       if (disposed) return Promise.reject(new SandboxError('runner is disposed'));
+      if (req.kind === 'jvm') return Promise.reject(new SandboxError('this runner only runs JavaScript sources; a jvm call needs the JVM runner', { fatal: true }));
       return new Promise((resolve, reject) => {
         const go = () => start(req, resolve, reject);
         if (busy.size < maxWorkers) return go();

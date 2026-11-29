@@ -38,6 +38,13 @@ export const SubSourceListSchema = z
 // ---------------------------------------------------------------------------
 
 const HttpsUrlSchema = z.string().max(2048).startsWith('https://');
+/** http or https only. For rows that come from APK extensions, which may list plain http addresses. Never use it for JS sources. */
+export const HttpOrHttpsUrlSchema = z.string().max(2048).regex(/^https?:\/\//, 'not an http or https address');
+
+/** What runs a source: sandboxed JavaScript, or an Android extension on the on-device JVM (decision D8). */
+export const SOURCE_BACKENDS = ['js', 'jvm'] as const;
+export type SourceBackend = (typeof SOURCE_BACKENDS)[number];
+export const SourceBackendSchema = z.enum(SOURCE_BACKENDS);
 const KeySchema = z.string().min(1).max(512);
 const ShortTextSchema = z.string().max(200);
 
@@ -130,11 +137,15 @@ export const FilterValuesSchema = z.record(
 );
 export type FilterValues = z.infer<typeof FilterValuesSchema>;
 
+const SummarySchema = z.string().max(500).optional();
+
 export const SettingDefSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('toggle'), key: DefKeySchema, label: LabelSchema, default: z.boolean().optional() }),
-  z.object({ type: z.literal('text'), key: DefKeySchema, label: LabelSchema, default: z.string().max(500).optional() }),
-  z.object({ type: z.literal('select'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.string().max(200).optional() }),
-  z.object({ type: z.literal('multi'), key: DefKeySchema, label: LabelSchema, options: OptionListSchema, default: z.array(z.string().max(200)).max(200).optional() }),
+  z.object({ type: z.literal('toggle'), key: DefKeySchema, label: LabelSchema, summary: SummarySchema, default: z.boolean().optional() }),
+  z.object({ type: z.literal('text'), key: DefKeySchema, label: LabelSchema, summary: SummarySchema, /** The value is a password or token: show it masked. */ secret: z.boolean().optional(), default: z.string().max(500).optional() }),
+  z.object({ type: z.literal('select'), key: DefKeySchema, label: LabelSchema, summary: SummarySchema, options: OptionListSchema, default: z.string().max(200).optional() }),
+  z.object({ type: z.literal('multi'), key: DefKeySchema, label: LabelSchema, summary: SummarySchema, options: OptionListSchema, default: z.array(z.string().max(200)).max(200).optional() }),
+  /** Layout only: a title above the settings that follow (an Android preference category). */
+  z.object({ type: z.literal('header'), label: LabelSchema }),
 ]);
 export type SettingDef = z.infer<typeof SettingDefSchema>;
 

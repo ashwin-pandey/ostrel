@@ -1,5 +1,5 @@
-import { NOTICE_TEXT, parseRepoIndex, type ContentWarning, type RepoIndex } from '@ostrel/shared';
-import type { RefreshResult, RepoPreview, RepoService } from '../core-api';
+import { NOTICE_TEXT, parseRepoIndex, type ContentWarning, type RepoIndex, type RepoKind } from '@ostrel/shared';
+import { NotImplementedError, type RefreshResult, type RepoPreview, type RepoService } from '../core-api';
 import type { RepoRow } from '../db/schema';
 import type { Repo } from '../model';
 import { fetchRepoResource } from '../net/repo-fetch';
@@ -46,7 +46,8 @@ export function createRepoManager(ports: Ports): RepoService {
   return {
     list: async () => (await db.query<RepoRow>('SELECT * FROM repo ORDER BY id')).map(toRepo),
 
-    async preview(input: string): Promise<RepoPreview> {
+    async preview(input: string, opts?: { kind?: RepoKind }): Promise<RepoPreview> {
+      if (opts?.kind === 'apk') throw new NotImplementedError('core.repos.preview (apk repository)');
       const url = parseStrictUrl(input);
       const fetched = await fetchIndex(url);
       previews.set(formatUrl(url), { at: clock.now().getTime(), fetched });
@@ -65,7 +66,8 @@ export function createRepoManager(ports: Ports): RepoService {
       };
     },
 
-    async add(input: string, ack: { understood: true }): Promise<Repo> {
+    async add(input: string, ack: { understood: true; understoodUnsandboxed?: true }, opts?: { kind?: RepoKind }): Promise<Repo> {
+      if (opts?.kind === 'apk') throw new NotImplementedError('core.repos.add (apk repository)');
       if ((ack as { understood?: unknown } | undefined)?.understood !== true) throw new ConsentRequiredError();
       const url = parseStrictUrl(input);
       const canonical = formatUrl(url);

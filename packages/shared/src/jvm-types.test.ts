@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import { ApkRepoEntrySchema, FilterDefSchema, HttpOrHttpsUrlSchema, SettingDefSchema, SOURCE_BACKENDS } from './index';
+
+describe('J1.4 shared schema additions', () => {
+  it('knows the two source backends', () => {
+    expect([...SOURCE_BACKENDS]).toEqual(['js', 'jvm']);
+  });
+
+  it('SettingDef gains header, an optional summary, and secret text', () => {
+    expect(SettingDefSchema.parse({ type: 'header', label: 'Images' }).type).toBe('header');
+    expect(SettingDefSchema.parse({ type: 'toggle', key: 'k', label: 'L', summary: 'Why this exists' })).toMatchObject({ summary: 'Why this exists' });
+    expect(SettingDefSchema.parse({ type: 'text', key: 'pw', label: 'Password', secret: true })).toMatchObject({ secret: true });
+    expect(SettingDefSchema.safeParse({ type: 'toggle', key: 'k', label: 'L', summary: 'x'.repeat(501) }).success).toBe(false);
+    expect(SettingDefSchema.parse({ type: 'toggle', key: 'k', label: 'L' })).toEqual({ type: 'toggle', key: 'k', label: 'L' }); // old shapes unchanged
+  });
+
+  it('FilterDef is unchanged: APK filter groups are flattened to header plus items by the JVM runner', () => {
+    expect(FilterDefSchema.parse({ type: 'header', label: 'Genres' }).type).toBe('header');
+    expect(FilterDefSchema.safeParse({ type: 'group', label: 'Genres', items: [] }).success).toBe(false);
+  });
+
+  it('HttpOrHttpsUrlSchema accepts http and https and nothing else', () => {
+    expect(HttpOrHttpsUrlSchema.safeParse('http://a.example.invalid/x').success).toBe(true);
+    expect(HttpOrHttpsUrlSchema.safeParse('https://a.example.invalid/x').success).toBe(true);
+    expect(HttpOrHttpsUrlSchema.safeParse('ftp://a.example.invalid/x').success).toBe(false);
+    expect(HttpOrHttpsUrlSchema.safeParse('javascript:alert(1)').success).toBe(false);
+  });
+
+  it('ApkRepoEntrySchema describes one APK row without domains or permissions', () => {
+    const row = { pkg: 'com.example.ext', name: 'Example', versionCode: 12, libVersion: 15, signerSha256: 'a'.repeat(64), apk: 'example-v1.5.12.apk', lang: 'en', contentWarning: 'mixed', sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'http://s.example.invalid/' }] };
+    expect(ApkRepoEntrySchema.parse(row)).toMatchObject({ pkg: 'com.example.ext', libVersion: 15 });
+    expect(ApkRepoEntrySchema.safeParse({ ...row, signerSha256: 'short' }).success).toBe(false);
+    expect(ApkRepoEntrySchema.safeParse({ ...row, apk: '../evil.apk' }).success).toBe(false);
+    expect(ApkRepoEntrySchema.safeParse({ ...row, apk: 'dir/x.apk' }).success).toBe(false);
+    expect(ApkRepoEntrySchema.safeParse({ ...row, versionCode: 0 }).success).toBe(false);
+    expect(ApkRepoEntrySchema.safeParse({ ...row, sources: [] }).success).toBe(false);
+  });
+});
