@@ -1,4 +1,4 @@
-import { ErrorScreen } from '@ostrel/ui';
+import { ErrorScreen, type BuildInfo } from '@ostrel/ui';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { buildDiagnostics } from './bootstrap';
 
@@ -8,7 +8,7 @@ type State<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status
  * Starts the app (`start` is `bootstrap()` on device) and shows what a person needs while it does: a short loading
  * state, then the app, or an error screen with Retry and a Copy diagnostics action when the database cannot open.
  */
-export function BootstrapGate<T>({ start, appVersion, osVersion, children }: { start: () => Promise<T>; appVersion: string; osVersion: string; children: (value: T) => ReactNode }) {
+export function BootstrapGate<T>({ start, appVersion, osVersion, buildInfo, children }: { start: () => Promise<T>; appVersion: string; osVersion: string; buildInfo?: BuildInfo; children: (value: T) => ReactNode }) {
   const [state, setState] = useState<State<T>>({ status: 'loading' });
   const [copied, setCopied] = useState(false);
 
@@ -25,7 +25,7 @@ export function BootstrapGate<T>({ start, appVersion, osVersion, children }: { s
 
   if (state.status === 'ready') return <>{children(state.value)}</>;
   if (state.status === 'loading') return <main className="error-screen" aria-busy="true"><p>Starting Ostrel…</p></main>;
-  const diagnostics = buildDiagnostics({ appVersion, osVersion, error: state.error });
+  const diagnostics = buildDiagnostics({ appVersion, osVersion, error: state.error, ...(buildInfo ? { buildInfo } : {}) });
   return (
     <>
       <ErrorScreen title="Ostrel could not start" detail="Your library is safe. Try again, and if it keeps happening copy the diagnostics for a report." onRetry={run} />

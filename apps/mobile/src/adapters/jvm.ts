@@ -19,6 +19,8 @@ export type NativeStatus = {
   launchId?: string;
   /** Why the last start failed: a short plain message, absent when it did not. */
   detail?: string;
+  /** The jar's own version, from its `ready`. */
+  serverVersion?: string;
 };
 
 export type JvmPluginLike = {
@@ -173,6 +175,9 @@ export type JvmRuntimeInfo = {
   footprintMb?: number;
   availableMb?: number;
   restartNeeded: boolean;
+  /** The native state name (stopped, running, ...), absent when the plugin could not be read. */
+  state?: string;
+  serverVersion?: string;
 };
 
 /** Reads the native status once. A missing plugin reads as "no runtime". Absent readings stay absent. */
@@ -187,6 +192,8 @@ export async function readJvmRuntimeInfo(plugin: JvmPluginLike = registerPlugin<
   if (n.heapMB !== undefined) info.heapSettingMb = n.heapMB;
   if (n.footprintMB !== undefined) info.footprintMb = n.footprintMB;
   if (n.availableMB !== undefined) info.availableMb = n.availableMB;
+  info.state = n.state;
+  if (typeof n.serverVersion === 'string' && /^[A-Za-z0-9._+-]{1,64}$/.test(n.serverVersion)) info.serverVersion = n.serverVersion;
   return info;
 }
 

@@ -13,17 +13,15 @@ import { Device } from './adapters/device';
 import { createExpiryReminder } from './adapters/reminder';
 import { createIosFiles, resolveRootUri } from './adapters/files';
 import { CONNECTIVITY_LOG_ARGUMENT, CONNECTIVITY_LOG_PATH, startConnectivityLog } from './devtools/connectivity-log';
-import { createIosPlatform } from './platform';
+import { createIosPlatform, osVersionFromUserAgent } from './platform';
 import { createWorkerFactory } from './worker/worker-factory';
 import { createRunner } from '@ostrel/source-runtime';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('missing #root element');
 
-/** "Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X)" -> "iOS 26.5". */
 function osVersion(): string {
-  const m = /OS (\d+)[_.](\d+)/.exec(navigator.userAgent);
-  return m ? `iOS ${m[1]}.${m[2]}` : 'iOS (unknown version)';
+  return osVersionFromUserAgent(navigator.userAgent);
 }
 
 if (import.meta.env.MODE === 'selftest') {
@@ -90,7 +88,7 @@ function start(root: HTMLElement, platform: ReturnType<typeof createIosPlatform>
   }, () => undefined);
   createRoot(root).render(
     <PlatformProvider platform={platform}>
-      <BootstrapGate start={startCore} appVersion={platform.appVersion} osVersion={osVersion()}>
+      <BootstrapGate start={startCore} appVersion={platform.appVersion} osVersion={osVersion()} buildInfo={platform.buildInfo}>
         {(core) => <App core={core} />}
       </BootstrapGate>
     </PlatformProvider>,

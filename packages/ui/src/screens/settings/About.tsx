@@ -1,8 +1,9 @@
+import { useEffect, useState } from 'react';
 import { Logo } from '../../brand/Logo';
 import { NOTICE_TEXT } from '@ostrel/shared';
 import { Lock, Mail, Scale } from 'lucide-react';
 import { ScreenBar } from '../../components/ScreenBar';
-import { usePlatform } from '../../platform/Platform';
+import { buildTimeLabel, commitLabel, formatBuildInfo, usePlatform, type DeviceInfo, type RuntimeInfo } from '../../platform/Platform';
 import { moreRoutes } from '../../routes';
 
 /**
@@ -10,7 +11,32 @@ import { moreRoutes } from '../../routes';
  * the privacy model and, when one is configured, the takedown contact. It never names or links any source.
  */
 export function About() {
-  const { appVersion, projectContact } = usePlatform();
+  const { appVersion, buildInfo, deviceInfo, runtimeInfo, projectContact } = usePlatform();
+  const [device, setDevice] = useState<DeviceInfo | null>(null);
+  const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  // Reading the phone must never break the screen: a failure just leaves those rows out.
+  useEffect(() => {
+    let live = true;
+    deviceInfo().then((d) => live && setDevice(d), () => undefined);
+    runtimeInfo().then((r) => live && setRuntime(r), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [deviceInfo, runtimeInfo]);
+  const row = (label: string, value: string) => (
+    <li className="kv" data-row={label} key={label}>
+      <span>{label}</span>
+      <span>{value}</span>
+    </li>
+  );
+  const copy = () => {
+    const text = formatBuildInfo({ buildInfo, device, runtime });
+    navigator.clipboard.writeText(text).then(
+      () => setCopyState('copied'),
+      () => setCopyState('failed'),
+    );
+  };
   return (
     <main className="screen">
       <ScreenBar title="About and legal" back={{ to: moreRoutes.root, label: 'More' }} />
@@ -19,6 +45,30 @@ export function About() {
         <h2>Ostrel</h2>
         <div className="about-head__sub">Version {appVersion}</div>
       </div>
+      <ul className="list" aria-label="Build information">
+        {row('Version', buildInfo.version)}
+        {row('Build', buildInfo.build)}
+        {row('Commit', commitLabel(buildInfo))}
+        {row('Built', buildTimeLabel(buildInfo))}
+        {row('Build type', buildInfo.buildType)}
+        {device ? row('iOS version', device.osVersion) : null}
+        {device ? row('Device', device.model) : null}
+      </ul>
+      {runtime ? (
+        <ul className="list" aria-label="Android extension runtime">
+          {row('Embedded', runtime.embedded ? 'Yes' : 'No')}
+          {runtime.embedded && runtime.heapLimitMb !== undefined ? row('Heap limit', `${Math.round(runtime.heapLimitMb)} MB`) : null}
+          {runtime.embedded && runtime.serverVersion ? row('Server version', runtime.serverVersion) : null}
+          {row('State', runtime.state)}
+        </ul>
+      ) : null}
+      <div className="toolbar" style={{ justifyContent: 'center' }}>
+        <button type="button" className="btn" onClick={copy}>
+          Copy build info
+        </button>
+      </div>
+      {copyState === 'copied' ? <p role="status" className="help" style={{ textAlign: 'center' }}>Copied</p> : null}
+      {copyState === 'failed' ? <p role="status" className="help" style={{ textAlign: 'center' }}>Could not copy. Select and copy the rows above instead.</p> : null}
       <div className="card">
         <h2>No sources included</h2>
         <p>This app has no affiliation with any content provider and hosts no content. You add sources yourself and are responsible for how you use them.</p>

@@ -12,6 +12,7 @@ public class SystemPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "keepAwake", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openUrl", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "deviceModel", returnType: CAPPluginReturnPromise),
     ]
 
     @objc func keepAwake(_ call: CAPPluginCall) {
@@ -20,6 +21,14 @@ public class SystemPlugin: CAPPlugin, CAPBridgedPlugin {
             UIApplication.shared.isIdleTimerDisabled = on
             call.resolve()
         }
+    }
+
+    /// The hardware identifier (for example `iPhone16,1`), the only device detail About shows. No name, no identifier of the person.
+    @objc func deviceModel(_ call: CAPPluginCall) {
+        var info = utsname()
+        uname(&info)
+        let model = withUnsafePointer(to: &info.machine) { $0.withMemoryRebound(to: CChar.self, capacity: Int(_SYS_NAMELEN)) { String(cString: $0) } }
+        call.resolve(["model": model])
     }
 
     @objc func openUrl(_ call: CAPPluginCall) {

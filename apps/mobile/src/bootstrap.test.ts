@@ -110,3 +110,17 @@ describe('buildDiagnostics', () => {
     expect(buildDiagnostics({ appVersion: '0.1.0', osVersion: 'iOS', error: 'plain string' })).toContain('plain string');
   });
 });
+
+describe('buildDiagnostics with the build information', () => {
+  const buildInfo = { version: '0.4.1', build: '337', commit: 'abcdef0123456789', dirty: false, builtAt: '2026-11-29T21:34:56.000Z', buildType: 'debug' as const };
+  it('starts with the same block About copies, then the error', () => {
+    const text = buildDiagnostics({ appVersion: '0.4.1', osVersion: 'iOS 26.5', buildInfo, error: new TypeError('no such table') });
+    expect(text.split('\n').slice(0, 4)).toEqual(['Ostrel 0.4.1 (337)', 'Commit abcdef0', 'Built 2026-11-29 21:34 UTC', 'Build type: debug']);
+    expect(text).toContain('Device: iOS 26.5');
+    expect(text).toContain('TypeError: no such table');
+  });
+  it('has no address or path', () => {
+    const text = buildDiagnostics({ appVersion: '0.4.1', osVersion: 'iOS 26.5', buildInfo, error: new Error('open /private/var/mobile/x failed at https://h.example.invalid/y') });
+    expect(text).not.toMatch(/https?:\/\/|\/private\//);
+  });
+});

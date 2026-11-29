@@ -1,4 +1,5 @@
-import type { Platform } from '@ostrel/ui';
+import type { BuildInfo, Platform } from '@ostrel/ui';
+import { readJvmRuntimeInfo, type JvmPluginLike } from './adapters/jvm';
 import { createFileUrl } from './adapters/files';
 import { createStableConnectivity } from './connectivity';
 import { createShare } from './adapters/share';
@@ -6,6 +7,13 @@ import { createInstallStatus } from './adapters/signing';
 import { createSystem } from './adapters/system';
 
 declare const __APP_VERSION__: string;
+declare const __BUILD_INFO__: BuildInfo;
+
+/** "Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X)" -> "iOS 26.5". */
+export function osVersionFromUserAgent(userAgent: string): string {
+  const m = /OS (\d+)[_.](\d+)/.exec(userAgent);
+  return m ? `iOS ${m[1]}.${m[2]}` : 'iOS (unknown version)';
+}
 
 /** The browser's own connectivity signal (raw: see createStableConnectivity). */
 function browserConnectivity(): Platform['connectivity'] {
@@ -29,12 +37,34 @@ function browserConnectivity(): Platform['connectivity'] {
  * (BackupPlugin), keep-awake and the system browser (SystemPlugin). `projectContact` stays null until the project
  * has a contact address to show.
  */
-export function createIosPlatform(opts: { rootUri: string; convert?: (uri: string) => string }): Platform {
+export function createIosPlatform(opts: {
+  rootUri: string;
+  convert?: (uri: string) => string;
+  /** Tests pass stand-ins for the native parts. */
+  system?: Pick<ReturnType<typeof createSystem>, 'deviceModel'>;
+  userAgent?: string;
+  jvmPlugin?: Pick<JvmPluginLike, 'status'>;
+}): Platform {
   const toUrl = createFileUrl(opts.rootUri, opts.convert);
   const share = createShare();
   const system = createSystem();
   return {
     appVersion: __APP_VERSION__,
+    buildInfo: __BUILD_INFO__,
+    async deviceInfo() {
+      const model = await (opts.system ?? system).deviceModel().catch(() => 'unknown');
+      return { osVersion: osVersionFromUserAgent(opts.userAgent ?? navigator.userAgent), model };
+    },
+    async runtimeInfo() {
+      const info = await readJvmRuntimeInfo(opts.jvmPlugin as JvmPluginLike | undefined);
+      if (!info.runtimeEmbedded) return { embedded: false, state: 'unavailable' };
+      return {
+        embedded: true,
+        state: info.state ?? 'unknown',
+        ...(info.heapSettingMb === undefined ? {} : { heapLimitMb: info.heapSettingMb }),
+        ...(info.serverVersion === undefined ? {} : { serverVersion: info.serverVersion }),
+      };
+    },
     projectContact: null,
     installStatus: createInstallStatus(),
     shareFile: share.shareFile,

@@ -17,7 +17,7 @@ const ROWS: { to: string; label: string; detail: string; Icon: LucideIcon }[] = 
 
 /** The More tab (mock 27), minimal for Phase 2: nothing here is an orphan and there is no signing entry. */
 export function More() {
-  const { appVersion } = usePlatform();
+  const { appVersion, buildInfo } = usePlatform();
   const hideNsfw = useHideNsfw();
   return (
     <main className="screen">
@@ -25,7 +25,7 @@ export function More() {
         <Logo size={44} />
         <div>
           <h1 className="app-head__name">Ostrel</h1>
-          <div className="app-head__sub">Version {appVersion} · all data stays on this device</div>
+          <div className="app-head__sub">Version {appVersion} ({buildInfo.build}) · all data stays on this device</div>
         </div>
       </div>
       <ul className="list">
