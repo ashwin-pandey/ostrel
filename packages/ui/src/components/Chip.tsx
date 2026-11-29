@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { ContentType, ContentWarning } from '@ostrel/shared';
 
-export type ChipTone = 'leaf' | 'sun' | 'rust' | 'blue' | 'grid' | 'ink';
+export type ChipTone = 'leaf' | 'sun' | 'rust' | 'brand' | 'grid' | 'ink';
 
 export function Chip({ tone = 'ink', children }: { tone?: ChipTone; children: ReactNode }) {
   return <span className={`chip chip--${tone}`}>{children}</span>;
@@ -21,5 +21,5 @@ export function ContentWarningChip({ warning }: { warning: ContentWarning }) {
 /** Manga is the default and needs no label; anything else is named so it is never a surprise. */
 export function ContentTypeChip({ type }: { type: ContentType }) {
   if (type === 'manga') return null;
-  return <Chip tone="blue">{type === 'novel' ? 'Novel' : 'Anime'}</Chip>;
+  return <Chip tone="brand">{type === 'novel' ? 'Novel' : 'Anime'}</Chip>;
 }

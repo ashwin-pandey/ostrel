@@ -25,11 +25,11 @@ import { resumeTarget, useChapterActions, useManga, useRefreshManga, useSetInLib
 const STATUS: Record<Manga['status'], { label: string; tone: ChipTone }> = {
   unknown: { label: 'Unknown', tone: 'ink' },
   ongoing: { label: 'Ongoing', tone: 'leaf' },
-  completed: { label: 'Completed', tone: 'blue' },
+  completed: { label: 'Completed', tone: 'brand' },
   hiatus: { label: 'On hiatus', tone: 'sun' },
   cancelled: { label: 'Cancelled', tone: 'rust' },
   licensed: { label: 'Licensed', tone: 'sun' },
-  publishingFinished: { label: 'Publishing finished', tone: 'blue' },
+  publishingFinished: { label: 'Publishing finished', tone: 'brand' },
 };
 
 const DESCRIPTION_CLAMP = 180;
@@ -121,7 +121,7 @@ export function MangaDetail() {
     });
 
   return (
-    <main className="screen detail">
+    <main className={`screen detail${!selected && target ? ' detail--cta' : ''}`}>
       {selected ? (
         <ScreenBar
           title={`${selected.size} selected`}
@@ -155,7 +155,7 @@ export function MangaDetail() {
               {people ? <div className="detail__people">{people}</div> : null}
               <div className="chips">
                 <Chip tone={status.tone}>{status.label}</Chip>
-                {source ? <Chip tone="blue">{`${source.name} · ${languageTag(source.lang)}`}</Chip> : null}
+                {source ? <Chip tone="brand">{`${source.name} · ${languageTag(source.lang)}`}</Chip> : null}
               </div>
             </div>
           </div>

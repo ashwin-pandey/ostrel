@@ -1,6 +1,7 @@
 /* ---------- Series detail, chapters, history ---------- */
 .detail__head {
   display: flex;
+  align-items: flex-start;
   gap: 14px;
   padding: 4px 16px 12px;
 }
@@ -38,9 +39,11 @@
   margin: 4px 0 8px;
 }
 .detail__actions {
-  display: flex;
-  justify-content: space-around;
-  padding: 2px 8px 12px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  justify-items: center;
+  padding: 2px 16px 12px;
 }
 .detail__act {
   display: flex;
@@ -58,7 +61,7 @@
   cursor: pointer;
 }
 .detail__act--on {
-  color: var(--blue-600);
+  color: var(--brand-text);
 }
 .detail__act:disabled {
   opacity: 0.5;
@@ -67,7 +70,7 @@
 .detail__act:focus-visible,
 .link-btn:focus-visible,
 .crow__main:focus-visible {
-  outline: 2px solid var(--blue-500);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .detail__status {
@@ -93,7 +96,7 @@
   border: 0;
   padding: 0 0 0 6px;
   font: inherit;
-  color: var(--blue-600);
+  color: var(--brand-text);
   cursor: pointer;
 }
 .detail__genres {
@@ -109,7 +112,7 @@
   align-items: center;
 }
 .detail__count .icon-btn {
-  color: var(--blue-600);
+  color: var(--brand-text);
   min-height: 36px;
 }
 
@@ -173,20 +176,20 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  color: var(--blue-600);
+  color: var(--brand-text);
 }
 .crow--read .crow__text,
 .crow--read .crow__marks {
   opacity: 0.5;
 }
 .crow--sel {
-  background: var(--blue-50);
+  background: var(--brand-tint);
 }
 .crow__check input {
   width: 22px;
   height: 22px;
   flex: none;
-  accent-color: var(--blue-600);
+  accent-color: var(--brand-fill);
 }
 
 .actbar {
@@ -228,14 +231,20 @@
   outline-offset: 2px;
   border-radius: 10px;
 }
+/* Pinned above the floating tab bar whatever the length of the page (sticky would leave it under a short chapter list). */
 .sticky-cta {
-  position: sticky;
+  position: fixed;
+  left: 16px;
+  right: 16px;
   bottom: calc(var(--tabbar-bottom) + 66px + 12px);
   display: flex;
-  margin: 12px 16px 0;
   justify-content: center;
   gap: 8px;
   z-index: 30;
+}
+/* Room for the pinned button under the last chapter. */
+.detail--cta {
+  padding-bottom: calc(var(--tabbar-bottom) + 66px + 12px + 48px + 12px);
 }
 
 .pick-list {
@@ -253,7 +262,7 @@
 .pick-row input {
   width: 22px;
   height: 22px;
-  accent-color: var(--blue-600);
+  accent-color: var(--brand-fill);
 }
 .history-list .crow .cv {
   box-shadow: none;

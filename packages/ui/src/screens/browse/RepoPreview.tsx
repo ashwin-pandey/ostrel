@@ -22,7 +22,7 @@ export function RepoPreview({ preview, adding, error, onAdd, onBack }: RepoPrevi
         <h2>{preview.name}</h2>
         <div className="mono">{preview.host}</div>
         <div className="chips">
-          <Chip tone="blue">{preview.sourceCount === 1 ? '1 source' : `${preview.sourceCount} sources`}</Chip>
+          <Chip tone="brand">{preview.sourceCount === 1 ? '1 source' : `${preview.sourceCount} sources`}</Chip>
           {mixed > 0 ? <Chip tone="sun">{`${mixed} mixed`}</Chip> : null}
           {nsfw > 0 ? <Chip tone="rust">{`${nsfw} NSFW`}</Chip> : null}
         </div>
