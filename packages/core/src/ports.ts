@@ -57,8 +57,9 @@ export interface SecretPort {
 
 // ---- http -----------------------------------------------------------------------------------------------------
 
-/** A URL already parsed and checked by core; the adapter rebuilds the request URL from these parts. */
-export type HttpUrl = { scheme: 'https'; host: string; port: number; pathAndQuery: string };
+/** A URL already parsed and checked by core; the adapter rebuilds the request URL from these parts. `http` (port 80) is
+ * only produced for Android extensions under the public policy (decision D8); an adapter that does not support it must refuse it. */
+export type HttpUrl = { scheme: 'https' | 'http'; host: string; port: number; pathAndQuery: string };
 
 export type HttpRequest = {
   url: HttpUrl;
@@ -107,6 +108,8 @@ export type JvmCall = {
   pkg: string;
   /** The extension's own source id when the package holds several sources. */
   sourceKey?: string;
+  /** Identifies this call; the JVM puts it on every network request it makes for the call, so core can count them against the call's budget. */
+  callId?: string;
   method: string;
   args: unknown[];
   /** The adapter stops the work inside the JVM when this elapses (a stuck JVM thread cannot be killed like a worker). */
@@ -114,12 +117,18 @@ export type JvmCall = {
 };
 
 /** A request the JVM wants made. Core answers it through the gateway; the JVM never opens its own connection. */
-export type JvmNetRequest = { sourceKey?: string; pkg: string; method: string; url: string; headers: Record<string, string>; body?: Uint8Array };
+export type JvmNetRequest = { callId?: string; sourceKey?: string; pkg: string; method: string; url: string; headers: Record<string, string>; body?: Uint8Array };
 export type JvmNetResponse = { status: number; headers: Record<string, string[]>; body?: Uint8Array; /** App-relative path holding the body (large bodies, images). */ bodyPath?: string };
 export type JvmNetHandler = (req: JvmNetRequest, opts: { signal: AbortSignal }) => Promise<JvmNetResponse>;
 
-/** Events from the extension WebView bridge (anti-bot pages). The shape grows with the WebView work (J7). */
-export type JvmWebViewEvent = { kind: string; data?: unknown };
+export type JvmCookie = { name: string; value: string; domain: string; path: string; secure: boolean; httpOnly?: boolean; /** Milliseconds since the epoch, or null for a session cookie. */ expires: number | null };
+
+/**
+ * Events from the extension WebView bridge (anti-bot pages). `solved` carries the cookies the user's solved challenge
+ * produced (already filtered by the host's policy); core stores them in that source's jar. The listener may return a
+ * promise: the host waits for it before it tells the JVM to retry, so the retry already carries the cookies.
+ */
+export type JvmWebViewEvent = { kind: 'solved'; pkg: string; sourceKey?: string; url: string; cookies: JvmCookie[] } | { kind: string; pkg?: string; sourceKey?: string; url?: string; data?: unknown };
 
 /**
  * The on-device JVM that runs Android extensions. The channel to it (address, port, token) is private to the adapter:
@@ -142,7 +151,7 @@ export interface JvmPort {
   /** Core installs the handler that answers the JVM's network requests; `null` removes it. */
   setNetworkHandler(handler: JvmNetHandler | null): void;
   /** Returns a function that removes the listener. */
-  onWebViewEvent(listener: (event: JvmWebViewEvent) => void): () => void;
+  onWebViewEvent(listener: (event: JvmWebViewEvent) => void | Promise<void>): () => void;
 }
 
 export type Ports = {

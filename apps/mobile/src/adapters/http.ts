@@ -74,6 +74,8 @@ export function createIosHttp(opts: IosHttpOptions = {}): HttpPort {
     async request(req: HttpRequest, o?: { signal?: AbortSignal }) {
       const signal = o?.signal;
       if (signal?.aborted) throw abortError();
+      // Plain http (port 80) exists only for Android extensions under the gateway's public policy; the native plugin does not do it yet, so refuse.
+      if (req.url.scheme !== 'https') throw new Error('plain http is not supported on this device yet');
       const id = newId();
       const call = net.request({
         id,

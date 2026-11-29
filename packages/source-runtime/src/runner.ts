@@ -45,6 +45,8 @@ export interface JsCallRequest {
 export interface JvmCallRequest {
   kind: 'jvm';
   pkg: string;
+  /** Identifies the call for network accounting (see JvmCall.callId). */
+  callId?: string;
   /** The extension's own source id when the package holds several sources. */
   sourceKey?: string;
   method: string;
