@@ -27,11 +27,11 @@ describe('J1.4 shared schema additions', () => {
   });
 
   it('ApkRepoEntrySchema describes one APK row without domains or permissions', () => {
-    const row = { pkg: 'com.example.ext', name: 'Example', versionCode: 12, libVersion: 15, signerSha256: 'a'.repeat(64), apk: 'example-v1.5.12.apk', lang: 'en', contentWarning: 'mixed', sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'http://s.example.invalid/' }] };
+    const row = { pkg: 'com.example.ext', name: 'Example', versionCode: 12, libVersion: 15, signerSha256: 'a'.repeat(64), versionName: '1.5.12', apkUrl: 'https://r.example.invalid/apk/example-v1.5.12.apk', lang: 'en', contentWarning: 'mixed', sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'http://s.example.invalid/' }] };
     expect(ApkRepoEntrySchema.parse(row)).toMatchObject({ pkg: 'com.example.ext', libVersion: 15 });
     expect(ApkRepoEntrySchema.safeParse({ ...row, signerSha256: 'short' }).success).toBe(false);
-    expect(ApkRepoEntrySchema.safeParse({ ...row, apk: '../evil.apk' }).success).toBe(false);
-    expect(ApkRepoEntrySchema.safeParse({ ...row, apk: 'dir/x.apk' }).success).toBe(false);
+    expect(ApkRepoEntrySchema.safeParse({ ...row, apkUrl: 'http://r.example.invalid/a.apk' }).success).toBe(false);
+    expect(ApkRepoEntrySchema.safeParse({ ...row, apkUrl: 'file:///a.apk' }).success).toBe(false);
     expect(ApkRepoEntrySchema.safeParse({ ...row, versionCode: 0 }).success).toBe(false);
     expect(ApkRepoEntrySchema.safeParse({ ...row, sources: [] }).success).toBe(false);
   });
