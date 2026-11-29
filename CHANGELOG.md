@@ -12,6 +12,15 @@ set by `scripts/ios-install.sh`.
 
 
 
+
+## 0.4.1 (2026-11-29) - first phone fixes for Android extensions
+
+- iOS: Android extension repositories accept the usual address spellings (the branch directory, `repo.json`, `index.json`, `index.min.json`), and failures to add a repository or to install read as a plain message instead of "Something went wrong".
+- iOS: Android extensions can start on the phone: the Java runtime is now wired into the app, starts on demand for installs and source calls, uses folders without spaces in their names, and says why when it cannot start.
+- iOS: images for Android extensions can come through the extension itself (so extensions that rearrange images work), and large network answers are handed over as files.
+- iOS: the page no longer zooms in when a text field is focused (fields are 16 px), text-size inflation is off, and the filter sheet no longer shows a scroll bar.
+- iOS: strict mode for Android extensions, per-extension approved hosts, a list of contacted hosts and a memory limit for the Java runtime (the settings screen for these comes next).
+
 ## 0.4.0 (2026-11-29) - Android extensions
 
 - iOS: Android extension packages can be added as a second kind of source, next to the JavaScript sources. Add an "Android extensions" repository, review the signer, APK hash and permissions on the install sheet, and install a package (all of the sources it contains come with it).
