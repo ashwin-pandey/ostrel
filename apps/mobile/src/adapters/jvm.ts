@@ -17,6 +17,8 @@ export type NativeStatus = {
   restartNeeded?: boolean;
   /** Changes with every launch of the VM. */
   launchId?: string;
+  /** Why the last start failed: a short plain message, absent when it did not. */
+  detail?: string;
 };
 
 export type JvmPluginLike = {
@@ -143,8 +145,10 @@ function abortError(): Error {
 
 function mapState(native: NativeStatus): JvmStatus {
   if (native.runtimeEmbedded === false) return { state: 'unavailable', detail: 'This build has no extension runtime.' };
+  const reason = typeof native.detail === 'string' && native.detail.length > 0 ? native.detail.slice(0, 240) : undefined;
   switch (native.state) {
     case 'stopped':
+      return reason ? { state: 'error', detail: reason } : { state: 'stopped' };
     case 'stopping':
       return { state: 'stopped' };
     case 'starting':
@@ -156,7 +160,7 @@ function mapState(native: NativeStatus): JvmStatus {
         ...(typeof native.launchId === 'string' && native.launchId.length > 0 ? { launchId: native.launchId } : {}),
       };
     case 'needsRelaunch':
-      return { state: 'error', detail: 'Restart the app to run these sources again.' };
+      return { state: 'error', detail: reason ?? 'Restart the app to run these sources again.' };
     default:
       return { state: 'error', detail: 'The extension runtime reported an unknown state.' };
   }

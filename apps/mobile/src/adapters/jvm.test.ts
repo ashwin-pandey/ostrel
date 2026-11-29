@@ -67,6 +67,19 @@ describe('createIosJvm status', () => {
     expect((await createIosJvm(plugin({ status: async () => ({ state: 'running' }) }).p).status()).launchId).toBeUndefined();
   });
 
+  it('shows why the last start failed: a stopped runtime with a reason reads as error and carries the reason', async () => {
+    const reason = 'The Java VM could not be created: JNI_CreateJavaVM failed (-1)';
+    expect(await createIosJvm(plugin({ status: async () => ({ state: 'stopped', detail: reason }) }).p).status()).toEqual({ state: 'error', detail: reason });
+    expect(await createIosJvm(plugin({ status: async () => ({ state: 'needsRelaunch', detail: reason }) }).p).status()).toEqual({ state: 'error', detail: reason });
+    expect((await createIosJvm(plugin({ status: async () => ({ state: 'needsRelaunch' }) }).p).status()).detail).toMatch(/restart/i);
+  });
+
+  it('a failed start keeps the native reason on the error instead of a bare "jvm stopped"', async () => {
+    const reason = 'The extension server did not become ready in time.';
+    const { p } = plugin({ status: async () => ({ state: 'stopped' }), start: async () => { throw Object.assign(new Error(reason), { code: 'START_FAILED' }); } } as never);
+    await expect(createIosJvm(p).inspectApk({ path: 'a.apk' })).rejects.toMatchObject({ code: 'START_FAILED', message: reason });
+  });
+
   it('an unknown native state reads as error, never as running', async () => {
     expect((await createIosJvm(plugin({ status: async () => ({ state: 'weird' }) }).p).status()).state).toBe('error');
   });
