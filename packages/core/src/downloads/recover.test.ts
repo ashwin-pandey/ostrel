@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { setupDownloads as setup } from '../testing/download-harness';
 import { hangOn } from '../testing/fault';
 import { recoverDownloads } from './recover';
+import { REASON } from './reasons';
 
 const online = { online: true, unmetered: true };
 
@@ -113,7 +114,7 @@ describe('recoverDownloads', () => {
     await t.ports.files.remove(`downloads/1/${c1}/0002.png`);
     const r = await recoverDownloads({ db: t.db, files: t.ports.files });
     expect(r.fixedRows).toBe(1);
-    expect(await t.row(c1)).toMatchObject({ state: 'failed', error: 'MISSING_FILES' });
+    expect(await t.row(c1)).toMatchObject({ state: 'failed', error: REASON.FILES_MISSING });
     expect(await t.downloaded(c1)).toBe(0);
   });
 

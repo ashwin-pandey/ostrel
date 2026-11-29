@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { REASON } from '../downloads/reasons';
 import { classifyError } from '../library/connectivity';
 import { SourceDisabledError } from '../sources/errors';
 import { setupDownloads } from '../testing/download-harness';
@@ -55,7 +56,7 @@ describe('ChapterService.pageRefs', () => {
     const refs = await t.chapters.pageRefs(c);
     expect(refs.map((r) => r.kind)).toEqual(['remote', 'remote', 'remote']);
     expect(t.calls.invoke).toBe(1);
-    expect(await t.row(c)).toMatchObject({ state: 'failed', error: 'MISSING_FILES' });
+    expect(await t.row(c)).toMatchObject({ state: 'failed', error: REASON.FILES_MISSING });
     expect(await t.downloaded(c)).toBe(0);
   });
 

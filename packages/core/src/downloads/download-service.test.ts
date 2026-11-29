@@ -3,6 +3,7 @@ import { HttpTimeoutError } from '../ports';
 import { SourceDisabledError } from '../sources/errors';
 import { setupDownloads as setup } from '../testing/download-harness';
 import { failOn } from '../testing/fault';
+import { badPageReason, REASON } from './reasons';
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG = [0xff, 0xd8, 0xff, 0xe0];
@@ -163,7 +164,7 @@ describe('fetching pages', () => {
     t.setAnswer((_c, idx) => (idx === 2 ? { body: new TextEncoder().encode('<!DOCTYPE html><html>blocked</html>') } : {}));
     await t.svc.enqueue([c1]);
     await t.until(t.isFailed(c1));
-    expect(await t.row(c1)).toMatchObject({ state: 'failed', error: 'bad page 2', attempts: 0 });
+    expect(await t.row(c1)).toMatchObject({ state: 'failed', error: badPageReason(2), attempts: 0 });
     expect((await t.dirFiles(c1)).filter((f) => f.endsWith('.partial'))).toEqual([]);
     expect(await t.downloaded(c1)).toBe(0);
   });
@@ -174,7 +175,7 @@ describe('fetching pages', () => {
     t.setAnswer((_c, idx) => (idx === 1 ? { body: bytes(PNG, 1001) } : {}));
     await t.svc.enqueue([c1]);
     await t.until(t.isFailed(c1));
-    expect((await t.row(c1))?.error).toBe('bad page 1');
+    expect((await t.row(c1))?.error).toBe(badPageReason(1));
   });
 
   it('a non-https page url is rejected and nothing is requested', async () => {
@@ -203,7 +204,7 @@ describe('fetching pages', () => {
     t.pagesOf.set(c1, []);
     await t.svc.enqueue([c1]);
     await t.until(t.isFailed(c1));
-    expect((await t.row(c1))?.error).toBe('no pages');
+    expect((await t.row(c1))?.error).toBe(REASON.NO_PAGES);
   });
 });
 
@@ -254,7 +255,7 @@ describe('retries', () => {
       await t.until(() => calls() === expected);
     }
     await t.until(t.isFailed(c1));
-    expect(await t.row(c1)).toMatchObject({ state: 'failed', error: 'timeout', attempts: 3 });
+    expect(await t.row(c1)).toMatchObject({ state: 'failed', error: REASON.TIMEOUT, attempts: 3 });
     await t.clock.advance(60_000);
     await t.settle();
     expect(calls()).toBe(4);
@@ -307,7 +308,7 @@ describe('retries', () => {
     await t.db.exec('UPDATE source_pkg SET enabled = 0 WHERE id = 1');
     t.svc.resume();
     await t.until(t.isFailed(c1));
-    expect(await t.row(c1)).toMatchObject({ error: 'source disabled', attempts: 0 });
+    expect(await t.row(c1)).toMatchObject({ error: REASON.SOURCE_DISABLED, attempts: 0 });
     expect(t.callCount.has(`${c1}/1`)).toBe(false);
     await t.until(t.isDone(c2), 100);
   });
@@ -318,7 +319,7 @@ describe('retries', () => {
     t.pageErrors.set(c1, new SourceDisabledError());
     await t.svc.enqueue([c1]);
     await t.until(t.isFailed(c1));
-    expect(await t.row(c1)).toMatchObject({ error: 'source disabled', attempts: 0 });
+    expect(await t.row(c1)).toMatchObject({ error: REASON.SOURCE_DISABLED, attempts: 0 });
   });
 });
 
