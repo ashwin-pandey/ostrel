@@ -34,6 +34,16 @@
 		B2C3D4E5F60718293A4B0551 /* SafeValues.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0511 /* SafeValues.swift */; };
 		B2C3D4E5F60718293A4B0544 /* NotificationsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0504 /* NotificationsPlugin.swift */; };
 		B2C3D4E5F60718293A4B0552 /* ReminderRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0512 /* ReminderRequest.swift */; };
+		B2C3D4E5F60718293A4B0602 /* JvmBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0601 /* JvmBridge.swift */; };
+		B2C3D4E5F60718293A4B0604 /* FrameEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0603 /* FrameEnvelope.swift */; };
+		B2C3D4E5F60718293A4B0606 /* HostFrameHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0605 /* HostFrameHandler.swift */; };
+		B2C3D4E5F60718293A4B0608 /* JvmLaunchOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0607 /* JvmLaunchOptions.swift */; };
+		B2C3D4E5F60718293A4B060A /* JvmLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0609 /* JvmLifecycle.swift */; };
+		B2C3D4E5F60718293A4B060C /* LaunchToken.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B060B /* LaunchToken.swift */; };
+		B2C3D4E5F60718293A4B060E /* LoopbackUpgradeValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B060D /* LoopbackUpgradeValidator.swift */; };
+		B2C3D4E5F60718293A4B0610 /* JvmServerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B060F /* JvmServerPlugin.swift */; };
+		B2C3D4E5F60718293A4B0612 /* JvmHostShim.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0611 /* JvmHostShim.swift */; };
+		B2C3D4E5F60718293A4B0614 /* OstrelJvmShim.m in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0613 /* OstrelJvmShim.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -67,6 +77,18 @@
 		B2C3D4E5F60718293A4B0511 /* SafeValues.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SafeValues.swift; path = ../NetCore/Sources/PlatformCore/SafeValues.swift; sourceTree = SOURCE_ROOT; };
 		B2C3D4E5F60718293A4B0504 /* NotificationsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationsPlugin.swift; sourceTree = "<group>"; };
 		B2C3D4E5F60718293A4B0512 /* ReminderRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReminderRequest.swift; path = ../NetCore/Sources/PlatformCore/ReminderRequest.swift; sourceTree = SOURCE_ROOT; };
+		B2C3D4E5F60718293A4B0601 /* JvmBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = JvmBridge.swift; path = ../NetCore/Sources/JvmCore/JvmBridge.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0603 /* FrameEnvelope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FrameEnvelope.swift; path = ../NetCore/Sources/JvmCore/FrameEnvelope.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0605 /* HostFrameHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HostFrameHandler.swift; path = ../NetCore/Sources/JvmCore/HostFrameHandler.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0607 /* JvmLaunchOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = JvmLaunchOptions.swift; path = ../NetCore/Sources/JvmCore/JvmLaunchOptions.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0609 /* JvmLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = JvmLifecycle.swift; path = ../NetCore/Sources/JvmCore/JvmLifecycle.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B060B /* LaunchToken.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LaunchToken.swift; path = ../NetCore/Sources/JvmCore/LaunchToken.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B060D /* LoopbackUpgradeValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LoopbackUpgradeValidator.swift; path = ../NetCore/Sources/JvmCore/LoopbackUpgradeValidator.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B060F /* JvmServerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JvmServerPlugin.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0611 /* JvmHostShim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JvmHostShim.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0613 /* OstrelJvmShim.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = OstrelJvmShim.m; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0615 /* OstrelJvmShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OstrelJvmShim.h; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0616 /* OstrelJvm-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OstrelJvm-Bridging-Header.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -87,6 +109,7 @@
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
 				B2C3D4E5F60718293A4B0420 /* NetCore */,
+				B2C3D4E5F60718293A4B0617 /* JvmCore */,
 				B2C3D4E5F60718293A4B0520 /* PlatformCore */,
 				504EC3051FED79650016851F /* Products */,
 			);
@@ -112,6 +135,11 @@
 				B2C3D4E5F60718293A4B0502 /* BackupPlugin.swift */,
 				B2C3D4E5F60718293A4B0501 /* SigningPlugin.swift */,
 				B2C3D4E5F60718293A4B0401 /* NetPlugin.swift */,
+				B2C3D4E5F60718293A4B060F /* JvmServerPlugin.swift */,
+				B2C3D4E5F60718293A4B0611 /* JvmHostShim.swift */,
+				B2C3D4E5F60718293A4B0613 /* OstrelJvmShim.m */,
+				B2C3D4E5F60718293A4B0615 /* OstrelJvmShim.h */,
+				B2C3D4E5F60718293A4B0616 /* OstrelJvm-Bridging-Header.h */,
 				B2C3D4E5F60718293A4B0440 /* Info-Debug.plist */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -139,6 +167,20 @@
 			name = NetCore;
 			sourceTree = "<group>";
 		};
+		B2C3D4E5F60718293A4B0617 /* JvmCore */ = {
+			isa = PBXGroup;
+			children = (
+				B2C3D4E5F60718293A4B0601 /* JvmBridge.swift */,
+				B2C3D4E5F60718293A4B0603 /* FrameEnvelope.swift */,
+				B2C3D4E5F60718293A4B0605 /* HostFrameHandler.swift */,
+				B2C3D4E5F60718293A4B0607 /* JvmLaunchOptions.swift */,
+				B2C3D4E5F60718293A4B0609 /* JvmLifecycle.swift */,
+				B2C3D4E5F60718293A4B060B /* LaunchToken.swift */,
+				B2C3D4E5F60718293A4B060D /* LoopbackUpgradeValidator.swift */,
+			);
+			name = JvmCore;
+			sourceTree = "<group>";
+		};
 		B2C3D4E5F60718293A4B0520 /* PlatformCore */ = {
 			isa = PBXGroup;
 			children = (
@@ -159,6 +201,7 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				B2C3D4E5F60718293A4B0618 /* Embed JVM runtime */,
 			);
 			buildRules = (
 			);
@@ -225,6 +268,23 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		B2C3D4E5F60718293A4B0618 /* Embed JVM runtime */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed JVM runtime";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nif [ -z \"$OSTREL_JVM_RUNTIME_FRAMEWORK\" ]; then\n  echo \"note: OSTREL_JVM_RUNTIME_FRAMEWORK not set; JVM sources will be unavailable in this build\"\n  exit 0\nfi\nFW=\"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH\"\nRES=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nmkdir -p \"$FW\"\nrsync -a --delete \"$OSTREL_JVM_RUNTIME_FRAMEWORK/\" \"$FW/OpenJDKRuntime.framework/\"\nif [ -n \"$EXPANDED_CODE_SIGN_IDENTITY\" ]; then\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --preserve-metadata=identifier,entitlements \"$FW/OpenJDKRuntime.framework\"\nfi\n[ -n \"$OSTREL_JVM_SERVER_JAR\" ] && cp \"$OSTREL_JVM_SERVER_JAR\" \"$RES/server.jar\"\n[ -n \"$OSTREL_JVM_LOGGING_SHIM_JAR\" ] && cp \"$OSTREL_JVM_LOGGING_SHIM_JAR\" \"$RES/java-logging-shim.jar\"\nexit 0\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		504EC3001FED79650016851F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -250,6 +310,16 @@
 				B2C3D4E5F60718293A4B0434 /* SystemResolver.swift in Sources */,
 				B2C3D4E5F60718293A4B0435 /* URLSessionTransport.swift in Sources */,
 				B2C3D4E5F60718293A4B0402 /* NetPlugin.swift in Sources */,
+				B2C3D4E5F60718293A4B0602 /* JvmBridge.swift in Sources */,
+				B2C3D4E5F60718293A4B0604 /* FrameEnvelope.swift in Sources */,
+				B2C3D4E5F60718293A4B0606 /* HostFrameHandler.swift in Sources */,
+				B2C3D4E5F60718293A4B0608 /* JvmLaunchOptions.swift in Sources */,
+				B2C3D4E5F60718293A4B060A /* JvmLifecycle.swift in Sources */,
+				B2C3D4E5F60718293A4B060C /* LaunchToken.swift in Sources */,
+				B2C3D4E5F60718293A4B060E /* LoopbackUpgradeValidator.swift in Sources */,
+				B2C3D4E5F60718293A4B0610 /* JvmServerPlugin.swift in Sources */,
+				B2C3D4E5F60718293A4B0612 /* JvmHostShim.swift in Sources */,
+				B2C3D4E5F60718293A4B0614 /* OstrelJvmShim.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -399,6 +469,12 @@
 				);
 				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
+				SWIFT_OBJC_BRIDGING_HEADER = "App/OstrelJvm-Bridging-Header.h";
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(OSTREL_JVM_JNI_INCLUDE)",
+				);
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.local.ostrel.x7q4m2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -420,6 +496,12 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
+				SWIFT_OBJC_BRIDGING_HEADER = "App/OstrelJvm-Bridging-Header.h";
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(OSTREL_JVM_JNI_INCLUDE)",
+				);
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.local.ostrel.x7q4m2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";

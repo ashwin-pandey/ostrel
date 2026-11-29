@@ -57,7 +57,7 @@ public final class HostFrameHandler {
     }
 
     @discardableResult
-    public func call(pkg: String, method: String, args: [String: Any], timeoutMs: Int,
+    public func call(pkg: String, sourceKey: String? = nil, method: String, args: [Any], timeoutMs: Int,
                      completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
         guard isReady else { completion(.failure(RpcError(code: "internal", message: "jar not ready"))); return nil }
         guard timeoutMs > 0, timeoutMs <= Self.maxTimeoutMs else {
@@ -66,7 +66,9 @@ public final class HostFrameHandler {
         nextId += 1
         let id = "c\(nextId)"
         pending[id] = completion
-        emit(["v": 1, "t": "rpc.call", "id": id, "pkg": pkg, "method": method, "args": args, "timeoutMs": timeoutMs])
+        var frame: [String: Any] = ["v": 1, "t": "rpc.call", "id": id, "pkg": pkg, "method": method, "args": args, "timeoutMs": timeoutMs]
+        if let sourceKey { frame["sourceKey"] = sourceKey }
+        emit(frame)
         return id
     }
 

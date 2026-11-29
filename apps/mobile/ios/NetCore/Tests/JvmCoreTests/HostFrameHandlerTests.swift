@@ -46,7 +46,7 @@ final class HostFrameHandlerTests: XCTestCase {
         XCTAssertEqual(sent[0]["v"] as? Int, 1)
         XCTAssertFalse(handler.isReady)
         var result: Result<Data, RpcError>?
-        handler.call(pkg: "p", method: "popular", args: [:], timeoutMs: 1000) { result = $0 }
+        handler.call(pkg: "p", method: "popular", args: [], timeoutMs: 1000) { result = $0 }
         XCTAssertEqual(sent.count, 1, "no rpc before ready")
         if case .failure(let e)? = result { XCTAssertEqual(e.code, "internal") } else { XCTFail("expected failure") }
     }
@@ -74,12 +74,14 @@ final class HostFrameHandlerTests: XCTestCase {
     func testCallSendsAFrameAndCompletesOnResult() throws {
         ready()
         var result: Result<Data, RpcError>?
-        handler.call(pkg: "pkg.one", method: "popular", args: ["page": 1], timeoutMs: 5000) { result = $0 }
+        handler.call(pkg: "pkg.one", sourceKey: "s1", method: "popular", args: [1, "x"], timeoutMs: 5000) { result = $0 }
         let frame = try XCTUnwrap(sent.first)
         XCTAssertEqual(frame["t"] as? String, "rpc.call")
         XCTAssertEqual(frame["pkg"] as? String, "pkg.one")
         XCTAssertEqual(frame["method"] as? String, "popular")
         XCTAssertEqual(frame["timeoutMs"] as? Int, 5000)
+        XCTAssertEqual(frame["args"] as? [AnyHashable], [1, "x"])
+        XCTAssertEqual(frame["sourceKey"] as? String, "s1")
         let id = try XCTUnwrap(frame["id"] as? String)
         feed(["v": 1, "t": "rpc.result", "id": id, "ok": true, "value": ["items": [1, 2]]])
         guard case .success(let data)? = result else { return XCTFail("expected success") }
@@ -90,7 +92,7 @@ final class HostFrameHandlerTests: XCTestCase {
     func testErrorResultCarriesCodeAndMessage() throws {
         ready()
         var result: Result<Data, RpcError>?
-        handler.call(pkg: "p", method: "search", args: [:], timeoutMs: 1000) { result = $0 }
+        handler.call(pkg: "p", method: "search", args: [], timeoutMs: 1000) { result = $0 }
         let id = try XCTUnwrap(sent.first?["id"] as? String)
         feed(["v": 1, "t": "rpc.result", "id": id, "ok": false, "error": ["code": "overloaded", "message": "x"]])
         if case .failure(let e)? = result { XCTAssertEqual(e, RpcError(code: "overloaded", message: "x")) } else { XCTFail() }
@@ -100,7 +102,7 @@ final class HostFrameHandlerTests: XCTestCase {
     func testTimeoutAbove120sIsRejectedWithoutSending() {
         ready()
         var result: Result<Data, RpcError>?
-        handler.call(pkg: "p", method: "popular", args: [:], timeoutMs: 120_001) { result = $0 }
+        handler.call(pkg: "p", method: "popular", args: [], timeoutMs: 120_001) { result = $0 }
         XCTAssertTrue(sent.isEmpty)
         if case .failure(let e)? = result { XCTAssertEqual(e.code, "bad_request") } else { XCTFail() }
     }
@@ -118,7 +120,7 @@ final class HostFrameHandlerTests: XCTestCase {
     func testConnectionClosedFailsEveryPendingCall() {
         ready()
         var codes: [String] = []
-        for _ in 0..<2 { handler.call(pkg: "p", method: "popular", args: [:], timeoutMs: 1000) { if case .failure(let e) = $0 { codes.append(e.code) } } }
+        for _ in 0..<2 { handler.call(pkg: "p", method: "popular", args: [], timeoutMs: 1000) { if case .failure(let e) = $0 { codes.append(e.code) } } }
         handler.connectionClosed()
         XCTAssertEqual(codes, ["internal", "internal"])
         XCTAssertFalse(handler.isReady)

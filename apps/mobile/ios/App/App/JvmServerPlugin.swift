@@ -94,12 +94,13 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         queue.async { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB)) }
     }
 
-    /// `{ pkg, method, args, timeoutMs, key }` resolves `{ value }` (untrusted JSON) or rejects with the protocol code.
+    /// `{ pkg, sourceKey?, method, args (array), timeoutMs, key }` resolves `{ value }` (untrusted JSON) or rejects with the protocol code.
     @objc func call(_ call: CAPPluginCall) {
         guard let pkg = call.getString("pkg"), let method = call.getString("method"), let timeout = call.getInt("timeoutMs") else {
             return call.reject("pkg, method and timeoutMs are required", "bad_request")
         }
-        let args = call.getObject("args") ?? [:]
+        let args = call.getArray("args") ?? []
+        let sourceKey = call.getString("sourceKey")
         queue.async {
             guard let handler = self.handler else { return call.reject("jar not running", "internal") }
             var done = false
@@ -112,7 +113,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
                 }
             }
-            rpcId = handler.call(pkg: pkg, method: method, args: args, timeoutMs: timeout, completion: finish)
+            rpcId = handler.call(pkg: pkg, sourceKey: sourceKey, method: method, args: args, timeoutMs: timeout, completion: finish)
             guard let id = rpcId else { return }
             if let key = call.getString("key") { self.calls[key] = id }
             // The host's own deadline, in case the jar never answers (jar timeout + 5 s).

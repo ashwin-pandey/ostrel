@@ -40,11 +40,11 @@ The jar's bridge I/O (socket reads and writes, `ping`/`pong`, `status`) runs on 
 
 ### 4.1 Host to jar (RPC)
 
-**Pending:** method names and `args` shapes below are provisional and will be aligned with the ITT-98 J1 types once they merge.
+**Aligned with the J1 `JvmCall` type (2026-11-29):** `args` is a JSON **array** (positional, as in `JvmCall.args`), `sourceKey` is optional, and `timeoutMs` comes from `budgetMs` (default and cap 120000). Method names are whatever the core passes in `JvmCall.method`; the jar maps them, this protocol does not enumerate them.
 
 | t | fields | reply |
 |---|---|---|
-| `rpc.call` | `pkg` (package id), `method` (`popular`, `latest`, `search`, `details`, `chapters`, `pages`, `prefs.get`, `prefs.set`, `filters`), `args` (object), `timeoutMs` | `rpc.result` |
+| `rpc.call` | `pkg` (package id), `sourceKey?`, `method`, `args` (array), `timeoutMs` | `rpc.result` |
 | `rpc.cancel` | `target` (id of the call) | none; the call ends with `rpc.result` code `aborted` |
 | `apk.load` | `pkg`, `file` (file name in the io folder, section 5), `sha256` | `rpc.result` with `sources[]` metadata; jar must verify `sha256` before loading |
 | `apk.unload` | `pkg` | `rpc.result` |
@@ -76,6 +76,16 @@ Host reply, one of:
 Redirects are never followed by the jar's client; the host returns the 3xx response and the jar decides. The cookie jar is **the core's**: `Set-Cookie` values arrive in `headers`; the jar's `CookieJar` asks via `cookie.get`/`cookie.set` (4.3), never storing its own copy.
 
 ### 4.3 Cookies and WebView (J7.1; frames reserved now so v1 need not change)
+
+**Challenge flow (the same method Komikku uses).** When a response is a bot-protection challenge (status 403 or 503 with the CDN's `Server` header), the jar asks the host to solve it and then retries:
+
+1. The jar sends `web.open` for the request's URL with `userAgent` set to the **exact User-Agent of the jar's HTTP client** for that source (the clearance cookie is bound to the User-Agent, so the WebView and the HTTP client must send the same one).
+2. The host opens the extension WebView with that User-Agent and loads the URL. The user may be shown it (`visible: true`) when the challenge needs interaction; otherwise it stays hidden.
+3. The host sends `web.event` `challenge` while the challenge page is showing, then `loaded` or `navigated` when a normal page follows. The host never reads page contents back to the jar except through `web.eval`.
+4. On `loaded`, the host copies the WebView's cookies for the page's host (the clearance cookie among them) into **the core cookie jar**, then the jar fetches them with `cookie.get` and retries the original request through `net.request`, which sends them.
+5. If no normal page follows within `timeoutMs`, the host sends `web.event` `failed` and the call ends with `timeout`; the WebView is closed. At most one challenge solve per host at a time, and at most 2 attempts per call.
+
+Cookies cross only through the core jar (never a second copy in the JVM), and only for the host being solved. The WebView's User-Agent and the gateway's User-Agent for that source must be the same string; a mismatch is a bug, covered by a test on the host side.
 
 | t | direction | fields |
 |---|---|---|
