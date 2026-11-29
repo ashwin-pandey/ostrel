@@ -7,9 +7,9 @@
 // server keeps the same repository key; a changed key would (correctly) be flagged by the app.
 // The phone reaches this server through the DEBUG-only launch argument `-ostrel-fixture <host>=<ip>:<port>`: core still
 // asks for the fixture host on https port 443, and the DEBUG network plugin sends that one host here over plain http.
-import { createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { networkInterfaces, homedir, tmpdir } from 'node:os';
+import { networkInterfaces, homedir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { buildIndex, keygen } from '../packages/source-cli/src/index';
 import { createFixtureSite, FIXTURE_HOST } from '../packages/source-sdk/examples/example-http-source/fixture-site';
@@ -20,7 +20,10 @@ const keyFile = join(homedir(), '.ostrel-demo', 'repo.key');
 mkdirSync(join(homedir(), '.ostrel-demo'), { recursive: true });
 if (!existsSync(keyFile)) keygen(keyFile);
 
-const work = mkdtempSync(join(tmpdir(), 'ostrel-demo-'));
+// A fixed folder: the bundler writes source paths into the code, so a random folder would change the package (and its
+// hash) on every start and the phone's saved catalog would stop matching.
+const work = join(homedir(), '.ostrel-demo', 'work');
+rmSync(work, { recursive: true, force: true });
 const packagesDir = join(work, 'packages');
 const outDir = join(work, 'repo');
 cpSync(join(root, 'packages/source-sdk/examples/example-http-source'), join(packagesDir, 'example-http-source'), {
@@ -38,6 +41,7 @@ const TYPES: Record<string, string> = { '.json': 'application/json', '.gz': 'app
 const server = createServer((req, res) => {
   void (async () => {
     const pathAndQuery = req.url ?? '/';
+    res.on('finish', () => console.log(`${new Date().toISOString().slice(11, 19)} ${req.method} ${pathAndQuery} -> ${res.statusCode}`));
     const pathname = decodeURIComponent(new URL(pathAndQuery, 'http://x').pathname);
     const file = resolve(join(outDir, pathname));
     if ((req.method === 'GET' || req.method === 'HEAD') && file.startsWith(outDir + sep) && existsSync(file) && statSync(file).isFile()) {

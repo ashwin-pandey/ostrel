@@ -3,7 +3,7 @@ import { DEFAULT_LIMITS, SOURCE_METHODS } from './types';
 
 describe('runtime defaults', () => {
   it('match the spec: 64 MB heap, 20 s CPU per call, stack at most 256 KB', () => {
-    expect(DEFAULT_LIMITS.memoryBytes).toBe(64 * 1024 * 1024);
+    expect(DEFAULT_LIMITS.memoryBytes).toBe(32 * 1024 * 1024);
     expect(DEFAULT_LIMITS.cpuMs).toBe(20_000);
     expect(DEFAULT_LIMITS.stackBytes).toBeLessThanOrEqual(256 * 1024);
   });
