@@ -29,10 +29,19 @@ body,
 }
 /* The document itself never scrolls or bounces: only `.app-shell__body` does. Otherwise the web view drags the top bar
    and the floating tab bar along with the content (seen on an iPhone). */
+html {
+  -webkit-text-size-adjust: 100%; /* no automatic text inflation after a rotation */
+  text-size-adjust: 100%;
+}
 html,
 body {
   overflow: hidden;
   overscroll-behavior: none;
+}
+input,
+select,
+textarea {
+  font-size: 16px; /* the floor that stops the iOS focus zoom */
 }
 body {
   margin: 0;
