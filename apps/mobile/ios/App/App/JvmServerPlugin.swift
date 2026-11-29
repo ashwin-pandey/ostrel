@@ -30,6 +30,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "call", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "webSolvedAck", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "installApk", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "uninstallApk", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "netHandler", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "netReply", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "netFail", returnType: CAPPluginReturnPromise),
@@ -177,6 +179,56 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func webSolvedAck(_ call: CAPPluginCall) {
         guard let callId = call.getString("callId") else { return call.reject("callId is required", "bad_request") }
         queue.async { self.solvedWaiting.removeValue(forKey: callId)?(); call.resolve() }
+    }
+
+    // MARK: APK install (needs device)
+
+    /// Largest APK the host copies into the shared folder (the jar enforces its own limit too).
+    static let maxApkBytes = 128 * 1024 * 1024
+
+    /// `{ path (app-relative), sha256, pkg }` resolves `{ value }`: what the jar reports about the APK. The copy in the
+    /// shared folder is deleted afterwards, whatever the outcome; the jar has the bytes by then.
+    @objc func installApk(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"), let sha = call.getString("sha256"), let pkg = call.getString("pkg") else {
+            return call.reject("path, sha256 and pkg are required", "bad_request")
+        }
+        guard let source = DevicePlugin.resolve(path) else { return call.reject("path escapes the storage root", "bad_request") }
+        queue.async {
+            guard let handler = self.handler, handler.isReady, let root = self.ioDir else { return call.reject("jar not running", "internal") }
+            let name: String
+            do { name = try JvmIoFolder.copyIn(from: source, root: root, maxBytes: Self.maxApkBytes) } catch JvmIoError.tooLarge {
+                return call.reject("APK too large", "too_large")
+            } catch JvmIoError.notFound {
+                return call.reject("APK not found", "not_found")
+            } catch { return call.reject("could not stage the APK", "internal") }
+            var done = false
+            let finish: (Result<Data, RpcError>) -> Void = { result in
+                guard !done else { return }
+                done = true
+                JvmIoFolder.remove(name: name, root: root)
+                switch result {
+                case .success(let data): call.resolve(["value": (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) ?? NSNull()])
+                case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
+                }
+            }
+            guard handler.loadApk(pkg: pkg, file: name, sha256: sha, completion: finish) != nil else { return }
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(HostFrameHandler.hostDeadlineMs(forJarTimeoutMs: HostFrameHandler.maxTimeoutMs))) {
+                finish(.failure(RpcError(code: "timeout", message: "host deadline")))
+            }
+        }
+    }
+
+    @objc func uninstallApk(_ call: CAPPluginCall) {
+        guard let pkg = call.getString("pkg") else { return call.reject("pkg is required", "bad_request") }
+        queue.async {
+            guard let handler = self.handler, handler.isReady else { return call.resolve() } // nothing is loaded when the jar is not running
+            handler.unloadApk(pkg: pkg) { result in
+                switch result {
+                case .success: call.resolve()
+                case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
+                }
+            }
+        }
     }
 
     // MARK: Network relay (J2.3; needs device)
@@ -355,11 +407,13 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let token = LaunchToken.generate(random: LaunchToken.systemRandom) else { return apply(.startFailed) }
         let fm = FileManager.default
         let support = fm.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Application Support/ostrel", isDirectory: true)
-        let dirs = ["jvm-tmp", "jvm-home", "jvm-data", "jvm-io"].map { support.appendingPathComponent($0, isDirectory: true) }
-        for d in dirs { try? fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        let dirs = ["jvm-tmp", "jvm-home", "jvm-data"].map { support.appendingPathComponent($0, isDirectory: true) }
+        // The jar's shared folder is `<dataDir>/jvm-io` (it derives it from the dataDir argument of start).
+        let ioFolder = dirs[2].appendingPathComponent("jvm-io", isDirectory: true)
+        for d in dirs + [ioFolder] { try? fm.createDirectory(at: d, withIntermediateDirectories: true) }
         // Leftover io files from a previous launch are reaped on start (protocol section 5).
-        JvmIoFolder.reap(root: dirs[3])
-        ioDir = dirs[3]
+        JvmIoFolder.reap(root: ioFolder)
+        ioDir = ioFolder
         guard let resources = Bundle.main.resourcePath,
               let options = JvmLaunchOptions.validated(
                 resourcePath: resources, runtimeLibPath: resources + "/Frameworks/OpenJDKRuntime.framework/lib",
@@ -369,7 +423,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             do {
                 let bridge = try launcher.createVM(options: options)
                 let port = try bridge.start(port: 0, dataDir: dataDir, token: token.value)
-                self?.queue.async { self?.connect(port: port, token: token, ioDir: dirs[3]) }
+                self?.queue.async { self?.connect(port: port, token: token, ioDir: ioFolder) }
             } catch {
                 self?.queue.async { self?.apply(.startFailed) }
             }

@@ -131,6 +131,41 @@ public final class HostFrameHandler {
         return id
     }
 
+    private static func isSafePkg(_ pkg: String) -> Bool {
+        !pkg.isEmpty && pkg.utf8.count <= 128 && pkg.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2E || $0 == 0x5F || $0 == 0x2D }
+    }
+
+    private static func isSha256Hex(_ s: String) -> Bool {
+        s.utf8.count == 64 && s.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) || ($0 >= 0x41 && $0 <= 0x46) }
+    }
+
+    /// Asks the jar to load an APK that is already in the shared folder (`file` is a name there). The jar checks the
+    /// hash itself; the answer is its `rpc.result` (sources and the APK's metadata).
+    @discardableResult
+    public func loadApk(pkg: String, file: String, sha256: String, completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
+        guard Self.isSafePkg(pkg), FrameEnvelope.isSafeFileName(file), Self.isSha256Hex(sha256) else {
+            completion(.failure(RpcError(code: "bad_request", message: "bad pkg, file name or hash"))); return nil
+        }
+        return sendRequest("apk.load", ["pkg": pkg, "file": file, "sha256": sha256], completion)
+    }
+
+    @discardableResult
+    public func unloadApk(pkg: String, completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
+        guard Self.isSafePkg(pkg) else { completion(.failure(RpcError(code: "bad_request", message: "bad pkg"))); return nil }
+        return sendRequest("apk.unload", ["pkg": pkg], completion)
+    }
+
+    private func sendRequest(_ type: String, _ fields: [String: Any], _ completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
+        guard isReady else { completion(.failure(RpcError(code: "internal", message: "jar not ready"))); return nil }
+        nextId += 1
+        let id = "c\(nextId)"
+        pending[id] = completion
+        var frame: [String: Any] = ["v": 1, "t": type, "id": id]
+        for (k, v) in fields { frame[k] = v }
+        emit(frame)
+        return id
+    }
+
     public func cancel(id: String) {
         guard pending[id] != nil else { return }
         nextId += 1

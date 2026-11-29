@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { BlockedAddressError, HttpTimeoutError } from '@ostrel/core';
 import { createIosJvm, readJvmRuntimeInfo, type JvmPluginLike } from './jvm';
 
+const installedFromJar = { name: 'X', versionName: '1.0', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'https://s.example.invalid' }] };
 const listeners = new Map<string, (data: unknown) => void>();
 const solvedPayload = { callId: 'c1', sourceKey: 's1', url: 'https://example.invalid/a', cookies: [{ name: 'cf_clearance', value: 'v', domain: '.example.invalid', path: '/', secure: true, httpOnly: true }] };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -25,6 +26,8 @@ function plugin(over: Partial<JvmPluginLike> = {}) {
     netHandler: rec('netHandler', undefined),
     netReply: rec('netReply', undefined),
     netFail: rec('netFail', undefined),
+    installApk: rec('installApk', { value: installedFromJar }),
+    uninstallApk: rec('uninstallApk', undefined),
     addListener: async (name: string, fn: (data: unknown) => void) => {
       listeners.set(name, fn);
       return { remove: async () => void listeners.delete(name) };
@@ -111,12 +114,6 @@ describe('createIosJvm lifecycle and not-yet-wired parts', () => {
     await jvm.start();
     await jvm.stop();
     expect(calls.map((c) => c.method)).toEqual(['start', 'stop']);
-  });
-
-  it('install and uninstall fail loudly until the native side supports them', async () => {
-    const jvm = createIosJvm(plugin().p);
-    await expect(jvm.installApk({ path: 'a.apk', sha256: 'x' })).rejects.toThrow(/not supported/i);
-    await expect(jvm.uninstallApk('p')).rejects.toThrow(/not supported/i);
   });
 
   it('keeps the network handler and web view listeners, and unsubscribes', () => {
@@ -340,5 +337,53 @@ describe('network frames to the TS handler (J2.3)', () => {
     jvm.setNetworkHandler(null);
     expect(signal.aborted).toBe(true);
     finish();
+  });
+});
+
+describe('install and uninstall through the jar (J5 side)', () => {
+  const req = { path: 'tmp/a.apk', sha256: 'cd'.repeat(32), pkg: 'com.example.ext' };
+
+  it('sends path, sha256 and pkg and maps the jar answer to JvmInstalled', async () => {
+    const { p, calls } = plugin();
+    const out = await createIosJvm(p).installApk(req);
+    expect(calls.find((c) => c.method === 'installApk')!.arg).toEqual(req);
+    expect(out).toEqual({ pkg: 'com.example.ext', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'https://s.example.invalid' }] });
+  });
+
+  it('refuses a request without a pkg before anything is sent', async () => {
+    const { p, calls } = plugin();
+    await expect(createIosJvm(p).installApk({ path: 'a.apk', sha256: 'cd'.repeat(32) })).rejects.toThrow(/pkg/i);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('fails closed when the runtime does not report the signer, lib version or sources', async () => {
+    for (const bad of [
+      { ...installedFromJar, signerSha256: undefined },
+      { ...installedFromJar, signerSha256: 'short' },
+      { ...installedFromJar, libVersion: undefined },
+      { ...installedFromJar, versionCode: 'x' },
+      { ...installedFromJar, sources: 'nope' },
+      { ...installedFromJar, sources: [{ key: 1 }] },
+      null,
+    ]) {
+      const { p } = plugin({ installApk: async () => ({ value: bad }) });
+      await expect(createIosJvm(p).installApk(req)).rejects.toMatchObject({ code: 'internal' });
+    }
+  });
+
+  it('keeps the plugin error code (bad_request for a wrong hash, for example)', async () => {
+    const { p } = plugin({ installApk: async () => { throw Object.assign(new Error('sha256 does not match the file'), { code: 'bad_request' }); } });
+    await expect(createIosJvm(p).installApk(req)).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
+  it('uninstall sends the pkg and refuses an empty one', async () => {
+    const { p, calls } = plugin();
+    await createIosJvm(p).uninstallApk('com.example.ext');
+    expect(calls.find((c) => c.method === 'uninstallApk')!.arg).toEqual({ pkg: 'com.example.ext' });
+    await expect(createIosJvm(p).uninstallApk('')).rejects.toThrow(/pkg/i);
+  });
+
+  it('inspect stays unsupported until the jar has apk.inspect', async () => {
+    await expect(createIosJvm(plugin().p).inspectApk({ path: 'a.apk' })).rejects.toThrow(/not supported/i);
   });
 });
