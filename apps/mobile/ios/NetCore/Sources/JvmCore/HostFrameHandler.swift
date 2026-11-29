@@ -143,6 +143,11 @@ public final class HostFrameHandler {
     public private(set) var lastStatus: [String: Any]?
     /// Called for every valid `load.progress` of a load in flight.
     public var onLoadProgress: ((LoadProgress) -> Void)?
+    /// Called when a challenge solve starts for a call (the host accepted its `web.open`) and when it ends (`web.done`, a failed
+    /// solve, a closed view, the end of the call, or the connection closing). Once per solve and per edge.
+    public var onSolveState: ((SolveState) -> Void)?
+    /// The call each running solve belongs to, by view.
+    private var solving: [String: String] = [:]
 
     public init(send: @escaping (Data) -> Void, close: @escaping (Int) -> Void,
                 net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void, netAbort: ((String) -> Void)? = nil, web: WebHooks? = nil,
@@ -373,6 +378,7 @@ public final class HostFrameHandler {
     private func closeView(_ viewId: String) {
         guard let v = views.removeValue(forKey: viewId) else { return }
         webOpenedAt[viewId] = nil
+        endSolve(viewId)
         _ = coordinator.event(.closedByUser, forCall: v.callId)
         web?.cancel(viewId)
     }
@@ -382,6 +388,11 @@ public final class HostFrameHandler {
         flow(WebFlowLog.closed(view: viewId, known: views[viewId] != nil))
         guard views[viewId] != nil else { return webErr(id, "not_found", "unknown viewId") }
         closeView(viewId)
+    }
+
+    private func endSolve(_ viewId: String) {
+        guard let callId = solving.removeValue(forKey: viewId) else { return }
+        onSolveState?(SolveState(callId: callId, state: .ended))
     }
 
     private func flow(_ line: @autoclosure () -> String) { if log != nil { log?(line()) } }
@@ -433,6 +444,8 @@ public final class HostFrameHandler {
                                      visible: visible, timeoutMs: timeout, escalateAfter: visible ? nil : ExtWebPolicy.escalationSeconds)
         flow(WebFlowLog.view(id: viewId, visible: visible))
         emit(["v": 1, "t": "web.opened", "id": id, "viewId": viewId])
+        solving[viewId] = callId
+        onSolveState?(SolveState(callId: callId, state: .started))
         web.open(request) { [weak self] result in self?.webFinished(viewId, request, host, result) }
     }
 
@@ -443,6 +456,7 @@ public final class HostFrameHandler {
             var f: [String: Any] = ["v": 1, "t": "web.done", "id": viewId, "viewId": viewId, "ok": ok]
             if let code { f["code"] = code }
             webOpenedAt[viewId] = nil
+            endSolve(viewId)
             flow(WebFlowLog.done(ok: ok, code: code))
             emit(f)
         }
@@ -586,3 +600,57 @@ public struct LoadDeadline: Equatable {
         return .running
     }
 }
+
+// MARK: Challenge solves and the call clock
+
+/// A challenge solve began or ended for a call (`callId` is the jar's id of the call, as the host knows it).
+public struct SolveState: Equatable {
+    public enum State: Equatable { case started, ended }
+    public let callId: String
+    public let state: State
+    public init(callId: String, state: State) { self.callId = callId; self.state = state }
+}
+
+/// The host's deadline for one `rpc.call`: the call's timeout plus a few seconds, counted in time spent working. While a challenge
+/// solve runs the clock stands still, for at most `maxSolveSeconds` per solve and for the first `maxSolves` solves of the call: a
+/// solve is the person's or the page's time, not the extension's (core pauses its own clock and the jar its own in the same way).
+/// Pure, with the clock passed in (seconds on a monotonic clock).
+public struct CallDeadline: Equatable {
+    public static let maxSolves = 2
+    public static let maxSolveSeconds = 120.0
+    public static let graceSeconds = 5.0
+
+    private let start: Double
+    private let budget: Double
+    private var paused = 0.0
+    private var counted = 0
+    private var running: Double?
+    private var active = false
+
+    public init(startedAt: Double, timeoutMs: Int) {
+        start = startedAt
+        budget = Double(min(max(timeoutMs, 1), HostFrameHandler.maxTimeoutMs)) / 1000 + Self.graceSeconds
+    }
+
+    public mutating func solveStarted(at now: Double) {
+        guard !active else { return }
+        active = true
+        if counted < Self.maxSolves {
+            counted += 1
+            running = now
+        }
+    }
+
+    public mutating func solveEnded(at now: Double) {
+        guard active else { return }
+        active = false
+        if let r = running { paused += min(max(now - r, 0), Self.maxSolveSeconds) }
+        running = nil
+    }
+
+    public func expired(at now: Double) -> Bool {
+        let current = running.map { min(max(now - $0, 0), Self.maxSolveSeconds) } ?? 0
+        return (now - start) - (paused + current) >= budget
+    }
+}
+
