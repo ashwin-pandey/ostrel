@@ -44,11 +44,15 @@ export type ImageLoader = ImageService & {
    * A non-image, an empty or an oversize file throws ImageError and leaves no temp file.
    */
   fetchInto(req: ImageRequest, destBase: string, signal?: AbortSignal): Promise<{ path: string; size: number; mime: LoadedImage['mime'] }>;
+  /** `keepPinned` leaves pinned images (library covers) alone; without it everything goes, as `ImageService.clear` always did. */
+  clear(opts?: { keepPinned?: boolean }): Promise<void>;
+  /** Changes the cap for unpinned images and evicts the least recently used ones at once. */
+  setMaxBytes(bytes: number): Promise<void>;
 };
 
 export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 'http' | 'secrets'>, options: ImageLoaderOptions = {}): ImageLoader {
   const { db, files, clock } = ports;
-  const maxBytes = options.maxBytes ?? 500 * 1024 * 1024;
+  let maxBytes = options.maxBytes ?? 500 * 1024 * 1024;
   const maxImageBytes = options.maxImageBytes ?? 10 * 1024 * 1024;
   const prefetchLimit = Math.max(1, options.prefetchConcurrency ?? 2);
   const gateway = options.gateway ?? createGateway(ports as Ports, { rate: IMAGE_RATE });
@@ -289,11 +293,19 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
       return { path, size, mime };
     },
 
-    async clear() {
+    async clear(opts?: { keepPinned?: boolean }) {
       await sweep();
-      const keys = (await db.query<{ key: string }>('SELECT key FROM image_cache')).map((r) => r.key);
-      await db.exec('DELETE FROM image_cache');
+      const where = opts?.keepPinned ? ' WHERE pinned = 0' : '';
+      const keys = (await db.query<{ key: string }>(`SELECT key FROM image_cache${where}`)).map((r) => r.key);
+      await db.exec(`DELETE FROM image_cache${where}`);
       await removeFiles(keys);
+    },
+
+    async setMaxBytes(bytes) {
+      if (!Number.isInteger(bytes) || bytes < 1) throw new RangeError('the image cache cap must be a positive whole number of bytes');
+      if (bytes === maxBytes) return; // nothing to evict, and start-up applies the stored cap without touching the database
+      maxBytes = bytes;
+      await removeFiles(await db.transaction((tx) => evict(tx)));
     },
 
     async usage() {

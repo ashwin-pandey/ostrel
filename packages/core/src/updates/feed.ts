@@ -17,7 +17,8 @@ const MAX_LIMIT = 200;
 
 /**
  * The Updates feed: chapters a library refresh found after the first fetch of their series (`found_at` set), newest first,
- * for series still in the library, honoring the hideNsfw setting. `before` is a `found_at` cursor (exclusive).
+ * for series still in the library, honoring the hideNsfw setting. `before` is a `found_at` cursor (exclusive): two chapters with
+ * the same `found_at` that straddle a page boundary could be skipped (the same trade-off as the history list, accepted for now).
  */
 export function createFeed(ports: Pick<Ports, 'db'>, deps: { settings: Pick<SettingsService, 'get'> }): { feed(opts: { before?: number; limit: number }): Promise<UpdateItem[]> } {
   const { db } = ports;

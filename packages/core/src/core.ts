@@ -11,6 +11,7 @@ import { createImageLoader } from './images/image-loader';
 import { createDownloadService } from './downloads/download-service';
 import { recoverDownloads } from './downloads/recover';
 import { createSourceLookup } from './downloads/source-lookup';
+import { createStorageService } from './storage/storage-service';
 import { createChapterService } from './manga/chapter-service';
 import { createMangaService } from './manga/manga-service';
 import { trackRefreshes } from './updates/refresh-tracker';
@@ -68,6 +69,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     history: createHistoryService(ports, { settings }),
     chapters,
     downloads: downloadQueue,
+    storage: createStorageService(ports, { images, settings, downloads: downloadQueue, applyAtStart: !options.imageCacheBytes }),
     manga: tracked.manga,
     updates: createUpdateService(ports, { settings, manga: tracked.manga, isRefreshing: tracked.isRefreshing }),
     settings,
