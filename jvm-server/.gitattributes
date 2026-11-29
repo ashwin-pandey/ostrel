@@ -1,0 +1,5 @@
+*.apk binary
+*.p12 binary
+*.zst binary
+*.raw binary
+*.patch -text

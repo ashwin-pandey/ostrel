@@ -1,0 +1,950 @@
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+index 3856019..74bb5c7 100644
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -8,7 +8,6 @@ dex2jar = "2.4.33"
+ asm = "9.10.1"
+ settings = "1.3.0"
+ twelvemonkeys = "3.12.0"
+-newpipe-extractor = "v0.26.3"
+ protobuf-javalite = "4.35.1"
+ 
+ [libraries]
+@@ -38,7 +37,6 @@ okhttp-core = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+ okhttp-logging = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "okhttp" }
+ okhttp-dnsoverhttps = { module = "com.squareup.okhttp3:okhttp-dnsoverhttps", version.ref = "okhttp" }
+ okhttp-brotli = { module = "com.squareup.okhttp3:okhttp-brotli", version.ref = "okhttp" }
+-okhttp-zstd = { module = "com.squareup.okhttp3:okhttp-zstd", version.ref = "okhttp" }
+ 
+ # Javalin api
+ jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
+@@ -103,6 +101,7 @@ kcef = "dev.datlag:kcef:2024.04.20.4"
+ 
+ # NanoHTTPD
+ nanohttpd = "org.nanohttpd:nanohttpd:2.3.1"
++nanohttpd-websocket = "org.nanohttpd:nanohttpd-websocket:2.3.1" # BSD-3-Clause; loopback channel
+ 
+ # Dependency Injection
+ kodein = "org.kodein.di:kodein-di-conf-jvm:7.11.0"
+@@ -117,7 +116,6 @@ injekt-core = { module = "com.github.null2264.injekt:injekt-core", version = "41
+ quickjs4j = "io.roastedroot:quickjs4j:0.0.13"
+ quickjs4j-annotations = "io.roastedroot:quickjs4j-annotations:0.0.13"
+ quickjs4j-processor = "io.roastedroot:quickjs4j-processor:0.0.13"
+-newpipe-extractor = { module = "com.github.TeamNewPipe:NewPipeExtractor", version.ref = "newpipe-extractor" }
+ protobuf-javalite = { module = "com.google.protobuf:protobuf-javalite", version.ref = "protobuf-javalite" }
+ 
+ [plugins]
+@@ -187,6 +185,7 @@ common = [
+     "dex2jar-tools",
+     "apk-parser",
+     "nanohttpd",
++    "nanohttpd-websocket",
+     "jackson-databind",
+     "jackson-kotlin",
+     "injekt-core",
+@@ -205,7 +204,6 @@ okhttp = [
+     "okhttp-logging",
+     "okhttp-dnsoverhttps",
+     "okhttp-brotli",
+-    "okhttp-zstd",
+ ]
+ 
+ settings = [
+diff --git a/server/build.gradle.kts b/server/build.gradle.kts
+index c8749a5..2af4679 100644
+--- a/server/build.gradle.kts
++++ b/server/build.gradle.kts
+@@ -20,7 +20,6 @@ dependencies {
+     implementation(libs.bundles.asm)
+     implementation(libs.icu4j.charset)
+     implementation(libs.quickjs4j)
+-    implementation(libs.newpipe.extractor)
+     implementation(libs.protobuf.javalite)
+     implementation(libs.appdirs)
+     if (iosRuntime) {
+diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+index 8364aa0..36f7ada 100644
+--- a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
++++ b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+@@ -32,7 +32,7 @@ class NetworkHelper(
+                 .Builder()
+                 .cookieJar(cookieJar)
+                 .addInterceptor(UncaughtExceptionInterceptor())
+-                .addInterceptor(UserAgentInterceptor(::userAgentFor))
++                .addInterceptor(UserAgentInterceptor({ url -> solvedUserAgents[url.host] }, { _ -> hostOrDefaultUserAgent() }))
+                 .addInterceptor(
+                     CloudflareInterceptor(
+                         ::cloudflareProxyUrlProvider,
+@@ -50,6 +50,7 @@ class NetworkHelper(
+                         maxSize = 5L * 1024 * 1024, // 5 MiB
+                     ),
+                 )
++        mextensionserver.net.LoopbackNet.install(builder)
+         builder.build()
+     }
+ 
+@@ -68,7 +69,7 @@ class NetworkHelper(
+         }
+     }
+ 
+-    fun defaultUserAgentProvider() = defaultUserAgent
++    fun defaultUserAgentProvider() = mextensionserver.net.LoopbackNet.userAgent ?: defaultUserAgent
+ 
+     // A Cloudflare clearance cookie is only accepted with the user-agent that
+     // solved the challenge, while clients send their own with every call. A
+@@ -82,7 +83,9 @@ class NetworkHelper(
+         solvedUserAgents[host] = ua
+     }
+ 
+-    fun userAgentFor(url: HttpUrl) = solvedUserAgents[url.host] ?: defaultUserAgent
++    private fun hostOrDefaultUserAgent() = mextensionserver.net.LoopbackNet.userAgent ?: defaultUserAgent
++
++    fun userAgentFor(url: HttpUrl) = solvedUserAgents[url.host] ?: mextensionserver.net.LoopbackNet.userAgent ?: defaultUserAgent
+ 
+     fun hasSolvedClearance(host: String): Boolean = solvedUserAgents.containsKey(host)
+ 
+diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt
+index e3bdf6f..4520d04 100644
+--- a/server/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt
++++ b/server/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt
+@@ -4,33 +4,26 @@ import okhttp3.HttpUrl
+ import okhttp3.Interceptor
+ import okhttp3.Response
+ 
++/**
++ * The default User-Agent applies only when the request has none, so one the extension set wins (as in the Android
++ * app). [forced] is for a host whose challenge was solved: its clearance cookie only works with the User-Agent
++ * that solved it, so that one is used whatever the extension set.
++ */
+ class UserAgentInterceptor(
++    private val forced: (HttpUrl) -> String?,
+     private val userAgentProvider: (HttpUrl) -> String,
+ ) : Interceptor {
+-    constructor(userAgentProvider: () -> String) : this({ _ -> userAgentProvider() })
++    constructor(userAgentProvider: (HttpUrl) -> String) : this({ _ -> null }, userAgentProvider)
+ 
+-    override fun intercept(chain: Interceptor.Chain): Response {
+-        val originalRequest = chain.request()
+-        val customUa = userAgentProvider(originalRequest.url).trim()
+-
+-        if (customUa.isNotEmpty()) {
+-            val newRequest =
+-                originalRequest
+-                    .newBuilder()
+-                    .header("User-Agent", customUa)
+-                    .build()
+-            return chain.proceed(newRequest)
+-        }
++    constructor(userAgentProvider: () -> String) : this({ _ -> null }, { _ -> userAgentProvider() })
+ 
+-        if (originalRequest.header("User-Agent").isNullOrEmpty()) {
+-            val newRequest =
+-                originalRequest
+-                    .newBuilder()
+-                    .header("User-Agent", customUa)
+-                    .build()
+-            return chain.proceed(newRequest)
+-        }
+-
+-        return chain.proceed(originalRequest)
++    override fun intercept(chain: Interceptor.Chain): Response {
++        val request = chain.request()
++        val solved = forced(request.url)?.trim().orEmpty()
++        if (solved.isNotEmpty()) return chain.proceed(request.newBuilder().header("User-Agent", solved).build())
++        if (!request.header("User-Agent").isNullOrBlank()) return chain.proceed(request)
++        val default = userAgentProvider(request.url).trim()
++        if (default.isEmpty()) return chain.proceed(request)
++        return chain.proceed(request.newBuilder().header("User-Agent", default).build())
+     }
+ }
+diff --git a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
+index 4ffd257..d8c8a1c 100644
+--- a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
++++ b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
+@@ -1,6 +1,10 @@
+ package mextensionserver
+ 
++import mextensionserver.controller.BridgeServices
++import mextensionserver.controller.LoaderExtensionHost
+ import mextensionserver.controller.MExtensionServerController
++import mextensionserver.net.LoopbackNet
++import java.nio.file.Path
+ 
+ /**
+  * JNI-friendly entry point for applications which embed the bridge in their
+@@ -10,26 +14,49 @@ import mextensionserver.controller.MExtensionServerController
+ object EmbeddedBridge {
+     private val lock = Any()
+     private var controller: MExtensionServerController? = null
++    private var activeTokenHash: ByteArray? = null
++
++    /** Tests replace the extension side; the folder is the data directory the host passed to `start`. */
++    var servicesFactory: ((Path) -> BridgeServices)? = null
++    private val tokenPattern = Regex("^[0-9a-f]{64}$")
+ 
+     @JvmStatic
+     fun start(
+         port: Int,
+         appDir: String?,
++        token: String,
+     ): Int =
+         synchronized(lock) {
++            require(tokenPattern.matches(token)) { "token must be 64 lower-case hex characters" }
+             controller
+                 ?.takeIf(MExtensionServerController::isRunning)
+-                ?.getPort()
+-                ?.let { return@synchronized it }
++                ?.let {
++                    check(java.security.MessageDigest.isEqual(activeTokenHash, hash(token))) { "the bridge is already running" }
++                    return@synchronized it.getPort()
++                }
+ 
+             initApplication(appDir)
+-            MExtensionServerController("127.0.0.1")
++            LoopbackNet.loopbackOnly = true // every request goes to the host; nothing opens its own connection
++            MExtensionServerController("127.0.0.1", token, newServices(appDir))
+                 .also {
+                     it.start(port)
+                     controller = it
++                    activeTokenHash = hash(token)
+                 }.getPort()
+         }
+ 
++    /** The io folder the host shares with the jar is `jvm-io` inside the data directory. */
++    private fun newServices(appDir: String?): BridgeServices {
++        val dir = Path.of(appDir ?: System.getProperty("java.io.tmpdir"))
++        return servicesFactory?.invoke(dir) ?: BridgeServices(LoaderExtensionHost(), dir.resolve("jvm-io").toFile())
++    }
++
++    /** Only a hash is kept, so a restart can be recognised without holding the token itself. */
++    private fun hash(token: String): ByteArray =
++        java.security.MessageDigest
++            .getInstance("SHA-256")
++            .digest(token.toByteArray(Charsets.UTF_8))
++
+     @JvmStatic
+     fun pause() {
+         synchronized(lock) {
+@@ -38,6 +65,7 @@ object EmbeddedBridge {
+             // hook still performs full cleanup when the process exits.
+             controller?.pause()
+             controller = null
++            activeTokenHash = null
+         }
+     }
+ 
+@@ -46,6 +74,7 @@ object EmbeddedBridge {
+         synchronized(lock) {
+             controller?.stop()
+             controller = null
++            activeTokenHash = null
+         }
+     }
+ 
+diff --git a/server/src/main/kotlin/mextensionserver/controller/DalvikHandler.kt b/server/src/main/kotlin/mextensionserver/controller/DalvikHandler.kt
+index 6a77e1a..5a28abe 100644
+--- a/server/src/main/kotlin/mextensionserver/controller/DalvikHandler.kt
++++ b/server/src/main/kotlin/mextensionserver/controller/DalvikHandler.kt
+@@ -176,9 +176,11 @@ class DalvikHandler {
+                 }
+                 else -> NanoHTTPD.Response.Status.INTERNAL_ERROR
+             }
++        val classified = ErrorKinds.classify(error)
+         val errorResponse =
+             mapOf(
+-                "error" to (error.message ?: error.javaClass.simpleName),
++                "error" to classified.message,
++                "kind" to classified.kind,
+                 "code" to
+                     when (error) {
+                         is MExtensionServerLoader.ExtensionNotLoadedException -> 409
+diff --git a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
+index e59c6c9..6425980 100644
+--- a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
++++ b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
+@@ -1,25 +1,43 @@
+ package mextensionserver.controller
+ 
+ import fi.iki.elonen.NanoHTTPD
++import fi.iki.elonen.NanoWSD
+ import io.github.oshai.kotlinlogging.KotlinLogging
+ import mextensionserver.impl.MExtensionServerLoader
+ import mextensionserver.impl.MihonImageProxy
+ import mextensionserver.impl.MihonVideoProxy
+ import java.io.IOException
++import java.security.MessageDigest
++import java.util.concurrent.atomic.AtomicBoolean
+ 
+ class MExtensionServerController(
+     private val bindHost: String? = null,
++    /** When set, every request must carry `Authorization: Bearer <token>`; see [authorize]. */
++    private val token: String? = null,
++    private val services: BridgeServices? = null,
+ ) {
+     private val logger = KotlinLogging.logger {}
+     private var server: WebServer? = null
+ 
++    /** `Bearer <token>` as bytes; wiped after the first accepted upgrade. Null while no token is required. */
++    @Volatile
++    private var expectedHeader: ByteArray? = token?.let { "Bearer $it".toByteArray(Charsets.UTF_8) }
++    private val authRequired = token != null
++    private val upgraded = AtomicBoolean(false)
++
+     fun start(port: Int) {
+         try {
+             server = WebServer(port)
+-            server?.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
++            // The loopback socket is quiet between calls: no read timeout (the default 5 s would close it).
++            server?.start(if (services != null) 0 else NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+             val actualPort = server?.listeningPort ?: 0
+-            MihonImageProxy.configure(actualPort)
+-            MihonVideoProxy.configure(actualPort)
++            if (services != null) {
++                // Results carry the extension's own addresses; the host fetches images with fetchImage.
++                MihonImageProxy.disable()
++            } else {
++                MihonImageProxy.configure(actualPort)
++                MihonVideoProxy.configure(actualPort)
++            }
+             logger.info { "mextensionserver server started on port $actualPort" }
+         } catch (e: IOException) {
+             logger.error(e) { "Failed to start mextensionserver server" }
+@@ -40,6 +58,7 @@ class MExtensionServerController(
+     fun pause() {
+         server?.stop()
+         server = null
++        services?.close() // a restart builds a new controller with new services
+         logger.info { "mextensionserver server stopped" }
+     }
+ 
+@@ -49,17 +68,77 @@ class MExtensionServerController(
+ 
+     private inner class WebServer(
+         port: Int,
+-    ) : NanoHTTPD(bindHost, port) {
++    ) : NanoWSD(bindHost, port) {
++        override fun openWebSocket(handshake: IHTTPSession): WebSocket = BridgeSocket(handshake, requireNotNull(services))
++
+         override fun serve(session: IHTTPSession): Response =
++            when {
++                session.uri == HOST_PATH -> hostEndpoint(session)
++                // The embedded jar serves the loopback socket and nothing else.
++                authRequired && services != null -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
++                else -> authorize(session) ?: route(session)
++            }
++
++        /**
++         * The loopback channel (J3.2). Refusals come before the upgrade, in this order: path, not an upgrade (426),
++         * Host or Origin (403), a second upgrade (409), the token (401). Only one upgrade is ever accepted per
++         * launch; the token copy is wiped when it is.
++         */
++        private fun hostEndpoint(session: IHTTPSession): Response {
++            if (!authRequired || services == null) return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
++            if (!isWebsocketRequested(session)) return plain(UPGRADE_REQUIRED, "Upgrade Required")
++            if (wrongPlace(session)) return plain(Response.Status.FORBIDDEN, "Forbidden")
++            if (upgraded.get()) return plain(Response.Status.CONFLICT, "Conflict")
++            if (!tokenMatches(session)) return plain(Response.Status.UNAUTHORIZED, "Unauthorized")
++            if (!upgraded.compareAndSet(false, true)) return plain(Response.Status.CONFLICT, "Conflict")
++            val response = super.serve(session)
++            if (response.status == Response.Status.SWITCH_PROTOCOL) {
++                wipeToken()
++            } else {
++                upgraded.set(false) // the handshake itself was malformed: nothing was accepted
++            }
++            return response
++        }
++
++        private fun wrongPlace(session: IHTTPSession): Boolean =
++            session.headers.containsKey("origin") || session.headers["host"] != "127.0.0.1:$listeningPort"
++
++        private fun tokenMatches(session: IHTTPSession): Boolean {
++            val expected = expectedHeader ?: return false
++            val given = (session.headers["authorization"] ?: "").toByteArray(Charsets.UTF_8)
++            return MessageDigest.isEqual(given, expected)
++        }
++
++        private fun wipeToken() {
++            expectedHeader?.fill(0)
++            expectedHeader = null
++        }
++
++        private fun plain(
++            status: Response.IStatus,
++            text: String,
++        ): Response = newFixedLengthResponse(status, MIME_PLAINTEXT, text)
++
++        /**
++         * Host and Origin are checked before the token so a caller from the wrong place learns nothing about it.
++         * Returns null when the request may proceed.
++         */
++        private fun authorize(session: IHTTPSession): Response? {
++            if (!authRequired) return null
++            if (wrongPlace(session)) return plain(Response.Status.FORBIDDEN, "Forbidden")
++            if (!tokenMatches(session)) return plain(Response.Status.UNAUTHORIZED, "Unauthorized")
++            return null
++        }
++
++        private fun route(session: IHTTPSession): Response =
+             when (session.uri) {
+                 "/dalvik" -> DalvikHandler().serve(session)
+-                "/youtube/resolve" -> YouTubeHandler().serve(session)
+                 "/" -> newFixedLengthResponse("mextensionserver Server Running")
+                 "/capabilities" ->
+                     newFixedLengthResponse(
+                         Response.Status.OK,
+                         "application/json",
+-                        """{"mangatanMihonBridge":1,"mangayomiMihonBridge":1,"animeSeasons":true,"animeHosters":true,"sourceFactory":true,"preferenceCallbacks":true,"imageProxy":true,"videoProxy":true,"youtubeResolver":true,"sourceUrls":true,"extensionHandles":true,"extensionInfo":true,"extensionToasts":true,"webviewBridge":true,"remoteWebView":1}""",
++                        """{"mangatanMihonBridge":1,"mangayomiMihonBridge":1,"animeSeasons":true,"animeHosters":true,"sourceFactory":true,"preferenceCallbacks":true,"imageProxy":true,"videoProxy":true,"youtubeResolver":false,"sourceUrls":true,"extensionHandles":true,"extensionInfo":true,"extensionToasts":true,"webviewBridge":true,"remoteWebView":1}""",
+                     )
+                 "/stop" -> {
+                     newFixedLengthResponse("Server stopping").also {
+@@ -79,4 +158,14 @@ class MExtensionServerController(
+                     }
+             }
+     }
++
++    private companion object {
++        const val HOST_PATH = "/host"
++        val UPGRADE_REQUIRED =
++            object : NanoHTTPD.Response.IStatus {
++                override fun getRequestStatus() = 426
++
++                override fun getDescription() = "426 Upgrade Required"
++            }
++    }
+ }
+diff --git a/server/src/main/kotlin/mextensionserver/controller/YouTubeHandler.kt b/server/src/main/kotlin/mextensionserver/controller/YouTubeHandler.kt
+deleted file mode 100644
+index c499b61..0000000
+--- a/server/src/main/kotlin/mextensionserver/controller/YouTubeHandler.kt
++++ /dev/null
+@@ -1,46 +0,0 @@
+-package mextensionserver.controller
+-
+-import fi.iki.elonen.NanoHTTPD
+-import io.github.oshai.kotlinlogging.KotlinLogging
+-import mextensionserver.impl.NewPipeYouTubeResolver
+-import mextensionserver.impl.YouTubeVideoResolver
+-
+-class YouTubeHandler(
+-    private val resolver: YouTubeVideoResolver = NewPipeYouTubeResolver,
+-) {
+-    private val logger = KotlinLogging.logger {}
+-    private val objectMapper get() = JsonResponses.mapper
+-
+-    fun serve(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response = serveUrl(session.parameters["url"]?.firstOrNull())
+-
+-    internal fun serveUrl(requestUrl: String?): NanoHTTPD.Response {
+-        val url = requestUrl?.trim()
+-        if (url.isNullOrEmpty()) {
+-            return jsonError(NanoHTTPD.Response.Status.BAD_REQUEST, "Missing YouTube URL")
+-        }
+-
+-        return try {
+-            JsonResponses.fixedLength(
+-                NanoHTTPD.Response.Status.OK,
+-                "application/json",
+-                objectMapper.writeValueAsString(resolver.resolve(url)),
+-            )
+-        } catch (error: Throwable) {
+-            logger.error(error) { "Error resolving YouTube video" }
+-            jsonError(
+-                NanoHTTPD.Response.Status.INTERNAL_ERROR,
+-                error.message ?: error.javaClass.simpleName,
+-            )
+-        }
+-    }
+-
+-    private fun jsonError(
+-        status: NanoHTTPD.Response.Status,
+-        message: String,
+-    ): NanoHTTPD.Response =
+-        JsonResponses.fixedLength(
+-            status,
+-            "application/json",
+-            objectMapper.writeValueAsString(mapOf("error" to message)),
+-        )
+-}
+diff --git a/server/src/main/kotlin/mextensionserver/impl/MihonImageProxy.kt b/server/src/main/kotlin/mextensionserver/impl/MihonImageProxy.kt
+index dcd92f1..50429ca 100644
+--- a/server/src/main/kotlin/mextensionserver/impl/MihonImageProxy.kt
++++ b/server/src/main/kotlin/mextensionserver/impl/MihonImageProxy.kt
+@@ -264,6 +264,9 @@ internal object MihonImageProxy {
+         token: String,
+     ): String = "http://127.0.0.1:$currentPort/image/$token"
+ 
++    /** Turns the proxy off: nothing is registered and callers keep the extension's own addresses. */
++    fun disable() = clear()
++
+     fun clear() {
+         synchronized(lock) {
+             entriesByToken.clear()
+diff --git a/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt b/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt
+index 4a1c6dc..618b108 100644
+--- a/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt
++++ b/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt
+@@ -578,20 +578,14 @@ object MihonInvoker {
+                             !isStandardHttpUrl ||
+                             hasSolvedClearanceForImage(httpSource, rawImageUrl)
+ 
+-                    if (useProxy) {
+-                        JPage(
+-                            index = page.index,
+-                            url = page.url,
+-                            imageUrl =
+-                                MihonImageProxy.register(source, page)
+-                                    ?: run {
+-                                        if (page.imageUrl == null) {
+-                                            page.imageUrl = source.getImageUrl(page)
+-                                        }
+-                                        source.imageRequest(page).url.toString()
+-                                    },
+-                        )
++                    val proxied = if (useProxy) MihonImageProxy.register(source, page) else null
++                    if (proxied != null) {
++                        JPage(index = page.index, url = page.url, imageUrl = proxied)
+                     } else {
++                        // The extension's own address and headers (a two-step source is resolved first).
++                        if (page.imageUrl == null) {
++                            page.imageUrl = source.getImageUrl(page)
++                        }
+                         val request = httpSource.imageRequest(page)
+                         val directUrl = request.url.toString()
+                         val reqHeaders = request.headers
+diff --git a/server/src/main/kotlin/mextensionserver/impl/YouTubeResolver.kt b/server/src/main/kotlin/mextensionserver/impl/YouTubeResolver.kt
+deleted file mode 100644
+index 12d7bfe..0000000
+--- a/server/src/main/kotlin/mextensionserver/impl/YouTubeResolver.kt
++++ /dev/null
+@@ -1,187 +0,0 @@
+-package mextensionserver.impl
+-
+-import io.github.oshai.kotlinlogging.KotlinLogging
+-import mextensionserver.model.YouTubeResolveResponse
+-import mextensionserver.model.YouTubeStream
+-import mextensionserver.model.YouTubeTrack
+-import okhttp3.OkHttpClient
+-import okhttp3.RequestBody.Companion.toRequestBody
+-import org.schabi.newpipe.extractor.MediaFormat
+-import org.schabi.newpipe.extractor.NewPipe
+-import org.schabi.newpipe.extractor.ServiceList
+-import org.schabi.newpipe.extractor.downloader.Downloader
+-import org.schabi.newpipe.extractor.downloader.Request
+-import org.schabi.newpipe.extractor.downloader.Response
+-import org.schabi.newpipe.extractor.stream.AudioStream
+-import org.schabi.newpipe.extractor.stream.VideoStream
+-
+-fun interface YouTubeVideoResolver {
+-    fun resolve(url: String): YouTubeResolveResponse
+-}
+-
+-object NewPipeYouTubeResolver : YouTubeVideoResolver {
+-    private val logger = KotlinLogging.logger {}
+-    private val resolveLock = Any()
+-    private val client = OkHttpClient()
+-
+-    @Volatile
+-    private var initialized = false
+-
+-    override fun resolve(url: String): YouTubeResolveResponse =
+-        synchronized(resolveLock) {
+-            ensureInitialized()
+-            val extractor = ServiceList.YouTube.getStreamExtractor(url)
+-            extractor.fetchPage()
+-
+-            val subtitles =
+-                listOf(
+-                    runCatching { extractor.subtitlesDefault }.getOrDefault(emptyList()),
+-                    runCatching { extractor.getSubtitles(MediaFormat.VTT) }.getOrDefault(emptyList()),
+-                    runCatching { extractor.getSubtitles(MediaFormat.SRT) }.getOrDefault(emptyList()),
+-                    runCatching { extractor.getSubtitles(MediaFormat.TTML) }.getOrDefault(emptyList()),
+-                ).flatten()
+-                    .filter { it.content.isNotBlank() }
+-                    .map { subtitle ->
+-                        YouTubeTrack(
+-                            url = subtitle.content,
+-                            label =
+-                                subtitle.displayLanguageName
+-                                    ?: subtitle.languageTag
+-                                    ?: subtitle.locale?.displayLanguage
+-                                    ?: "Subtitle",
+-                        )
+-                    }.distinctBy { it.url to it.label }
+-
+-            val audios =
+-                extractor.audioStreams
+-                    .filter { it.content.isNotBlank() }
+-                    .sortedWith(
+-                        compareByDescending<AudioStream> {
+-                            it.audioTrackName?.contains("original", ignoreCase = true) == true ||
+-                                it.audioLocale?.displayName?.contains("original", ignoreCase = true) == true ||
+-                                it.quality?.contains("original", ignoreCase = true) == true
+-                        }.thenByDescending { it.averageBitrate },
+-                    ).map { audio ->
+-                        YouTubeTrack(
+-                            url = audio.content,
+-                            label =
+-                                audio.audioTrackName
+-                                    ?: audio.audioLocale?.displayLanguage
+-                                    ?: audio.quality
+-                                    ?: "Audio",
+-                        )
+-                    }.distinctBy { it.url to it.label }
+-            val playableAudios =
+-                audios.ifEmpty {
+-                    extractor.videoStreams
+-                        .firstOrNull { it.content.isNotBlank() && !it.isVideoOnly }
+-                        ?.let {
+-                            listOf(
+-                                YouTubeTrack(
+-                                    url = it.content,
+-                                    label = "Original audio (muxed fallback)",
+-                                ),
+-                            )
+-                        }.orEmpty()
+-                }
+-
+-            logger.info {
+-                "NewPipe ${extractor.id}: " +
+-                    "muxed=${extractor.videoStreams.size} " +
+-                    "(url=${extractor.videoStreams.count { it.content.isNotBlank() }}), " +
+-                    "videoOnly=${extractor.videoOnlyStreams.size} " +
+-                    "(url=${extractor.videoOnlyStreams.count { it.content.isNotBlank() }}), " +
+-                    "audio=${extractor.audioStreams.size} " +
+-                    "(url=${extractor.audioStreams.count { it.content.isNotBlank() }})"
+-            }
+-
+-            val streams =
+-                (extractor.videoStreams + extractor.videoOnlyStreams)
+-                    .filter { it.content.isNotBlank() }
+-                    .filter { !it.isVideoOnly || playableAudios.isNotEmpty() }
+-                    .sortedWith(
+-                        compareByDescending<VideoStream> {
+-                            parseResolution(it.resolution.ifBlank { it.quality.orEmpty() })
+-                        }.thenBy { it.isVideoOnly },
+-                    ).distinctBy { it.content }
+-                    .map { stream ->
+-                        val resolution = stream.resolution.ifBlank { stream.quality ?: "Video" }
+-                        val videoOnly = stream.isVideoOnly
+-                        YouTubeStream(
+-                            url = stream.content,
+-                            quality = resolution,
+-                            height = parseResolution(resolution).takeIf { it > 0 },
+-                            videoOnly = videoOnly,
+-                            subtitles = subtitles,
+-                            audios = if (videoOnly) playableAudios else emptyList(),
+-                        )
+-                    }
+-
+-            check(streams.isNotEmpty()) { "NewPipe returned no playable streams for $url" }
+-
+-            val channelId = extractor.uploaderUrl.substringAfterLast("/")
+-            YouTubeResolveResponse(
+-                videoId = extractor.id,
+-                title = extractor.name,
+-                url = extractor.url,
+-                durationSeconds = extractor.length,
+-                uploadDateMillis =
+-                    extractor.uploadDate
+-                        ?.offsetDateTime()
+-                        ?.toInstant()
+-                        ?.toEpochMilli(),
+-                thumbnailUrl =
+-                    extractor.thumbnails
+-                        .maxByOrNull { it.width }
+-                        ?.url
+-                        .orEmpty(),
+-                description = extractor.description.content,
+-                channelId = channelId,
+-                channelName = extractor.uploaderName,
+-                channelUrl = extractor.uploaderUrl,
+-                streams = streams,
+-            )
+-        }
+-
+-    private fun ensureInitialized() {
+-        if (initialized) return
+-        synchronized(this) {
+-            if (initialized) return
+-            NewPipe.init(
+-                object : Downloader() {
+-                    override fun execute(request: Request): Response {
+-                        val call =
+-                            okhttp3.Request
+-                                .Builder()
+-                                .url(request.url())
+-                                .method(
+-                                    request.httpMethod(),
+-                                    request.dataToSend()?.toRequestBody(null),
+-                                ).apply {
+-                                    request.headers().forEach { (name, values) ->
+-                                        values.forEach { value -> addHeader(name, value) }
+-                                    }
+-                                }.build()
+-                        client.newCall(call).execute().use { response ->
+-                            return Response(
+-                                response.code,
+-                                response.message,
+-                                response.headers.toMultimap(),
+-                                response.body.string(),
+-                                response.request.url.toString(),
+-                            )
+-                        }
+-                    }
+-                },
+-            )
+-            initialized = true
+-        }
+-    }
+-
+-    private fun parseResolution(value: String): Int =
+-        Regex("""(\d{3,4})\s*[pP]""")
+-            .find(value)
+-            ?.groupValues
+-            ?.get(1)
+-            ?.toIntOrNull() ?: 0
+-}
+diff --git a/server/src/main/kotlin/mextensionserver/model/YouTubeModels.kt b/server/src/main/kotlin/mextensionserver/model/YouTubeModels.kt
+deleted file mode 100644
+index 5e01814..0000000
+--- a/server/src/main/kotlin/mextensionserver/model/YouTubeModels.kt
++++ /dev/null
+@@ -1,29 +0,0 @@
+-package mextensionserver.model
+-
+-data class YouTubeResolveResponse(
+-    val videoId: String,
+-    val title: String,
+-    val url: String,
+-    val durationSeconds: Long,
+-    val uploadDateMillis: Long?,
+-    val thumbnailUrl: String,
+-    val description: String,
+-    val channelId: String,
+-    val channelName: String,
+-    val channelUrl: String,
+-    val streams: List<YouTubeStream>,
+-)
+-
+-data class YouTubeStream(
+-    val url: String,
+-    val quality: String,
+-    val height: Int?,
+-    val videoOnly: Boolean,
+-    val subtitles: List<YouTubeTrack>,
+-    val audios: List<YouTubeTrack>,
+-)
+-
+-data class YouTubeTrack(
+-    val url: String,
+-    val label: String,
+-)
+diff --git a/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt b/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
+index 70fe740..f7e8831 100644
+--- a/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
++++ b/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
+@@ -1,52 +1,57 @@
+ package mextensionserver
+ 
+-import java.net.HttpURLConnection
+-import java.net.URI
++import java.net.Socket
+ import java.nio.file.Files
+ import kotlin.io.path.deleteRecursively
+ import kotlin.test.AfterTest
+ import kotlin.test.Test
+ import kotlin.test.assertEquals
++import kotlin.test.assertFailsWith
+ import kotlin.test.assertFalse
+ import kotlin.test.assertTrue
+ 
++private const val TOKEN = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
++
+ class EmbeddedBridgeTest {
+     @AfterTest
+     fun stopBridge() {
+         EmbeddedBridge.stop()
+     }
+ 
++    private fun answers(port: Int): Boolean = runCatching { Socket("127.0.0.1", port).use { true } }.getOrDefault(false)
++
+     @Test
+-    fun `starts on loopback and can be restarted`() {
++    fun `starts on loopback and can be paused and restarted on the same port`() {
+         val appDir = Files.createTempDirectory("mextension-embedded-test")
+         try {
+-            val port = EmbeddedBridge.start(0, appDir.toString())
+-
++            val port = EmbeddedBridge.start(0, appDir.toString(), TOKEN)
+             assertTrue(port > 0)
+             assertTrue(EmbeddedBridge.isRunning())
+-            assertEquals(port, EmbeddedBridge.start(0, appDir.toString()))
+-
+-            val connection =
+-                URI("http://127.0.0.1:$port/").toURL().openConnection() as HttpURLConnection
+-            try {
+-                assertEquals(200, connection.responseCode)
+-                assertEquals("mextensionserver Server Running", connection.inputStream.bufferedReader().readText())
+-            } finally {
+-                connection.disconnect()
+-            }
+-            val capabilities =
+-                URI("http://127.0.0.1:$port/capabilities").toURL().readText()
+-            assertTrue(capabilities.contains("\"youtubeResolver\":true"))
++            assertEquals(port, EmbeddedBridge.start(0, appDir.toString(), TOKEN))
++            assertTrue(answers(port))
+ 
+             EmbeddedBridge.pause()
+             assertFalse(EmbeddedBridge.isRunning())
+-            assertEquals(port, EmbeddedBridge.start(port, appDir.toString()))
++            assertEquals(port, EmbeddedBridge.start(port, appDir.toString(), TOKEN))
+             assertTrue(EmbeddedBridge.isRunning())
+ 
+             EmbeddedBridge.stop()
+             assertFalse(EmbeddedBridge.isRunning())
+         } finally {
+-            appDir.deleteRecursively()
++            runCatching { appDir.deleteRecursively() } // cleanup only: a background thread may still be writing
++        }
++    }
++
++    @Test
++    fun `a token that is not 64 lower-case hex characters is refused, and a running bridge refuses another token`() {
++        val appDir = Files.createTempDirectory("mextension-embedded-test")
++        try {
++            assertFailsWith<IllegalArgumentException> { EmbeddedBridge.start(0, appDir.toString(), "short") }
++            assertFailsWith<IllegalArgumentException> { EmbeddedBridge.start(0, appDir.toString(), TOKEN.uppercase()) }
++            EmbeddedBridge.start(0, appDir.toString(), TOKEN)
++            assertFailsWith<IllegalStateException> { EmbeddedBridge.start(0, appDir.toString(), "f".repeat(64)) }
++        } finally {
++            runCatching { appDir.deleteRecursively() } // cleanup only: a background thread may still be writing
+         }
+     }
+ }
+diff --git a/server/src/test/kotlin/mextensionserver/controller/YouTubeHandlerTest.kt b/server/src/test/kotlin/mextensionserver/controller/YouTubeHandlerTest.kt
+deleted file mode 100644
+index c300108..0000000
+--- a/server/src/test/kotlin/mextensionserver/controller/YouTubeHandlerTest.kt
++++ /dev/null
+@@ -1,70 +0,0 @@
+-package mextensionserver.controller
+-
+-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+-import com.fasterxml.jackson.module.kotlin.readValue
+-import fi.iki.elonen.NanoHTTPD
+-import mextensionserver.impl.YouTubeVideoResolver
+-import mextensionserver.model.YouTubeResolveResponse
+-import mextensionserver.model.YouTubeStream
+-import mextensionserver.model.YouTubeTrack
+-import kotlin.test.Test
+-import kotlin.test.assertEquals
+-import kotlin.test.assertTrue
+-
+-class YouTubeHandlerTest {
+-    private val resolved =
+-        YouTubeResolveResponse(
+-            videoId = "gpXIS_yI7HM",
+-            title = "Trip to Okayama",
+-            url = "https://www.youtube.com/watch?v=gpXIS_yI7HM",
+-            durationSeconds = 671,
+-            uploadDateMillis = 1_785_283_200_000,
+-            thumbnailUrl = "https://i.ytimg.com/vi/gpXIS_yI7HM/maxresdefault.jpg",
+-            description = "Test description",
+-            channelId = "UC-test",
+-            channelName = "Test channel",
+-            channelUrl = "https://www.youtube.com/channel/UC-test",
+-            streams =
+-                listOf(
+-                    YouTubeStream(
+-                        url = "https://video.example/stream",
+-                        quality = "1080p",
+-                        height = 1080,
+-                        videoOnly = true,
+-                        subtitles = listOf(YouTubeTrack("https://text.example/en.vtt", "English")),
+-                        audios = listOf(YouTubeTrack("https://audio.example/stream", "Original audio")),
+-                    ),
+-                ),
+-        )
+-
+-    @Test
+-    fun `returns NewPipe metadata and tracks as JSON`() {
+-        val handler = YouTubeHandler(YouTubeVideoResolver { resolved })
+-        val response = handler.serveUrl(resolved.url)
+-
+-        assertEquals(NanoHTTPD.Response.Status.OK, response.status)
+-        val body =
+-            response.data.bufferedReader().use {
+-                jacksonObjectMapper().readValue<Map<String, Any?>>(it.readText())
+-            }
+-        assertEquals("gpXIS_yI7HM", body["videoId"])
+-        assertEquals("Trip to Okayama", body["title"])
+-        val streams = body["streams"] as List<*>
+-        val stream = streams.single() as Map<*, *>
+-        assertEquals("1080p", stream["quality"])
+-        assertTrue((stream["audios"] as List<*>).isNotEmpty())
+-        assertTrue((stream["subtitles"] as List<*>).isNotEmpty())
+-    }
+-
+-    @Test
+-    fun `rejects an empty URL without invoking NewPipe`() {
+-        val handler =
+-            YouTubeHandler(
+-                YouTubeVideoResolver {
+-                    error("Resolver should not be called")
+-                },
+-            )
+-
+-        assertEquals(NanoHTTPD.Response.Status.BAD_REQUEST, handler.serveUrl(" ").status)
+-    }
+-}
+diff --git a/server/src/test/kotlin/mextensionserver/impl/MihonInvokerTest.kt b/server/src/test/kotlin/mextensionserver/impl/MihonInvokerTest.kt
+index 861d934..3386f08 100644
+--- a/server/src/test/kotlin/mextensionserver/impl/MihonInvokerTest.kt
++++ b/server/src/test/kotlin/mextensionserver/impl/MihonInvokerTest.kt
+@@ -373,6 +373,46 @@ class MihonInvokerTest {
+         MihonImageProxy.clear()
+     }
+ 
++    @Test
++    fun `with the image proxy off, pages keep the extension's own address and headers even with custom interceptors`() {
++        MihonImageProxy.disable()
++        val jar = createTempFile(prefix = "mextensionserver-test-", suffix = ".jar").toFile()
++        val packageInfo =
++            PackageInfo().apply {
++                packageName = "eu.kanade.tachiyomi.extension.en.noproxytest"
++                versionName = "1.0.0"
++                versionCode = 1
++                applicationInfo = ApplicationInfo()
++            }
++        val extension =
++            MExtensionServerLoader.LoadedExtension(
++                initialSources = listOf(InterceptorHttpSource()),
++                packageInfo = packageInfo,
++                jarFile = jar,
++                classLoader = URLClassLoader(emptyArray()),
++            )
++
++        @Suppress("UNCHECKED_CAST")
++        val result =
++            MihonInvoker.invokeMethod(
++                extension,
++                DataBody(method = "getPageList", chapterData = ChapterData(url = "/ch1")),
++            ) as List<JPage>
++
++        assertEquals("https://cdn.example.test/ch1/01.jpg", result[0].imageUrl)
++        assertEquals("https://example.test/", result[0].headers?.get("Referer"))
++        assertTrue(result.none { it.imageUrl?.contains("127.0.0.1") == true || it.imageUrl?.contains("/image/") == true })
++        extension.close()
++    }
++
++    @Test
++    fun `a disabled image proxy registers nothing for pages or covers`() {
++        MihonImageProxy.disable()
++        val source = DirectHttpSource()
++        assertEquals(null, MihonImageProxy.register(source, Page(0, "/p", "https://cdn.example.test/1.jpg")))
++        assertEquals(null, MihonImageProxy.registerPoster(source, "T", "https://cdn.example.test/c.jpg"))
++    }
++
+     private open class DirectHttpSource : HttpSource() {
+         override val id = 100L
+         override val name = "Direct source"
