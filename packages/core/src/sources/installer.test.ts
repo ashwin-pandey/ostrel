@@ -7,7 +7,7 @@ import { BodyTooLargeError, type Ports } from '../ports';
 import { failOn } from '../testing/fault';
 import { createFakePorts, type FakePorts } from '../testing/fakes';
 import { buildPackage, buildRepo, buildZip, makeKeyPair, signPackage, type BuiltRepo, type KeyPair } from '../testing/fixtures';
-import { AlreadyInstalledError, BadUrlError, DowngradeError, NotTrustedError, PackageHostError, PackageVerifyError, PlanConsumedError, RepoKeyChangedError, UnsupportedSdkError, UninstallBlockedError } from './errors';
+import { AlreadyInstalledError, BadUrlError, DowngradeError, NotTrustedError, PackageHostError, PackageVerifyError, PlanConsumedError, ReapprovalRequiredError, RepoKeyChangedError, UnsupportedSdkError, UninstallBlockedError } from './errors';
 
 const BASE = 'https://repo.example.invalid/main/';
 const URL_ = `${BASE}catalog.json`;
@@ -316,6 +316,62 @@ describe('update', () => {
       if (name === 'a changed contentWarning') expect(plan.contentWarning).toEqual({ from: 'safe', to: 'mixed' });
     });
   }
+
+  // S1-05 (security review, Phase 1): applyUpdate used to apply a widening update with the same bare confirm: true.
+  describe('a widening update needs explicit re-approval', () => {
+    const widenings: [string, PkgOpts][] = [
+      ['a new domain', { domains: ['fixture.example.invalid', 'extra.example.invalid'] }],
+      ['a new permission', { permissions: ['net', 'storage'] }],
+      ['a changed contentWarning', { contentWarning: 'mixed' }],
+    ];
+    for (const [name, change] of widenings) {
+      it(`${name}: refused with ReapprovalRequiredError without approveWidening, applied with it`, async () => {
+        const { ports, core, repo, serve } = await setup();
+        const v1 = await planAndInstall(core, repo.id);
+        await serve([pkg(ID, { ...change, version: 2 })]);
+        await expect(core.sources.applyUpdate(await core.sources.planUpdate(v1.id), true)).rejects.toBeInstanceOf(ReapprovalRequiredError);
+        await expect(core.sources.applyUpdate(await core.sources.planUpdate(v1.id), true, { approveWidening: false })).rejects.toBeInstanceOf(ReapprovalRequiredError);
+        expect((await pkgRows(ports))[0]?.version).toBe(1);
+        const v2 = await core.sources.applyUpdate(await core.sources.planUpdate(v1.id), true, { approveWidening: true });
+        expect(v2.version).toBe(2);
+      });
+    }
+
+    it('the check does not trust the plan: a plan edited to say requiresReapproval false is still refused', async () => {
+      const { ports, core, repo, serve } = await setup();
+      const v1 = await planAndInstall(core, repo.id);
+      await serve([pkg(ID, { permissions: ['net', 'storage'], version: 2 })]);
+      const plan = await core.sources.planUpdate(v1.id);
+      const forged = { ...plan, requiresReapproval: false, addedPermissions: [] };
+      await expect(core.sources.applyUpdate(forged, true)).rejects.toBeInstanceOf(ReapprovalRequiredError);
+      expect((await pkgRows(ports))[0]?.version).toBe(1);
+    });
+
+    it('an update that does not widen applies without approveWidening', async () => {
+      const { core, repo, serve } = await setup();
+      const v1 = await planAndInstall(core, repo.id);
+      await serve([pkg(ID, { version: 2 })]);
+      expect((await core.sources.applyUpdate(await core.sources.planUpdate(v1.id), true)).version).toBe(2);
+    });
+
+    it('only the boolean true counts as approval', async () => {
+      const { core, repo, serve } = await setup();
+      const v1 = await planAndInstall(core, repo.id);
+      await serve([pkg(ID, { permissions: ['net', 'storage'], version: 2 })]);
+      await expect(core.sources.applyUpdate(await core.sources.planUpdate(v1.id), true, { approveWidening: 'yes' as unknown as true })).rejects.toBeInstanceOf(ReapprovalRequiredError);
+    });
+  });
+
+  // S1-06 (security review, Phase 1): sources of a key-changed repository stayed listed with no sign of the problem.
+  it('sources of a key-changed repository stay listed but are marked blocked, and are unblocked when the original key returns', async () => {
+    const { core, repo, serve } = await setup();
+    await planAndInstall(core, repo.id);
+    expect((await core.sources.listSources()).map((s) => s.blocked)).toEqual([undefined]);
+    expect(await serve([pkg(ID, { version: 2 })], { keys: KEY_B })).toBe('key-changed');
+    expect((await core.sources.listSources()).map((s) => s.blocked)).toEqual(['key-changed']);
+    await serve([pkg(ID, { version: 1 })], { keys: KEY_A });
+    expect((await core.sources.listSources()).map((s) => s.blocked)).toEqual([undefined]);
+  });
 
   it('planUpdate rejects a version that is not newer', async () => {
     const { core, repo } = await setup();

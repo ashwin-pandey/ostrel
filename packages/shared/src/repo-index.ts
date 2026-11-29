@@ -60,6 +60,8 @@ export const RepoIndexSchema = z.object({
 });
 export type RepoIndex = z.infer<typeof RepoIndexSchema>;
 
+const GUNZIP_SLICE = 4096;
+
 function gunzipCapped(data: Uint8Array, cap: number): Uint8Array {
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -69,7 +71,9 @@ function gunzipCapped(data: Uint8Array, cap: number): Uint8Array {
     chunks.push(chunk);
   });
   try {
-    stream.push(data, true);
+    // fflate inflates a whole pushed buffer before calling back, so the cap only bounds memory if the input goes in
+    // small slices (a slice of 4 KB expands to about 4 MB at worst) and the counter is checked after each one.
+    for (let at = 0; at < data.length || at === 0; at += GUNZIP_SLICE) stream.push(data.subarray(at, at + GUNZIP_SLICE), at + GUNZIP_SLICE >= data.length);
   } catch (e) {
     if (e instanceof RepoIndexError) throw e;
     throw new RepoIndexError('INVALID', 'repository index is not valid gzip data');

@@ -6,7 +6,7 @@ import { createCallBudget, type CallBudget } from '../net/budget';
 import type { GatewayError } from '../net/errors';
 import { createGateway, type Gateway } from '../net/gateway';
 import type { Ports } from '../ports';
-import { NoRunnerError, SourceDisabledError, SourceError, SourceNotFoundError, SourceResultError, WrongContentTypeError } from './errors';
+import { NoRunnerError, RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError, SourceResultError, WrongContentTypeError } from './errors';
 import { createHostApi, type LogLine } from './host-api';
 import { toSourcePkg } from './rows';
 
@@ -20,7 +20,7 @@ export type InvokerOptions = {
 const DAY_MS = 24 * 3_600_000;
 const MAX_ITEMS = { page: 500, chapters: 10_000, pages: 2_000, filters: 100, settings: 100 } as const;
 
-type Row = SourcePkgRow & { source_id: number; source_key: string; source_name: string; source_lang: string; source_home_url: string | null; source_message: string | null; source_pinned: number };
+type Row = SourcePkgRow & { key_changed: number; source_id: number; source_key: string; source_name: string; source_lang: string; source_home_url: string | null; source_message: string | null; source_pinned: number };
 
 /** Item-by-item validation: the valid items are kept in `partial`, anything else is dropped and counted. */
 type ItemSchema<T> = { safeParse(value: unknown): { success: true; data: T } | { success: false } };
@@ -120,8 +120,9 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
   async function load(sourceId: number): Promise<Row> {
     const [row] = await db.query<Row>(
       `SELECT p.*, s.id AS source_id, s.key AS source_key, s.name AS source_name, s.lang AS source_lang,
-              s.home_url AS source_home_url, s.message AS source_message, s.pinned AS source_pinned
-       FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id WHERE s.id = ?`,
+              s.home_url AS source_home_url, s.message AS source_message, s.pinned AS source_pinned,
+              COALESCE(r.key_changed, 0) AS key_changed
+       FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id LEFT JOIN repo r ON r.id = p.repo_id WHERE s.id = ?`,
       [sourceId],
     );
     if (!row) throw new SourceNotFoundError(sourceId);
@@ -134,6 +135,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
     const row = await load(sourceId);
     const pkg = toSourcePkg(row);
     if (!pkg.enabled || pkg.trustedAt === null) throw new SourceDisabledError();
+    if (row.key_changed === 1) throw new RepoKeyChangedError();
     if ((method === 'getPages' && pkg.contentType !== 'manga') || (method === 'getNovelChapter' && pkg.contentType !== 'novel')) throw new WrongContentTypeError(method, pkg.contentType);
 
     let code: string;

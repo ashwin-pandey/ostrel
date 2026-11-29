@@ -39,7 +39,8 @@ function sanitize(headers: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [raw, value] of Object.entries(headers)) {
     const name = raw.toLowerCase();
-    if (DENIED_REQUEST_HEADERS.includes(name) || DENIED_REQUEST_HEADER_PREFIXES.some((p) => name.startsWith(p))) continue;
+    // `cookie` is on the deny-list for sources, but the gateway is its only trusted writer (the cookie jar), so it passes here.
+    if ((name !== 'cookie' && DENIED_REQUEST_HEADERS.includes(name)) || DENIED_REQUEST_HEADER_PREFIXES.some((p) => name.startsWith(p))) continue;
     if (!/^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(name) || /[\r\n\0]/.test(value)) continue;
     out[name] = value;
   }

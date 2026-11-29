@@ -4,6 +4,7 @@ import { PackageError } from './errors';
 export const MAX_UNPACKED_BYTES = 20 * 1024 * 1024;
 export const MAX_ENTRIES = 200;
 export const MAX_CODE_BYTES = 2 * 1024 * 1024;
+const PUSH_SLICE = 4096;
 const ALLOWED = new Set(['manifest.json', 'index.js', 'icon.png']);
 
 /** Number of entries according to the end-of-central-directory record, or null when there is none (not a zip). */
@@ -61,7 +62,9 @@ export async function extractPackage(zip: Uint8Array): Promise<{ manifest: Uint8
     });
     unzip.register(UnzipInflate);
     unzip.register(UnzipPassThrough);
-    unzip.push(zip, true);
+    // fflate inflates a whole pushed buffer before calling `ondata`, so the caps above only bound memory if the archive
+    // goes in small slices (4 KB of deflate expands to about 4 MB at worst); a cap hit throws out of `push`.
+    for (let at = 0; at < zip.length; at += PUSH_SLICE) unzip.push(zip.subarray(at, at + PUSH_SLICE), at + PUSH_SLICE >= zip.length);
   } catch (e) {
     if (e instanceof PackageError) throw e;
     throw new PackageError('NOT_ZIP', 'the package archive is damaged');

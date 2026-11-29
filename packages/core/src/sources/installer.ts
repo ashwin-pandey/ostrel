@@ -15,6 +15,7 @@ import {
   PackageVerifyError,
   PkgNotFoundError,
   PlanConsumedError,
+  ReapprovalRequiredError,
   RepoKeyChangedError,
   RepoNotFoundError,
   UninstallBlockedError,
@@ -254,10 +255,10 @@ export function createSourceInstaller(
     list: async () => (await db.query<SourcePkgRow>('SELECT * FROM source_pkg ORDER BY id')).map(toSourcePkg),
 
     async listSources(): Promise<SourceInfo[]> {
-      const rows = await db.query<{ id: number; source_pkg_id: number; key: string; name: string; lang: string; home_url: string | null; message: string | null; pinned: number; content_type: SourceInfo['contentType']; content_warning: SourceInfo['contentWarning']; enabled: number }>(
-        'SELECT s.id, s.source_pkg_id, s.key, s.name, s.lang, s.home_url, s.message, s.pinned, p.content_type, p.content_warning, p.enabled FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id ORDER BY s.id',
+      const rows = await db.query<{ id: number; source_pkg_id: number; key: string; name: string; lang: string; home_url: string | null; message: string | null; pinned: number; content_type: SourceInfo['contentType']; content_warning: SourceInfo['contentWarning']; enabled: number; key_changed: number }>(
+        'SELECT s.id, s.source_pkg_id, s.key, s.name, s.lang, s.home_url, s.message, s.pinned, p.content_type, p.content_warning, p.enabled, COALESCE(r.key_changed, 0) AS key_changed FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id LEFT JOIN repo r ON r.id = p.repo_id ORDER BY s.id',
       );
-      return rows.map((r) => ({ id: r.id, pkgRowId: r.source_pkg_id, key: r.key, name: r.name, lang: r.lang, homeUrl: r.home_url, message: r.message, pinned: r.pinned === 1, contentType: r.content_type, contentWarning: r.content_warning, enabled: r.enabled === 1 }));
+      return rows.map((r) => ({ id: r.id, pkgRowId: r.source_pkg_id, key: r.key, name: r.name, lang: r.lang, homeUrl: r.home_url, message: r.message, pinned: r.pinned === 1, contentType: r.content_type, contentWarning: r.content_warning, enabled: r.enabled === 1, ...(r.key_changed === 1 ? { blocked: 'key-changed' as const } : {}) }));
     },
 
     async available(repoId: number): Promise<AvailablePackage[]> {
@@ -352,7 +353,7 @@ export function createSourceInstaller(
       };
     },
 
-    applyUpdate: (plan: UpdatePlan, confirm: true) => {
+    applyUpdate: (plan: UpdatePlan, confirm: true, opts?: { approveWidening?: boolean }) => {
       const refused = unconfirmed(confirm);
       if (refused) return refused;
       if (plan.keyChanged) return Promise.reject(new RepoKeyChangedError());
@@ -363,6 +364,17 @@ export function createSourceInstaller(
         if (existing.trusted_at === null) throw new NotTrustedError();
         if (existing.signing_key !== repo.signing_key || existing.pkg_id !== manifest.id) throw new RepoKeyChangedError();
         if (manifest.version <= existing.version) throw new DowngradeError();
+        // Recomputed from the verified manifest: the plan the caller holds is not evidence of what it approved.
+        const oldDomains = JSON.parse(existing.domains_json) as string[];
+        const oldPerms = JSON.parse(existing.perms_json) as Permission[];
+        const widening = {
+          addedDomains: manifest.domains.filter((d) => !covered(d, oldDomains)),
+          addedPermissions: manifest.permissions.filter((p) => !oldPerms.includes(p)),
+          contentWarningChanged: manifest.contentWarning !== existing.content_warning,
+        };
+        if ((widening.addedDomains.length > 0 || widening.addedPermissions.length > 0 || widening.contentWarningChanged) && opts?.approveWidening !== true) {
+          throw new ReapprovalRequiredError(widening);
+        }
         return toSourcePkg(await commit({ repo, manifest, extracted, sha, existing }));
       });
     },
