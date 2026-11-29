@@ -16,6 +16,12 @@ import kotlin.test.assertTrue
 
 /** fetchImage: the image goes through the extension's own client, so interceptors that rewrite or descramble run (J3.7). */
 class ImageFetcherTest {
+    @kotlin.test.BeforeTest
+    fun callForTheThread() = CallContext.bind(CallContext.Ctx("test-call", System.nanoTime() + 3_600_000_000_000L, null, "com.example.test"))
+
+    @kotlin.test.AfterTest
+    fun noCallAfter() = CallContext.bind(null)
+
     private val dir = Files.createTempDirectory("image-fetcher-test")
 
     @AfterTest

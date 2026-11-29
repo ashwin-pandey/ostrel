@@ -19,6 +19,7 @@ interface WebTransport {
     fun solve(
         callId: String,
         sourceKey: String?,
+        pkg: String,
         url: String,
         userAgent: String,
         timeoutMs: Long,
@@ -78,7 +79,7 @@ object ChallengeSolver {
                 future.complete(SolveOutcome(false, "busy"))
                 return null
             }
-            val outcome = web.solve(ctx.callId, ctx.sourceKey, url, userAgent, minOf(remainingMs, MAX_SOLVE_MS))
+            val outcome = web.solve(ctx.callId, ctx.sourceKey, ctx.pkg, url, userAgent, minOf(remainingMs, MAX_SOLVE_MS))
             future.complete(outcome)
             return outcome
         } catch (t: Throwable) {

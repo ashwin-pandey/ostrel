@@ -46,6 +46,11 @@ class BridgeServices(
     val privateDir: File = File(ioDir.absoluteFile.parentFile, "jvm-private"),
 ) : AutoCloseable {
     val maxCalls = maxCalls
+
+    init {
+        // Names are answered with a token for the asking call; a cached answer would hand one call's token to another.
+        if (mextensionserver.net.LoopbackNet.loopbackOnly) mextensionserver.net.LoopbackResolverProvider.verifyNoNameCache()
+    }
     val runner = CallRunner(maxCalls, maxAbandoned)
 
     /** Runs the blocking parts of requests so the socket's own thread only reads and writes. */
@@ -77,6 +82,8 @@ class LoaderExtensionHost : ExtensionHost {
     ): JsonNode {
         val invocation =
             MExtensionServerLoader.invokeWithExtension(Base64.getEncoder().encodeToString(apk), null) { ext ->
+                // the extension's classes are known by their loader from here on
+                ext.sources.firstOrNull()?.javaClass?.classLoader?.let { mextensionserver.net.PackageLoaders.register(it, pkg) }
                 MihonInvoker.invokeMethod(ext, DataBody(method = "extensionInfo"))
             }
         handles[pkg] = invocation.extensionId
@@ -153,7 +160,13 @@ class LoaderExtensionHost : ExtensionHost {
                 }
             }.result
         // Android asks for an app restart after some settings change; here that is starting the package again.
-        if (call.extensionMethod == "setPreference") apks[pkg]?.let { MExtensionServerLoader.reload(it) }
+        if (call.extensionMethod == "setPreference") {
+            apks[pkg]?.let { MExtensionServerLoader.reload(it) }
+            // the started-again extension has a new class loader
+            MExtensionServerLoader.invokeWithExtension(null, handle) { ext ->
+                ext.sources.firstOrNull()?.javaClass?.classLoader?.let { mextensionserver.net.PackageLoaders.register(it, pkg) }
+            }
+        }
         return answer
     }
 

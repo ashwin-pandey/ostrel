@@ -134,6 +134,52 @@ class ApkSigningBlockTest {
         assertEquals(expected("a"), ApkInspector.verifiedSigner(file(v1)), "no block: the v1 signature is used")
     }
 
+    @Test
+    fun `when an id appears twice the first pair is the one that counts, as on Android (Q-01)`() {
+        // the first pair is damaged, the second is fine: a verifier that took the last would accept this
+        val bytes = TestApkSigner.sign(plain, 2, listOf(Triple(key("a"), Algo.RSA_PKCS1_SHA256, Fault())), leadingInvalidPair = true)
+        rejected(bytes)
+    }
+
+    @Test
+    fun `a key weaker than RSA 2048 is refused even when its signature verifies (Q-02)`() {
+        val weak = TestApkSigner.weakKey()
+        val bytes = TestApkSigner.sign(plain, 2, listOf(Triple(weak, Algo.RSA_PKCS1_SHA256, Fault())))
+        rejected(bytes, "key is too weak")
+    }
+
+    @Test
+    fun `key strength floor, RSA 2048 and EC 256`() {
+        val rsa2048 = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public
+        val rsa1024 = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(1024) }.generateKeyPair().public
+        val p256 = java.security.KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair().public
+        ApkSigningBlock.requireStrongKey(rsa2048)
+        ApkSigningBlock.requireStrongKey(p256)
+        assertFailsWith<ApkInspector.Rejected> { ApkSigningBlock.requireStrongKey(rsa1024) }
+        // a 192-bit curve (not available from the JDK any more): only its size matters to the check
+        val p192 = java.math.BigInteger.ONE.shiftLeft(192).subtract(java.math.BigInteger.ONE.shiftLeft(64)).subtract(java.math.BigInteger.ONE)
+        val spec =
+            java.security.spec.ECParameterSpec(
+                java.security.spec.EllipticCurve(java.security.spec.ECFieldFp(p192), java.math.BigInteger.ONE, java.math.BigInteger.ONE),
+                java.security.spec.ECPoint(java.math.BigInteger.ONE, java.math.BigInteger.ONE),
+                p192,
+                1,
+            )
+        val weakEc =
+            object : java.security.interfaces.ECPublicKey {
+                override fun getAlgorithm() = "EC"
+
+                override fun getFormat() = "X.509"
+
+                override fun getEncoded() = ByteArray(0)
+
+                override fun getW() = java.security.spec.ECPoint(java.math.BigInteger.ONE, java.math.BigInteger.ONE)
+
+                override fun getParams() = spec
+            }
+        assertFailsWith<ApkInspector.Rejected> { ApkSigningBlock.requireStrongKey(weakEc) }
+    }
+
     /** External check against real APKs: OSTREL_TEST_APK_DIR=/folder of .apk files; every one must verify to a 64-digit signer. */
     @Test
     fun `real APKs verify`() {

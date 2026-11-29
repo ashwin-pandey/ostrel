@@ -1,0 +1,25 @@
+diff --git a/server/build.gradle.kts b/server/build.gradle.kts
+index 2af4679..b9ee756 100644
+--- a/server/build.gradle.kts
++++ b/server/build.gradle.kts
+@@ -151,6 +151,8 @@ tasks {
+ 
+     test {
+         useJUnit()
++        // the loopback resolver hands each call its own address; the JDK must not cache names (see BridgeServices)
++        jvmArgs("-Dsun.net.inetaddr.ttl=0", "-Dsun.net.inetaddr.negative.ttl=0")
+     }
+ 
+     withType<ShadowJar> {
+diff --git a/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt b/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt
+index 618b108..9bb4a4b 100644
+--- a/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt
++++ b/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt
+@@ -34,7 +34,6 @@ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.async
+ import kotlinx.coroutines.cancel
+-import kotlinx.coroutines.runBlocking
+ import kotlinx.coroutines.withTimeoutOrNull
+ import mextensionserver.model.AnimeData
+ import mextensionserver.model.AnimeResponse

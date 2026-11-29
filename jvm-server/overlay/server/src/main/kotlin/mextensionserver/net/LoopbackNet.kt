@@ -2,7 +2,6 @@ package mextensionserver.net
 
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -10,13 +9,16 @@ import java.util.concurrent.TimeUnit
 
 /** One request for the host to make. A body is inline ([body]) or, when large, a file in the shared folder ([bodyFile]). */
 class NetRequest(
-    val callId: String,
+    /** The call it belongs to; the host is told its id and package from here, so a made-up one is refused. */
+    val ctx: CallContext.Ctx,
     val method: String,
     val url: String,
     val headers: List<Pair<String, String>>,
     val body: ByteArray?,
     val bodyFile: File? = null,
-)
+) {
+    val callId: String get() = ctx.callId
+}
 
 /** The host's answer. A body is inline ([body]) or a file in the shared folder ([bodyFile]), which the reader deletes. */
 class NetReply(
@@ -44,6 +46,10 @@ interface NetTransport {
 
 /** The jar's one network exit and its settings. */
 object LoopbackNet {
+    init {
+        LoopbackResolverProvider.noNameCache() // best effort: the JVM reads these once, so the host also passes them as options
+    }
+
     /**
      * Makes [builder]'s client talk only to the host: its connections are in-memory pipes with no address, whose far
      * end turns each HTTP exchange into one `net.request`. OkHttp's own pipeline (redirects, interceptors, timeouts,
@@ -85,17 +91,28 @@ object LoopbackNet {
     var ioDir: File? = null
 }
 
-/** Which `rpc.call` a request belongs to, so the host can count and bound it. */
+/**
+ * Which `rpc.call` a request belongs to, so the host can count and bound it. A request runs under the context of the
+ * thread that makes it (carried to OkHttp's own threads and into coroutines, not to threads the extension starts itself) and
+ * never under anyone else's: a thread with no context, or whose call has ended, fails closed (N-02).
+ */
 object CallContext {
     class Ctx(
         val callId: String,
         val deadlineNanos: Long,
         /** The source the call is for (`rpc.call` `sourceKey`), so the host can keep a solved challenge's cookies with it. */
         val sourceKey: String? = null,
-    )
+        /** The package the call runs in, from the request that started it; the jar never takes it from the extension. */
+        val pkg: String = "",
+    ) {
+        @Volatile
+        var ended = false
+    }
 
+    // Not inherited: a pool thread an extension created during one call is reused by later calls, so inheriting would
+    // attribute their requests to the wrong call. The context follows work explicitly (ContextExecutor, coroutines).
     private val local = ThreadLocal<Ctx?>()
-    private val active = ConcurrentLinkedDeque<Ctx>()
+    private val registry = java.util.concurrent.ConcurrentHashMap<String, Ctx>()
 
     fun <T> with(
         ctx: Ctx,
@@ -110,45 +127,61 @@ object CallContext {
         }
     }
 
-    fun current(): Ctx? = local.get()
+    /** Tests that make requests outside the server's own call path give their thread a call. */
+    internal fun bind(ctx: Ctx?) = local.set(ctx)
+
+    /** The calling thread's own call, if it is still running. */
+    fun current(): Ctx? = local.get()?.takeIf { !it.ended }
 
     fun register(ctx: Ctx) {
-        active.addLast(ctx)
+        registry[ctx.callId] = ctx
     }
 
     fun unregister(callId: String) {
-        active.removeIf { it.callId == callId }
+        registry.remove(callId)?.ended = true
     }
 
-    fun clearActive() = active.clear()
+    fun clearActive() {
+        registry.values.forEach { it.ended = true }
+        registry.clear()
+    }
 
-    /** The thread's own call, else the oldest running one (a request made from a thread the context did not follow). */
-    fun resolve(): Ctx? = current() ?: active.peekFirst()
+    /** True only for the very context object the jar registered for a running call: a copy made up by extension code is not. */
+    fun isRegistered(ctx: Ctx): Boolean = registry[ctx.callId] === ctx && !ctx.ended
+
+    /**
+     * The context a request runs under: the thread's own, else the running call of the package whose extension class is
+     * on the thread's stack (some libraries run an extension's work on pools of their own, where no context follows).
+     * Never anyone else's call: no extension class on the stack, or no running call for its package, means none.
+     */
+    fun resolve(): Ctx? = current() ?: PackageLoaders.callOfCaller { pkg -> registry.values.filter { it.pkg == pkg && !it.ended }.maxByOrNull { it.deadlineNanos } }
 }
 
 /**
  * OkHttp opens connections on its own task threads, where the call's context is not carried, but resolves the address
- * on the calling thread. So the "address" it gets is a loopback token that stands for the caller's context.
+ * on the calling thread. So the "address" it gets is a random 128-bit token (an IPv6 address that never leaves the
+ * process) that stands for the caller's context. A socket that was created in a call uses that call's context and
+ * ignores any token.
  */
 internal object ContextTokens {
+    private val random = java.security.SecureRandom()
     private val map =
-        object : LinkedHashMap<Int, CallContext.Ctx?>(64, 0.75f, false) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, CallContext.Ctx?>?) = size > 4096
+        object : LinkedHashMap<java.nio.ByteBuffer, CallContext.Ctx>(64, 0.75f, false) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<java.nio.ByteBuffer, CallContext.Ctx>?) = size > 4096
         }
-    private var next = 0
 
     @Synchronized
     fun issue(ctx: CallContext.Ctx?): ByteArray {
-        val id = (next++) and 0xFFFFFF
-        map[id] = ctx
-        return byteArrayOf(127, (id shr 16).toByte(), (id shr 8).toByte(), id.toByte())
+        if (ctx == null) throw java.net.UnknownHostException("a request needs a running call")
+        val token = ByteArray(16).also(random::nextBytes)
+        map[java.nio.ByteBuffer.wrap(token.copyOf())] = ctx
+        return token
     }
 
     @Synchronized
     fun lookup(address: ByteArray?): CallContext.Ctx? {
-        if (address == null || address.size != 4 || address[0].toInt() != 127) return null
-        val id = ((address[1].toInt() and 0xff) shl 16) or ((address[2].toInt() and 0xff) shl 8) or (address[3].toInt() and 0xff)
-        return map[id]
+        if (address == null || address.size != 16) return null
+        return map[java.nio.ByteBuffer.wrap(address)]?.takeIf { !it.ended }
     }
 }
 
