@@ -9,7 +9,11 @@ final class LocalServer: @unchecked Sendable {
     private let lock = NSLock()
 
     func start() throws {
+        // The client may hang up while a large response is still being written (the body-limit tests do exactly that).
+        // Without this the write raises SIGPIPE, which kills the whole xctest process.
+        signal(SIGPIPE, SIG_IGN)
         fd = socket(AF_INET, SOCK_STREAM, 0)
+        Self.noSigPipe(fd)
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_in()
@@ -26,15 +30,31 @@ final class LocalServer: @unchecked Sendable {
             while true {
                 let client = accept(listener, nil, nil)
                 if client < 0 { return }
+                Self.noSigPipe(client)
                 Thread.detachNewThread { self.serve(client) }
             }
         }
     }
 
-    func stop() { close(fd) }
+    /// Per-socket guard as well as the process-wide ignore: a write to a closed peer returns EPIPE instead of a signal.
+    private static func noSigPipe(_ fd: Int32) {
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    /// Defined order: shut the listener down first so the blocked `accept` returns, and only then close the descriptor,
+    /// so the accept thread never sees a closed (and possibly reused) descriptor number.
+    func stop() {
+        shutdown(fd, SHUT_RDWR)
+        close(fd)
+    }
 
     private func serve(_ client: Int32) {
-        defer { close(client) }
+        defer {
+            // Finish our side first so a client still reading gets the end of the response, then release the descriptor.
+            shutdown(client, SHUT_WR)
+            close(client)
+        }
         var data = Data()
         var buf = [UInt8](repeating: 0, count: 65536)
         var expected = Int.max

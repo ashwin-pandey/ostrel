@@ -12,7 +12,18 @@ export type JvmPluginLike = {
   stop(): Promise<{ state: string; heapMB?: number }>;
   call(options: { key: string; pkg: string; sourceKey?: string; method: string; args: unknown[]; timeoutMs: number }): Promise<{ value: unknown }>;
   cancel(options: { key: string }): Promise<void>;
+  /** Tells the host that core has stored the cookies of a solved challenge; the jar is answered only after this. */
+  webSolvedAck(options: { callId: string }): Promise<void>;
+  addListener(eventName: 'webSolved', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
 };
+
+type SolvedPayload = { callId: string; sourceKey?: string; url: string; cookies: unknown[] };
+
+function isSolved(data: unknown): data is SolvedPayload {
+  if (typeof data !== 'object' || data === null) return false;
+  const d = data as Record<string, unknown>;
+  return typeof d.callId === 'string' && typeof d.url === 'string' && Array.isArray(d.cookies);
+}
 
 /** Longest a call may run; the same cap as the loopback protocol. */
 export const MAX_JVM_CALL_MS = 120_000;
@@ -48,6 +59,20 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
   const webListeners = new Set<(event: JvmWebViewEvent) => void>();
   let networkHandler: JvmNetHandler | null = null;
   void networkHandler;
+  let subscription: Promise<{ remove(): Promise<void> }> | null = null;
+
+  // A solve is relayed to every listener; the host is acked only if all of them resolve. A listener that fails (or no
+  // listener at all) means no ack, and the host fails the solve after its own timeout rather than wait forever.
+  const relaySolved = async (data: unknown): Promise<void> => {
+    if (!isSolved(data) || webListeners.size === 0) return;
+    const event: JvmWebViewEvent = { kind: 'solved', data };
+    try {
+      await Promise.all([...webListeners].map((l) => Promise.resolve(l(event) as unknown)));
+    } catch {
+      return;
+    }
+    await plugin.webSolvedAck({ callId: data.callId }).catch(() => {});
+  };
   return {
     async status() {
       try {
@@ -97,7 +122,15 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     },
     onWebViewEvent(listener) {
       webListeners.add(listener);
-      return () => void webListeners.delete(listener);
+      subscription ??= plugin.addListener('webSolved', (data) => void relaySolved(data));
+      return () => {
+        webListeners.delete(listener);
+        if (webListeners.size === 0 && subscription) {
+          const s = subscription;
+          subscription = null;
+          void s.then((h) => h.remove()).catch(() => {});
+        }
+      };
     },
   };
 }

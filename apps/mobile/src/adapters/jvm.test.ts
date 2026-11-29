@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createIosJvm, type JvmPluginLike } from './jvm';
 
+const listeners = new Map<string, (data: unknown) => void>();
+const solvedPayload = { callId: 'c1', sourceKey: 's1', url: 'https://example.invalid/a', cookies: [{ name: 'cf_clearance', value: 'v', domain: '.example.invalid', path: '/', secure: true, httpOnly: true }] };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
 function plugin(over: Partial<JvmPluginLike> = {}) {
+  listeners.clear();
   const calls: { method: string; arg: unknown }[] = [];
   const rec =
     <T>(method: string, result: T) =>
@@ -15,6 +20,11 @@ function plugin(over: Partial<JvmPluginLike> = {}) {
     stop: rec('stop', { state: 'needsRelaunch', heapMB: 512 }),
     call: rec('call', { value: { ok: 1 } }),
     cancel: rec('cancel', undefined),
+    webSolvedAck: rec('webSolvedAck', undefined),
+    addListener: async (name: string, fn: (data: unknown) => void) => {
+      listeners.set(name, fn);
+      return { remove: async () => void listeners.delete(name) };
+    },
     ...over,
   } as JvmPluginLike;
   return { p, calls };
@@ -133,5 +143,55 @@ describe('contract: nothing for this channel takes a url, port or token', () => 
   it('the JvmPort surface has no method that accepts a connection target', () => {
     const jvm = createIosJvm(plugin().p);
     expect(Object.keys(jvm).sort()).toEqual(['call', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
+  });
+});
+
+describe('web solved relay (J7.1)', () => {
+  it('hands the solve to every listener and acks only after all of them resolved', async () => {
+    const { p, calls } = plugin();
+    const jvm = createIosJvm(p);
+    let release!: () => void;
+    const seen: unknown[] = [];
+    jvm.onWebViewEvent(((e: unknown) => { seen.push(e); return new Promise<void>((r) => (release = r)); }) as never);
+    jvm.onWebViewEvent(() => {});
+    await tick();
+    listeners.get('webSolved')!(solvedPayload);
+    await tick();
+    expect(seen).toEqual([{ kind: 'solved', data: solvedPayload }]);
+    expect(calls.some((c) => c.method === 'webSolvedAck')).toBe(false);
+    release();
+    await tick();
+    expect(calls.filter((c) => c.method === 'webSolvedAck').map((c) => c.arg)).toEqual([{ callId: 'c1' }]);
+  });
+
+  it('does not ack when a listener fails or when nobody listens', async () => {
+    const { p, calls } = plugin();
+    const jvm = createIosJvm(p);
+    jvm.onWebViewEvent((() => Promise.reject(new Error('store failed'))) as never);
+    await tick();
+    listeners.get('webSolved')!(solvedPayload);
+    await tick();
+    expect(calls.some((c) => c.method === 'webSolvedAck')).toBe(false);
+
+    const none = plugin();
+    createIosJvm(none.p);
+    await tick();
+    expect(listeners.has('webSolved')).toBe(false);
+  });
+
+  it('ignores malformed payloads and stops relaying after the last unsubscribe', async () => {
+    const { p, calls } = plugin();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    const off = jvm.onWebViewEvent((e) => void seen.push(e));
+    await tick();
+    listeners.get('webSolved')!({ nope: 1 });
+    listeners.get('webSolved')!({ ...solvedPayload, callId: 5 });
+    await tick();
+    expect(seen).toEqual([]);
+    expect(calls.some((c) => c.method === 'webSolvedAck')).toBe(false);
+    off();
+    await tick();
+    expect(listeners.has('webSolved')).toBe(false);
   });
 });
