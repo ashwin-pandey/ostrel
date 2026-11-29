@@ -14,7 +14,7 @@ export const SETTING_DEFAULTS: SettingsMap = {
   incognito: false,
   incognitoSavesProgress: false,
   libraryGridColumns: 3,
-  readerDefaults: { mode: 'paged-ltr', showPageNumber: true, keepAwake: true, cropBorders: false, doubleTapZoom: true },
+  readerDefaults: { mode: 'paged-ltr', showPageNumber: true, keepAwake: true, cropBorders: false, doubleTapZoom: false },
   novelReaderDefaults: { fontSize: 18, lineHeight: 1.6, fontFamily: 'serif', theme: 'light', margin: 16, align: 'left' },
   installStatusVisible: false,
   downloadWifiOnly: true,
