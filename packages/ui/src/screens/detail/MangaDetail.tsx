@@ -7,6 +7,7 @@ import { useLocation, useNavigate, useParams } from 'react-router';
 import { Link } from 'react-router';
 import { Loader } from '../../brand/Loader';
 import { Chip, type ChipTone } from '../../components/Chip';
+import { ExpandableText } from '../../components/ExpandableText';
 import { InlineError } from '../../components/InlineError';
 import { SourceInlineError } from '../../components/SourceInlineError';
 import { ScreenBar } from '../../components/ScreenBar';
@@ -38,7 +39,6 @@ const STATUS: Record<Manga['status'], { label: string; tone: ChipTone }> = {
   publishingFinished: { label: 'Publishing finished', tone: 'brand' },
 };
 
-const DESCRIPTION_CLAMP = 180;
 
 /** A series: header, library toggle, refresh, description, and the chapter list with selection (mocks 17 and 18). */
 export function MangaDetail() {
@@ -70,7 +70,6 @@ export function MangaDetail() {
   }, [detail.data, mangaId, startRefresh]);
 
   const [selected, setSelected] = useState<Set<number> | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Category[] | null>(null);
   const [chapterSort, setChapterSort] = useChapterSort(mangaId);
   const [sortOpen, setSortOpen] = useState(false);
@@ -120,7 +119,6 @@ export function MangaDetail() {
   const inQueue = new Set([...activity].filter(([, state]) => state !== 'failed').map(([id]) => id));
   const chapterCount = `${chapters.length} chapter${chapters.length === 1 ? '' : 's'}`;
   const description = manga.description ?? '';
-  const long = description.length > DESCRIPTION_CLAMP;
 
   const toggleLibrary = async () => {
     if (manga.inLibrary) return setInLibrary.mutate({ value: false });
@@ -217,16 +215,7 @@ export function MangaDetail() {
             </p>
           ) : null}
 
-          {description ? (
-            <p className={`detail__desc${long && !expanded ? ' detail__desc--clamped' : ''}`}>
-              {description}
-              {long ? (
-                <button type="button" className="link-btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-                  {expanded ? 'Less' : 'More'}
-                </button>
-              ) : null}
-            </p>
-          ) : null}
+          {description ? <ExpandableText key={mangaId} text={description} className="detail__desc" /> : null}
           {manga.genres.length > 0 ? (
             <ul className="chips detail__genres">
               {manga.genres.map((g) => (
