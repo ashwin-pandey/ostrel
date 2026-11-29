@@ -44,12 +44,21 @@ const BY_CODE: Record<string, Record<string, string>> = {
   },
 };
 
+/** A message core wrote for the user, if the error carries one: plain text, one line, short. Never the error's own text. */
+function coreMessage(error: unknown): string | null {
+  const m = error instanceof Error ? (error as { userMessage?: unknown }).userMessage : undefined;
+  return typeof m === 'string' && m.trim() !== '' && m.length <= 300 && !/[\r\n]/.test(m) ? m.trim() : null;
+}
+
 /**
- * A readable message for an error from core. The error's own text is never shown: it can contain
- * addresses and names that came from a repository or a source. Errors are told apart by name (and code), which
- * also holds for an error that crossed a bridge and lost its class.
+ * A readable message for an error from core. When core supplies a plain-English `userMessage` that is shown;
+ * otherwise a message chosen here by the error's name (and code). The error's own text is never shown: it can
+ * contain addresses and names that came from a repository or a source. Errors are told apart by name (and code),
+ * which also holds for an error that crossed a bridge and lost its class.
  */
 export function describeError(error: unknown): string {
+  const fromCore = coreMessage(error);
+  if (fromCore) return fromCore;
   const name = error instanceof Error ? error.name : '';
   const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
   if (typeof code === 'string' && BY_CODE[name]?.[code]) return BY_CODE[name][code];
