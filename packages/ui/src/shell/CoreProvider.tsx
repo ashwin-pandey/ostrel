@@ -6,8 +6,11 @@ const CoreContext = createContext<Core | null>(null);
 
 const newQueryClient = () =>
   new QueryClient({
-    // Core errors are deterministic (a bad address, a failed check): the user retries, not a timer.
-    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false }, mutations: { retry: false } },
+    // Core errors are deterministic (a bad address, a failed check): the user retries, not a timer. Nothing refetches
+    // by itself when the app comes back or the connection flips: every refetch is a real request to a source (an
+    // infinite catalogue would ask for every loaded page again, in a loop if the web view keeps reporting
+    // `online`). Screens that failed retry on reconnect themselves (`useRetryOnReconnect`).
+    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false }, mutations: { retry: false } },
   });
 
 /**

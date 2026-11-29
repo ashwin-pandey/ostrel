@@ -39,6 +39,8 @@ export function SourceCatalogue() {
   const list = useInfiniteQuery({
     queryKey: ['catalogue', sourceId, searching ? ['search', submitted, filters] : tab],
     initialPageParam: 1,
+    // Pages are real requests to a source: coming back to the screen shortly after must not ask again (pull to refresh or Retry does).
+    staleTime: 5 * 60_000,
     queryFn: ({ pageParam }) => (searching ? core.browse.search(sourceId, pageParam, submitted, filters) : tab === 'latest' ? core.browse.latest(sourceId, pageParam) : core.browse.popular(sourceId, pageParam)),
     getNextPageParam: (last, pages) => (last.hasNext ? pages.length + 1 : undefined),
   });
@@ -51,7 +53,7 @@ export function SourceCatalogue() {
       busy.current = false;
     });
   };
-  const sentinel = useNearEnd(loadMore, list.hasNextPage === true);
+  const sentinel = useNearEnd(loadMore, list.hasNextPage === true, list.data?.pages.length);
 
   const seen = new Set<number>();
   const items: CoverItem[] = [];
