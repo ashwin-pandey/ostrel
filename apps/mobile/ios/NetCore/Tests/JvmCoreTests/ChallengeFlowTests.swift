@@ -66,6 +66,12 @@ final class ChallengeDiagnosticsTests: XCTestCase {
         XCTAssertLessThan(line.count, 100)
     }
 
+    func testNavigationLinesMarkASubFrameAndLeaveTheMainFrameUnmarked() {
+        XCTAssertEqual(WebFlowLog.navStart(count: 3, mainFrame: false), "[JvmServer] web.nav start n=3 frame=sub")
+        XCTAssertEqual(WebFlowLog.navStart(count: 3, mainFrame: true), "[JvmServer] web.nav start n=3")
+        XCTAssertEqual(WebFlowLog.navFinish(count: 2, mainFrame: false), "[JvmServer] web.nav finish n=2 frame=sub")
+    }
+
     func testTheOtherNewLines() {
         XCTAssertEqual(WebFlowLog.escalate(afterSeconds: 8), "[JvmServer] web.escalate visible after=8s")
         XCTAssertEqual(WebFlowLog.result(passed: true, ms: 900), "[JvmServer] web.result passed ms=900")

@@ -193,8 +193,9 @@ public enum WebFlowLog {
     public static let policyAllowed = "[JvmServer] web.policy allowed"
     public static func policyBlocked(reason: String) -> String { "[JvmServer] web.policy blocked reason=\(shortId(reason))" }
     public static func view(id: String, visible: Bool) -> String { "[JvmServer] web.view id=\(shortId(id)) visible=\(visible)" }
-    public static func navStart(count: Int) -> String { "[JvmServer] web.nav start n=\(count)" }
-    public static func navFinish(count: Int) -> String { "[JvmServer] web.nav finish n=\(count)" }
+    /// A navigation of a sub-frame says so; the main frame is the unmarked default.
+    public static func navStart(count: Int, mainFrame: Bool = true) -> String { "[JvmServer] web.nav start n=\(count)" + (mainFrame ? "" : " frame=sub") }
+    public static func navFinish(count: Int, mainFrame: Bool = true) -> String { "[JvmServer] web.nav finish n=\(count)" + (mainFrame ? "" : " frame=sub") }
     public static func navCancel(reason: String, scheme: String, mainFrame: Bool) -> String {
         "[JvmServer] web.nav cancel reason=\(shortId(reason)) scheme=\(shortId(scheme)) frame=\(mainFrame ? "main" : "sub")"
     }

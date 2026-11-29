@@ -518,27 +518,42 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func presentWebView(_ request: WebOpenRequest, done: @escaping (WebSolveResult) -> Void) {
         guard let host = bridge?.viewController else { return done(.failed(code: "internal")) }
-        let controller = ExtWebViewController(url: request.url, userAgent: request.userAgent, timeoutMs: request.timeoutMs) { [weak self] result in
+        let controller = ExtWebViewController(
+            url: request.url, userAgent: request.userAgent, timeoutMs: request.timeoutMs, escalateAfter: request.escalateAfter,
+            onEscalate: { [weak self] controller in self?.escalateWebView(controller) }
+        ) { [weak self] result in
             self?.dismissWebView(request.viewId)
             switch result.outcome {
-            case .solved: done(.solved(url: request.url, cookies: result.cookies))
+            case .solved: done(result.passed ? .passed(url: request.url, cookies: result.cookies) : .solved(url: request.url, cookies: result.cookies))
             case .failed(let code): done(.failed(code: code))
             }
         }
         guard let controller else { return done(.failed(code: "blocked")) }
         webControllers[request.viewId] = controller
         if request.visible {
-            let nav = UINavigationController(rootViewController: controller)
-            host.present(nav, animated: true)
+            host.present(UINavigationController(rootViewController: controller), animated: true)
         } else {
-            // Hidden: still in the view tree (a WKWebView outside a window may not run), but tiny and transparent.
+            // Hidden, but really there: full size, almost transparent, below everything, in the window, not touchable. A web view with
+            // no size or outside the window has its timers and animation frames held back, which stalls a challenge page.
             host.addChild(controller)
-            controller.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+            controller.view.frame = host.view.bounds
             controller.view.alpha = 0.01
             controller.view.isUserInteractionEnabled = false
-            host.view.addSubview(controller.view)
+            host.view.insertSubview(controller.view, at: 0)
             controller.didMove(toParent: host)
         }
+    }
+
+    /// The host's decision, after a few seconds without a clearance cookie: the same web view, with its page as it is, is shown to
+    /// the person as a sheet ("Verifying <site>"), so an interactive challenge can be completed. It closes by itself when it is solved.
+    private func escalateWebView(_ controller: ExtWebViewController) {
+        guard let host = bridge?.viewController, controller.navigationController == nil, controller.parent != nil else { return }
+        controller.willMove(toParent: nil)
+        controller.view.removeFromSuperview()
+        controller.removeFromParent()
+        controller.view.alpha = 1
+        controller.view.isUserInteractionEnabled = true
+        host.present(UINavigationController(rootViewController: controller), animated: true)
     }
 
     private func dismissWebView(_ viewId: String) {
