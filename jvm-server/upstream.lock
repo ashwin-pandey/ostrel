@@ -1,0 +1,4 @@
+# Pinned upstream server source. The repository URL is not stored here: pass it as UPSTREAM_URL.
+commit=cd9e2c6234000121e50c4f2eef38a4155a8f7b42
+# Fixed so the jar manifest and BuildConfig do not depend on the clone's commit count.
+revision=r883

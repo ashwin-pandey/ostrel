@@ -7,3 +7,12 @@ Server jar for the on-device JVM backend (work items J3.x, ticket ITT-100). Java
 - Fixtures were produced with the reference `zstd` tool from generated text only.
 - `calls/`: per-call timeout and cancel (J3.5). Same style:
   `javac -d out $(find calls/src -name '*.java') && java -cp out ostrel.jvmserver.calls.CallRunnerTest`
+
+## Building the server jar (J3.1)
+
+`UPSTREAM_URL=<url> JAVA_HOME=<JDK 21> build/build.sh <empty dir outside the repo> [--test]`
+
+- `upstream.lock` pins the upstream commit and revision. The repository URL is not stored here.
+- `patches/0001-ostrel-server.patch` changes upstream files (MPL-2.0: these modified files are published here): per-launch token with Host, Origin and bearer checks, the GPLv3 video extractor removed, pure-Java Zstandard in place of the native binding.
+- `overlay/` holds new files only (the `okhttp3.zstd.Zstd` drop-in and the tests). `zstd/` and `calls/` sources are copied into the server at build time.
+- Two clean builds on one machine produced the same sha256 (JDK 21, the project's Gradle 9.2.1 wrapper, `ProductRevision` pinned).
