@@ -13,7 +13,7 @@ type Toggle = { key: 'showPageNumber' | 'keepAwake' | 'cropBorders'; label: stri
 const TOGGLES: Toggle[] = [
   { key: 'showPageNumber', label: 'Show page number' },
   { key: 'keepAwake', label: 'Keep screen on' },
-  { key: 'cropBorders', label: 'Crop borders', hint: 'Saved, but it has no effect yet.' },
+  { key: 'cropBorders', label: 'Crop borders', hint: 'Cuts blank margins off each page' },
 ];
 
 type Props = {
