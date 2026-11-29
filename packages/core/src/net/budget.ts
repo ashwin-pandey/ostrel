@@ -5,6 +5,11 @@ export { DEFAULT_BUDGET };
 
 export type CallBudget = { chargeRequest(): void; chargeBytes(n: number): void };
 
+/** A budget that never throws, for core's own transfers (downloads). Sources never get one. */
+export function unlimitedBudget(): CallBudget {
+  return { chargeRequest() {}, chargeBytes() {} };
+}
+
 /** Counts what one source call has used; throws `GatewayError('BUDGET_*')` the moment a limit is crossed. */
 export function createCallBudget(limits: { requests: number; bytes: number } = DEFAULT_BUDGET): CallBudget {
   let requests = 0;

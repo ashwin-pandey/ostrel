@@ -14,3 +14,8 @@ export function detectMime(head: Uint8Array): ImageMime | null {
   if (ascii(head, 4, 'ftyp') && (ascii(head, 8, 'avif') || ascii(head, 8, 'avis'))) return 'image/avif';
   return null;
 }
+
+const EXTENSIONS: Record<ImageMime, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' };
+
+/** The file extension for a sniffed image type. */
+export const extensionFor = (mime: string): string | undefined => (EXTENSIONS as Record<string, string>)[mime];

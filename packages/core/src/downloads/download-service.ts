@@ -1,0 +1,424 @@
+import { PageSchema, type Page } from '@ostrel/shared';
+import { NotImplementedError, type ChapterService, type DownloadEvent, type DownloadItem, type DownloadService, type QueueStatus, type SettingsService } from '../core-api';
+import { ImageError } from '../images/errors';
+import type { ImageLoader } from '../images/image-loader';
+import type { DbPort, DbTx, Ports } from '../ports';
+import { BadPageError, classifyFailure, DownloadFailure } from './errors';
+import { downloadDir, pageBase } from './paths';
+import { pickNext, type QueuedRow } from './scheduler';
+import type { SourceLookup } from './source-lookup';
+
+export type DownloadDeps = {
+  ports: Pick<Ports, 'files' | 'clock'>;
+  db: DbPort;
+  images: Pick<ImageLoader, 'fetchInto'>;
+  /** The frozen `pages`: always remote. */
+  chapters: Pick<ChapterService, 'pages'>;
+  settings: Pick<SettingsService, 'get' | 'subscribe'>;
+  sources: SourceLookup;
+  /** For jitter in later tasks; unused by the queue itself. */
+  rng?: () => number;
+};
+
+const MAX_RETRIES = 3;
+const BACKOFF_MS = [2000, 10_000, 30_000] as const;
+const PAGE_CONCURRENCY = 2;
+const CHUNK = 500;
+
+type Stop = 'block' | 'cancel';
+type Running = { chapterId: number; mangaId: number; sourceId: number; controller: AbortController; stop: Stop | null; done: Promise<void> };
+type Block = QueueStatus['blockedBy'];
+
+const abortError = () => Object.assign(new Error('the download was stopped'), { name: 'AbortError' });
+const chunks = <T>(list: readonly T[]): T[][] => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
+const marks = (n: number) => Array.from({ length: n }, () => '?').join(',');
+
+/**
+ * The download queue. Rules (plan T4.1): at most 2 chapters at once and 1 per source with 1 000 ms between chapters of one
+ * source, 2 page fetches at once per chapter, 3 retries at 2 s, 10 s and 30 s for retryable failures, queue-level blocks
+ * (paused, offline, Wi-Fi only) that abort in-flight fetches and keep finished pages.
+ *
+ * Transactions are used for exactly three things, in this order per chapter: the enqueue (one for the whole batch), one
+ * per finished page row, and the completion. Everything else is a single statement.
+ */
+export function createDownloadService(deps: DownloadDeps): DownloadService {
+  const { db, images, chapters, settings, sources } = deps;
+  const { files, clock } = deps.ports;
+
+  let paused = false;
+  let network = { online: true, unmetered: true };
+  let wifiOnly = true;
+  let counts = { queued: 0, failed: 0 };
+  let lastBlock: Block = null;
+  let wake: (() => void) | null = null;
+  let pumping = false;
+  let pumpAgain = false;
+  const running = new Map<number, Running>();
+  const lastFinish = new Map<number, number>();
+  const listeners = new Set<(e: DownloadEvent) => void>();
+
+  const emit = (e: DownloadEvent) => {
+    for (const fn of [...listeners]) {
+      try {
+        fn(e);
+      } catch {
+        // a broken listener must not stop the queue
+      }
+    }
+  };
+
+  const now = () => clock.now().getTime();
+
+  async function refreshCounts(): Promise<void> {
+    const rows = await db.query<{ state: string; n: number }>('SELECT state, COUNT(*) AS n FROM download GROUP BY state');
+    counts = { queued: rows.find((r) => r.state === 'queued')?.n ?? 0, failed: rows.find((r) => r.state === 'failed')?.n ?? 0 };
+  }
+
+  function currentBlock(): Block {
+    if (paused) return 'PAUSED';
+    if (!network.online) return 'OFFLINE';
+    if (wifiOnly && !network.unmetered) return 'WIFI_ONLY';
+    return null;
+  }
+
+  /** Called whenever an input of the block changes: tells listeners, aborts in-flight work on a block, resumes on a lift. */
+  function applyBlock(): void {
+    const block = currentBlock();
+    if (block === lastBlock) return;
+    lastBlock = block;
+    if (block) {
+      emit({ type: 'blocked', blockedBy: block });
+      for (const r of running.values()) {
+        r.stop ??= 'block';
+        r.controller.abort();
+      }
+    } else {
+      emit({ type: 'unblocked' });
+      void pump();
+    }
+  }
+
+  const ready: Promise<void> = (async () => {
+    wifiOnly = await settings.get('downloadWifiOnly');
+    await refreshCounts();
+    settings.subscribe('downloadWifiOnly', (v) => {
+      wifiOnly = v;
+      applyBlock();
+    });
+    applyBlock();
+  })().catch(() => undefined);
+
+  // ---- running one chapter ---------------------------------------------------------------------------------------
+
+  async function downloadOnce(r: Running): Promise<void> {
+    const signal = r.controller.signal;
+    if (signal.aborted) throw abortError();
+    if (!(await sources.isUsable(r.sourceId))) throw new DownloadFailure('source disabled');
+
+    const raw = await chapters.pages(r.chapterId);
+    if (signal.aborted) throw abortError();
+    if (raw.length === 0) throw new DownloadFailure('no pages');
+    const parsed = PageSchema.array().safeParse(raw); // untrusted output: validated before any file is written
+    if (!parsed.success) throw new DownloadFailure('invalid pages');
+    const pages: Page[] = parsed.data;
+
+    const [d] = await db.query<{ id: number; page_count: number | null }>('SELECT id, page_count FROM download WHERE chapter_id = ?', [r.chapterId]);
+    if (!d) throw abortError(); // cancelled underneath us
+    const dir = downloadDir(r.mangaId, r.chapterId);
+    if (d.page_count !== null && d.page_count !== pages.length) {
+      // The source now lists a different number of pages: never mix the two lists. Rows first, then files.
+      await db.exec('DELETE FROM download_page WHERE download_id = ?', [d.id]);
+      await files.removeRecursive(dir);
+    }
+    await db.exec('UPDATE download SET page_count = ? WHERE id = ?', [pages.length, d.id]);
+    await files.mkdir(dir);
+
+    const have = new Set((await db.query<{ idx: number }>('SELECT idx FROM download_page WHERE download_id = ?', [d.id])).map((x) => x.idx));
+    const missing = Array.from({ length: pages.length }, (_, i) => i + 1).filter((i) => !have.has(i));
+
+    const inner = new AbortController();
+    const link = () => inner.abort();
+    signal.addEventListener('abort', link, { once: true });
+    let failure: { error: unknown } | null = null;
+    let next = 0;
+
+    async function fetchPage(index: number): Promise<void> {
+      const page = pages[index - 1] as Page;
+      try {
+        const out = await images.fetchInto(
+          { sourceId: r.sourceId, url: page.url, ...(page.imageUrl ? { imageUrl: page.imageUrl } : {}), ...(page.headers ? { headers: page.headers } : {}) },
+          pageBase(dir, index),
+          inner.signal,
+        );
+        await db.transaction((tx: DbTx) => tx.exec('INSERT INTO download_page(download_id, idx, file, mime, bytes) VALUES (?, ?, ?, ?, ?)', [d?.id, index, out.path.slice(dir.length + 1), out.mime, out.size]));
+      } catch (e) {
+        if (e instanceof ImageError && e.code !== 'BAD_STATUS') throw new BadPageError(index);
+        throw e;
+      }
+      emit({ type: 'progress', chapterId: r.chapterId });
+    }
+
+    async function worker(): Promise<void> {
+      while (failure === null && next < missing.length) {
+        const index = missing[next++] as number;
+        try {
+          await fetchPage(index);
+        } catch (e) {
+          failure ??= { error: e };
+          inner.abort();
+          return;
+        }
+      }
+    }
+
+    try {
+      await Promise.all(Array.from({ length: Math.min(PAGE_CONCURRENCY, missing.length) }, worker));
+    } finally {
+      signal.removeEventListener('abort', link);
+    }
+    if (failure !== null) throw (failure as { error: unknown }).error;
+    if (signal.aborted) throw abortError();
+
+    try {
+      await db.transaction(async (tx) => {
+        const [sum] = await tx.query<{ total: number; n: number }>('SELECT COALESCE(SUM(bytes), 0) AS total, COUNT(*) AS n FROM download_page WHERE download_id = ?', [d.id]);
+        if (sum?.n !== pages.length) throw new Error(`expected ${pages.length} page rows, found ${sum?.n ?? 0}`);
+        await tx.exec("UPDATE download SET state = 'done', bytes = ?, error = NULL, finished_at = ? WHERE id = ?", [sum.total, now(), d.id]);
+        await tx.exec('UPDATE chapter SET downloaded = 1 WHERE id = ?', [r.chapterId]);
+      });
+    } catch (e) {
+      throw new DownloadFailure('could not save', false, e);
+    }
+  }
+
+  async function runChapter(r: Running): Promise<void> {
+    let outcome: { kind: 'done' } | { kind: 'stopped' } | { kind: 'failed'; text: string };
+    try {
+      const [row] = await db.query<{ attempts: number }>('SELECT attempts FROM download WHERE chapter_id = ?', [r.chapterId]);
+      let attempts = row?.attempts ?? 0;
+      for (;;) {
+        try {
+          await downloadOnce(r);
+          break;
+        } catch (e) {
+          if (r.stop) throw e;
+          const f = classifyFailure(e);
+          if (!f.retryable || attempts >= MAX_RETRIES) throw e;
+          attempts++;
+          await db.exec('UPDATE download SET attempts = ? WHERE chapter_id = ?', [attempts, r.chapterId]);
+          await clock.sleep(BACKOFF_MS[attempts - 1] as number, r.controller.signal);
+        }
+      }
+      outcome = { kind: 'done' };
+    } catch (e) {
+      outcome = r.stop ? { kind: 'stopped' } : { kind: 'failed', text: classifyFailure(e).text };
+    }
+
+    try {
+      if (outcome.kind === 'done') {
+        lastFinish.set(r.sourceId, now());
+        emit({ type: 'done', chapterId: r.chapterId });
+      } else if (outcome.kind === 'failed') {
+        lastFinish.set(r.sourceId, now());
+        await db.exec("UPDATE download SET state = 'failed', error = ?, finished_at = ? WHERE chapter_id = ?", [outcome.text, now(), r.chapterId]);
+        emit({ type: 'failed', chapterId: r.chapterId });
+      } else if (r.stop === 'block') {
+        await db.exec("UPDATE download SET state = 'queued' WHERE chapter_id = ? AND state = 'running'", [r.chapterId]);
+      }
+      await refreshCounts();
+    } finally {
+      running.delete(r.chapterId);
+      void pump();
+    }
+  }
+
+  // ---- the scheduling loop -----------------------------------------------------------------------------------------
+
+  async function pump(): Promise<void> {
+    if (pumping) {
+      pumpAgain = true;
+      return;
+    }
+    pumping = true;
+    try {
+      do {
+        pumpAgain = false;
+        await ready;
+        wake?.();
+        wake = null;
+        for (;;) {
+          if (currentBlock()) break;
+          const rows = await db.query<{ id: number; chapter_id: number; manga_id: number; source_id: number; priority: number; queued_at: number }>(
+            "SELECT d.id, d.chapter_id, c.manga_id, m.source_id, d.priority, d.queued_at FROM download d JOIN chapter c ON c.id = d.chapter_id JOIN manga m ON m.id = c.manga_id WHERE d.state = 'queued'",
+          );
+          const queued: QueuedRow[] = rows.filter((x) => !running.has(x.chapter_id)).map((x) => ({ id: x.id, chapterId: x.chapter_id, sourceId: x.source_id, priority: x.priority, queuedAt: x.queued_at }));
+          const decision = pickNext({ queued, running: [...running.values()], lastFinishBySource: lastFinish, now: now() });
+          if (!decision.start) {
+            if (decision.waitMs !== null) wake = clock.setTimer(() => void pump(), decision.waitMs);
+            break;
+          }
+          const start = decision.start;
+          const mangaId = rows.find((x) => x.chapter_id === start.chapterId)?.manga_id as number;
+          const entry: Running = { chapterId: start.chapterId, mangaId, sourceId: start.sourceId, controller: new AbortController(), stop: null, done: Promise.resolve() };
+          running.set(start.chapterId, entry);
+          await db.exec("UPDATE download SET state = 'running', started_at = ?, error = NULL WHERE chapter_id = ?", [now(), start.chapterId]);
+          await refreshCounts();
+          entry.done = runChapter(entry);
+        }
+      } while (pumpAgain);
+    } finally {
+      pumping = false;
+    }
+  }
+
+  // ---- removing chapters (shared by cancel here and delete in T4.3) -----------------------------------------------------
+
+  /** One transaction removes the rows and clears `downloaded`; only then are the files removed (a crash leaves orphan files at worst). */
+  async function removeChapters(ids: readonly number[]): Promise<void> {
+    const dirs: string[] = [];
+    for (const part of chunks(ids)) {
+      const rows = await db.query<{ id: number; manga_id: number }>(`SELECT id, manga_id FROM chapter WHERE id IN (${marks(part.length)})`, part);
+      for (const row of rows) dirs.push(downloadDir(row.manga_id, row.id));
+    }
+    await db.transaction(async (tx) => {
+      for (const part of chunks(ids)) {
+        await tx.exec(`DELETE FROM download WHERE chapter_id IN (${marks(part.length)})`, part);
+        await tx.exec(`UPDATE chapter SET downloaded = 0 WHERE id IN (${marks(part.length)})`, part);
+      }
+    });
+    for (const dir of dirs) await files.removeRecursive(dir);
+  }
+
+  // ---- the service -------------------------------------------------------------------------------------------------
+
+  return {
+    async enqueue(chapterIds, opts) {
+      await ready;
+      const unique = [...new Set(chapterIds)];
+      const info = new Map<number, { sourceId: number }>();
+      for (const part of chunks(unique)) {
+        const rows = await db.query<{ id: number; source_id: number }>(`SELECT c.id, m.source_id FROM chapter c JOIN manga m ON m.id = c.manga_id WHERE c.id IN (${marks(part.length)})`, part);
+        for (const row of rows) info.set(row.id, { sourceId: row.source_id });
+      }
+      const usable = new Map<number, boolean>();
+      for (const sourceId of new Set([...info.values()].map((i) => i.sourceId))) usable.set(sourceId, await sources.isUsable(sourceId));
+
+      const skipped: { chapterId: number; reason: 'DONE' | 'QUEUED' | 'SOURCE_DISABLED' | 'NOT_FOUND' }[] = [];
+      const queued: number[] = [];
+      const priority = opts?.priority ?? 0;
+      const at = now();
+      await db.transaction(async (tx) => {
+        const existing = new Map<number, string>();
+        for (const part of chunks(unique)) {
+          for (const row of await tx.query<{ chapter_id: number; state: string }>(`SELECT chapter_id, state FROM download WHERE chapter_id IN (${marks(part.length)})`, part)) existing.set(row.chapter_id, row.state);
+        }
+        for (const id of unique) {
+          const i = info.get(id);
+          if (!i) skipped.push({ chapterId: id, reason: 'NOT_FOUND' });
+          else if (!usable.get(i.sourceId)) skipped.push({ chapterId: id, reason: 'SOURCE_DISABLED' });
+          else {
+            const state = existing.get(id);
+            if (state === 'done') skipped.push({ chapterId: id, reason: 'DONE' });
+            else if (state === 'queued' || state === 'running') skipped.push({ chapterId: id, reason: 'QUEUED' });
+            else if (state === 'failed') {
+              await tx.exec("UPDATE download SET state = 'queued', attempts = 0, error = NULL, priority = ?, queued_at = ?, finished_at = NULL WHERE chapter_id = ?", [priority, at, id]);
+              queued.push(id);
+            } else {
+              await tx.exec("INSERT INTO download(chapter_id, state, priority, queued_at) VALUES (?, 'queued', ?, ?)", [id, priority, at]);
+              queued.push(id);
+            }
+          }
+        }
+      });
+      await refreshCounts();
+      for (const id of queued) emit({ type: 'queued', chapterId: id });
+      void pump();
+      return { queued: queued.length, skipped };
+    },
+
+    async list() {
+      await ready;
+      const rows = await db.query<{ chapter_id: number; manga_id: number; title: string; chapter_name: string; source_name: string; state: DownloadItem['state']; page_count: number | null; error: string | null; pages_done: number; bytes: number }>(
+        `SELECT d.chapter_id, c.manga_id, m.title, c.name AS chapter_name, s.name AS source_name, d.state, d.page_count, d.error,
+                (SELECT COUNT(*) FROM download_page p WHERE p.download_id = d.id) AS pages_done,
+                COALESCE((SELECT SUM(bytes) FROM download_page p WHERE p.download_id = d.id), 0) AS bytes
+         FROM download d JOIN chapter c ON c.id = d.chapter_id JOIN manga m ON m.id = c.manga_id JOIN source s ON s.id = m.source_id
+         ORDER BY CASE d.state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END, d.priority DESC, d.queued_at, d.id`,
+      );
+      return rows.map((r) => ({ chapterId: r.chapter_id, mangaId: r.manga_id, mangaTitle: r.title, chapterName: r.chapter_name, sourceName: r.source_name, state: r.state, pagesDone: r.pages_done, pageCount: r.page_count, bytes: r.bytes, error: r.error }));
+    },
+
+    status() {
+      return { running: running.size, queued: counts.queued, failed: counts.failed, blockedBy: currentBlock() };
+    },
+
+    pause() {
+      paused = true;
+      applyBlock();
+    },
+
+    resume() {
+      paused = false;
+      applyBlock();
+      void pump();
+    },
+
+    async cancel(chapterIds) {
+      await ready;
+      const waits: Promise<void>[] = [];
+      for (const id of chapterIds) {
+        const r = running.get(id);
+        if (!r) continue;
+        r.stop = 'cancel';
+        r.controller.abort();
+        waits.push(r.done);
+      }
+      await Promise.all(waits);
+      await removeChapters(chapterIds);
+      await refreshCounts();
+      void pump();
+    },
+
+    async retry(chapterIds) {
+      await ready;
+      const at = now();
+      const requeued: number[] = [];
+      for (const part of chunks(chapterIds)) {
+        const failed = await db.query<{ chapter_id: number }>(`SELECT chapter_id FROM download WHERE state = 'failed' AND chapter_id IN (${marks(part.length)})`, part);
+        requeued.push(...failed.map((f) => f.chapter_id));
+      }
+      for (const part of chunks(requeued)) {
+        await db.exec(`UPDATE download SET state = 'queued', attempts = 0, error = NULL, queued_at = ?, finished_at = NULL WHERE chapter_id IN (${marks(part.length)})`, [at, ...part]);
+      }
+      await refreshCounts();
+      for (const id of requeued) emit({ type: 'queued', chapterId: id });
+      void pump();
+    },
+
+    // Filled in by T4.3 (delete*) and T4.5 (estimate); they throw until then so nothing mistakes a gap for a working method.
+    async delete() {
+      throw new NotImplementedError('core.downloads.delete');
+    },
+    async deleteForManga() {
+      throw new NotImplementedError('core.downloads.deleteForManga');
+    },
+    async deleteAll() {
+      throw new NotImplementedError('core.downloads.deleteAll');
+    },
+    async estimate() {
+      throw new NotImplementedError('core.downloads.estimate');
+    },
+
+    setNetwork(state) {
+      network = { online: state.online, unmetered: state.unmetered };
+      applyBlock();
+    },
+
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+  };
+}
