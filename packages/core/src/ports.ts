@@ -142,7 +142,13 @@ export type JvmCookie = { name: string; value: string; domain: string; path: str
  * produced (already filtered by the host's policy); core stores them in that source's jar. The listener may return a
  * promise: the host waits for it before it tells the JVM to retry, so the retry already carries the cookies.
  */
-export type JvmWebViewEvent = { kind: 'solved'; pkg: string; sourceKey?: string; url: string; cookies: JvmCookie[] } | { kind: string; pkg?: string; sourceKey?: string; url?: string; data?: unknown };
+export type JvmWebViewEvent =
+  /**
+   * A challenge solve began or ended for a running call (`callId` is core's own call id): the adapter relays the host's `web.opened`
+   * as `started` and `web.done`, `web.err` or a closed view as `ended`. Core stops the call's own clock while it lasts.
+   */
+  | { kind: 'solve'; callId: string; state: 'started' | 'ended' }
+  | { kind: 'solved'; pkg: string; sourceKey?: string; url: string; cookies: JvmCookie[] } | { kind: string; pkg?: string; sourceKey?: string; url?: string; data?: unknown };
 
 /**
  * The on-device JVM that runs Android extensions. The channel to it (address, port, token) is private to the adapter:

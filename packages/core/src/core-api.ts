@@ -143,6 +143,9 @@ export const JVM_HEAP_MIN_MB = 128;
 export const JVM_HEAP_DEFAULT_MB = 512;
 export const JVM_HEAP_MAX_MB = 1024;
 
+/** What a source is doing for the person: working as usual, or waiting for the site to be verified (a hidden challenge page). */
+export type SourceCallState = { sourceId: number; state: 'verifying' | 'working' };
+
 export type SettingValue = string | boolean | string[];
 export type SourcePreferences = { defs: SettingDef[]; values: Record<string, SettingValue> };
 
@@ -165,6 +168,10 @@ export interface SourceService {
   applyUpdate(plan: UpdatePlan, confirm: true, opts?: { approveWidening?: boolean }): Promise<SourcePkg>;
   setEnabled(pkgRowId: number, enabled: boolean): Promise<void>;
   setPinned(sourceId: number, pinned: boolean): Promise<void>;
+  /** Tells when a source starts or stops waiting for a site verification (the UI can show "Verifying the site"). Returns the unsubscribe function. */
+  subscribeCallState(listener: (e: SourceCallState) => void): () => void;
+  /** The sources that are waiting for a site verification right now. */
+  verifyingSources(): Promise<number[]>;
   /** State of the on-device JVM that runs APK sources; `unavailable` on platforms without one. */
   jvmStatus(): Promise<JvmStatus>;
   /**
@@ -554,7 +561,7 @@ type Surface = { [N in keyof Core]: readonly (keyof Core[N] & string)[] };
 /** Every method of every service. A compile-time check below fails if this list misses one. */
 export const CORE_API_SURFACE = {
   repos: ['list', 'preview', 'add', 'refresh', 'remove'],
-  sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'preferences', 'setPreference', 'contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
+  sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'subscribeCallState', 'verifyingSources', 'preferences', 'setPreference', 'contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
   browse: ['popular', 'latest', 'search', 'filters', 'globalSearch'],
   library: ['upsertFromSource', 'setInLibrary', 'list'],
   categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
