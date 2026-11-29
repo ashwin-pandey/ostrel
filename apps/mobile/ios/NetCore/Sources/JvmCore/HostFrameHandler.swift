@@ -72,6 +72,8 @@ public struct WebHooks {
 /// supplies `send`, `close` and `net`. Not thread-safe by itself: the plugin calls it on one serial queue.
 public final class HostFrameHandler {
     public static let maxTimeoutMs = 120_000
+    /// The budget the host gives an `apk.load` (the jar's own cap is 600 s): the first load of a big extension converts its code.
+    public static let loadTimeoutMs = 300_000
     /// Largest request body the host forwards to core (protocol section 4.2).
     public static let maxRequestBodyBytes = 2 * 1024 * 1024
     /// Bodies carried inside a frame as base64 stay under this; anything larger travels as a file (protocol section 5).
@@ -105,6 +107,8 @@ public final class HostFrameHandler {
     public private(set) var overloadedSeen = false
     public func clearOverloaded() { overloadedSeen = false }
     public private(set) var lastStatus: [String: Any]?
+    /// Called for every valid `load.progress` of a load in flight.
+    public var onLoadProgress: ((LoadProgress) -> Void)?
 
     public init(send: @escaping (Data) -> Void, close: @escaping (Int) -> Void,
                 net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void, netAbort: ((String) -> Void)? = nil, web: WebHooks? = nil,
@@ -154,11 +158,11 @@ public final class HostFrameHandler {
     /// Asks the jar to load an APK that is already in the shared folder (`file` is a name there). The jar checks the
     /// hash itself; the answer is its `rpc.result` (sources and the APK's metadata).
     @discardableResult
-    public func loadApk(pkg: String, file: String, sha256: String, completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
+    public func loadApk(pkg: String, file: String, sha256: String, timeoutMs: Int = HostFrameHandler.loadTimeoutMs, completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
         guard Self.isSafePkg(pkg), FrameEnvelope.isSafeFileName(file), Self.isSha256Hex(sha256) else {
             completion(.failure(RpcError(code: "bad_request", message: "bad pkg, file name or hash"))); return nil
         }
-        return sendRequest("apk.load", ["pkg": pkg, "file": file, "sha256": sha256], completion)
+        return sendRequest("apk.load", ["pkg": pkg, "file": file, "sha256": sha256, "timeoutMs": LoadDeadline.clampedTimeoutMs(timeoutMs)], completion)
     }
 
     /// Asks the jar to verify an APK in the shared folder and report its facts (package, versions, verified signer,
@@ -227,6 +231,7 @@ public final class HostFrameHandler {
         case "pong", "ready": break
         case "status": lastStatus = obj
         case "rpc.result": finish(frame.id, obj)
+        case "load.progress": handleLoadProgress(frame.id, obj)
         case "net.request": handleNet(frame.id, obj)
         case "net.abort":
             if let target = obj["target"] as? String, netInFlight.remove(target) != nil { netAbort?(target) }
@@ -237,6 +242,13 @@ public final class HostFrameHandler {
             emit(["v": 1, "t": "cookie.err", "id": frame.id, "code": "unsupported", "message": "cookies live in the core jar"])
         default: emit(["v": 1, "t": "err", "id": frame.id, "code": "unsupported", "message": "unknown frame type"])
         }
+    }
+
+    /// The jar says an `apk.load` is still working. Anything that is not a known load, a known step and a whole number is ignored.
+    private func handleLoadProgress(_ id: String, _ obj: [String: Any]) {
+        guard pending[id] != nil, let step = obj["step"] as? String, step == "converting" || step == "starting",
+              let elapsed = obj["elapsedMs"] as? Int, elapsed >= 0 else { return }
+        onLoadProgress?(LoadProgress(id: id, step: step, elapsedMs: elapsed))
     }
 
     private func finish(_ id: String, _ obj: [String: Any]) {
@@ -374,6 +386,11 @@ public final class HostFrameHandler {
         send(data)
     }
 
+    private func peekMs(id: String) -> Int? {
+        guard let start = marks[id] else { return nil }
+        return Int(((now() - start) * 1000).rounded())
+    }
+
     /// Milliseconds since the matching request, or nil when this frame is itself a request (it starts the clock) or has none.
     private func elapsedMs(id: String, isRequest: Bool) -> Int? {
         if isRequest {
@@ -390,7 +407,63 @@ public final class HostFrameHandler {
         guard log != nil else { return }
         let ok = (obj["ok"] as? Bool).map { $0 ? "true" : "false" } ?? "-"
         let code = ((obj["error"] as? [String: Any])?["code"] as? String) ?? (obj["code"] as? String) ?? "-"
-        let ms = elapsedMs(id: frame.id, isRequest: Self.requestTypes.contains(frame.type)).map(String.init) ?? "-"
+        // A progress report is not the answer: it must not end the clock of the load it belongs to.
+        let ms = (frame.type == "load.progress" ? peekMs(id: frame.id) : elapsedMs(id: frame.id, isRequest: Self.requestTypes.contains(frame.type))).map(String.init) ?? "-"
         log?("[JvmServer] <- \(frame.type) id=\(frame.id) ok=\(ok) code=\(code) ms=\(ms)")
+    }
+}
+
+// MARK: Load budget (kept in this file so the Xcode target needs no new file)
+
+/// A report from the jar while it prepares an APK (`load.progress`): the first load converts the extension's code, which
+/// takes minutes on a phone.
+public struct LoadProgress: Equatable {
+    public let id: String
+    /// `converting` or `starting`.
+    public let step: String
+    public let elapsedMs: Int
+    public init(id: String, step: String, elapsedMs: Int) { self.id = id; self.step = step; self.elapsedMs = elapsedMs }
+}
+
+/// When the host gives up on one `apk.load`. Pure, with the clock passed in, so every rule is tested. Times are seconds on a
+/// monotonic clock.
+///
+/// - Hard deadline: the load's timeout plus a few seconds, from the start. Progress never moves it.
+/// - Idle deadline: only once the jar has reported progress (an older jar says nothing until it answers), silence for
+///   `idleSeconds` ends the wait.
+/// - Time the app was frozen in the background does not count: the work stood still too.
+public struct LoadDeadline: Equatable {
+    public enum State: Equatable { case running, idleTimeout, hardTimeout }
+
+    public static let minTimeoutMs = 1_000
+    public static let maxTimeoutMs = 600_000
+    public static let graceSeconds = 5.0
+    public static let defaultIdleSeconds = 20.0
+
+    public static func clampedTimeoutMs(_ ms: Int) -> Int { min(max(ms, minTimeoutMs), maxTimeoutMs) }
+
+    private var start: Double
+    private var lastProgress: Double?
+    private let hardSeconds: Double
+    private let idleSeconds: Double
+
+    public init(startedAt: Double, timeoutMs: Int, idleSeconds: Double = LoadDeadline.defaultIdleSeconds) {
+        start = startedAt
+        hardSeconds = Double(Self.clampedTimeoutMs(timeoutMs)) / 1000 + Self.graceSeconds
+        self.idleSeconds = idleSeconds
+    }
+
+    public mutating func progress(at now: Double) { lastProgress = now }
+
+    /// The app was frozen for `seconds` and is running again at `now`.
+    public mutating func skipSuspended(_ seconds: Double, now: Double) {
+        start = min(start + max(seconds, 0), now)
+        if lastProgress != nil { lastProgress = now } // the jar's next report is due within seconds of waking
+    }
+
+    public func state(at now: Double) -> State {
+        if now - start >= hardSeconds { return .hardTimeout }
+        if let last = lastProgress, now - last >= idleSeconds { return .idleTimeout }
+        return .running
     }
 }
