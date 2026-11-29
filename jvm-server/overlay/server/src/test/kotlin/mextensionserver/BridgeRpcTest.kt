@@ -42,10 +42,15 @@ class BridgeRpcTest {
             RpcMapping.Call,
         ) -> JsonNode = { _, _ -> JsonResponses.mapper.readTree("""{"mangas":[],"hasNextPage":false}""") }
 
+        /** Runs inside load, before the package counts as loaded: a test makes it block. */
+        @Volatile
+        var onLoad: (String) -> Unit = {}
+
         override fun load(
             pkg: String,
             apk: ByteArray,
         ): JsonNode {
+            onLoad(pkg)
             loaded[pkg] = apk
             return JsonResponses.mapper.readTree(
                 """{"name":"X","versionName":"1.0","versionCode":1,"sources":[{"key":"1","name":"S","lang":"en","homeUrl":"https://s.example.invalid"}]}""",
@@ -229,6 +234,97 @@ class BridgeRpcTest {
         assertTrue(client.next()["ok"].asBoolean())
         call("c1", "getPopular", "[1]")
         assertEquals("not_loaded", error(client.next()))
+    }
+
+    // ---- a load that never ends must not hold anything else up
+
+    private fun loadFrame(
+        id: String,
+        pkg: String,
+        extra: String = "",
+    ): String {
+        val apk = "apk bytes $pkg".toByteArray()
+        Files.write(ioDir.resolve("$pkg.apk"), apk)
+        // the verified package is the one named by the file, so each fake APK claims its own package
+        fake.inspector = { f ->
+            JsonResponses.mapper.readTree(
+                """{"pkg":"${f.name.removeSuffix(".apk")}","versionCode":1,"libVersion":15,"signerSha256":"${"ab".repeat(
+                    32,
+                )}","androidPermissions":[],"sources":[]}""",
+            )
+        }
+        return """{"v":1,"t":"apk.load","id":"$id","pkg":"$pkg","file":"$pkg.apk","sha256":"${sha(apk)}"$extra}"""
+    }
+
+    @Test
+    fun `a load whose constructor blocks forever times out with the step named, and the next load still works`() {
+        val stop = CountDownLatch(1)
+        fake.onLoad = { pkg -> if (pkg == "com.example.stuck") while (stop.count > 0) Thread.onSpinWait() } // ignores interrupts
+        try {
+            client.send(loadFrame("stuck", "com.example.stuck", ",\"timeoutMs\":400"))
+            // while it burns, the socket thread, ping and status keep answering
+            client.send("""{"v":1,"t":"ping","id":"p1"}""")
+            client.send("""{"v":1,"t":"status.get","id":"s1"}""")
+            client.send(loadFrame("ok", "com.example.fine"))
+            val seen = HashMap<String, JsonNode>()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (seen.size < 4 && System.nanoTime() < deadline) {
+                val f = client.next(5)
+                seen[f["id"].asText()] = f
+            }
+            assertEquals("pong", seen["p1"]!!["t"].asText())
+            assertEquals("status", seen["s1"]!!["t"].asText())
+            assertTrue(seen["ok"]!!["ok"].asBoolean(), seen["ok"].toString())
+            val stuck = seen["stuck"]!!
+            assertEquals("timeout", error(stuck))
+            val message = stuck["error"]["message"].asText()
+            assertTrue(message.contains("converting the package"), message)
+            assertTrue(message.contains("timed out"), message)
+        } finally {
+            stop.countDown()
+        }
+    }
+
+    @Test
+    fun `a load that blocks in an interruptible wait ends when its budget does, and frees its slot`() {
+        fake.onLoad = { pkg -> if (pkg == "com.example.stuck") Thread.sleep(60_000) }
+        client.send(loadFrame("stuck", "com.example.stuck", ",\"timeoutMs\":300"))
+        assertEquals("timeout", error(client.next()))
+        client.send("""{"v":1,"t":"status.get","id":"s1"}""")
+        assertEquals(0, client.next()["activeCalls"].asInt())
+        client.send(loadFrame("ok", "com.example.fine"))
+        assertTrue(client.next()["ok"].asBoolean())
+    }
+
+    @Test
+    fun `a slow load reports its step while it runs`() {
+        System.setProperty("ostrel.progressIntervalMs", "100")
+        try {
+            val release = CountDownLatch(1)
+            fake.onLoad = { release.await(10, TimeUnit.SECONDS) }
+            client.send(loadFrame("slow", "com.example.slow"))
+            val progress = client.next(5)
+            assertEquals("load.progress", progress["t"].asText())
+            assertEquals("slow", progress["id"].asText())
+            assertEquals("converting", progress["step"].asText())
+            assertTrue(progress["elapsedMs"].asLong() >= 0)
+            release.countDown()
+            var last = client.next(5)
+            while (last["t"].asText() == "load.progress") last = client.next(5)
+            assertTrue(last["ok"].asBoolean(), last.toString())
+        } finally {
+            System.clearProperty("ostrel.progressIntervalMs")
+        }
+    }
+
+    @Test
+    fun `apk load takes an optional budget, bounded`() {
+        client.send(loadFrame("a", "com.example.ext", ",\"timeoutMs\":0"))
+        assertEquals("bad_request", error(client.next()))
+        client.send(loadFrame("b", "com.example.ext", ",\"timeoutMs\":600001"))
+        assertEquals("bad_request", error(client.next()))
+        client.send(loadFrame("c", "com.example.ext", ",\"timeoutMs\":600000"))
+        assertTrue(client.next()["ok"].asBoolean())
     }
 
     // ---- apk.inspect: reads an APK without running any of its code
