@@ -84,6 +84,12 @@ describe('the download options sheet', () => {
     expect(b.fake.downloads.enqueue.mock.calls[0]![0]).toEqual([1, 2, 3, 6, 7, 8, 9, 10, 11, 12]);
   });
 
+  it('offers no CBZ export: downloads are saved for reading in the app only', async () => {
+    open();
+    const dialog = await openSheet();
+    expect(dialog.textContent).not.toMatch(/cbz/i);
+  });
+
   it('closes after queueing', async () => {
     open();
     await choose(/^Next chapter/);

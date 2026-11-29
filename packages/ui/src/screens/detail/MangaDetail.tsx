@@ -18,7 +18,6 @@ import { useSourceEntries } from '../browse/queries';
 import { libraryKeys } from '../library/queries';
 import { FROM_SERIES } from '../reader/navigation';
 import { DownloadSheet } from '../downloads/DownloadSheet';
-import { useOffline } from '../../offline/types';
 import { useDownloads, useRefreshOnDownloaded } from '../downloads/useDownloads';
 import { CategoryPickerSheet } from './CategoryPickerSheet';
 import { availableSorts, sortChapters, useChapterSort } from './chapter-sort';
@@ -77,7 +76,6 @@ export function MangaDetail() {
   const downloads = useDownloads();
   useRefreshOnDownloaded(mangaId, mangaKeys.one);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const offline = useOffline();
 
   const openInBrowser = useMutation({
     mutationFn: async () => {
@@ -267,7 +265,7 @@ export function MangaDetail() {
           onBookmark={() => actions.setBookmark.mutate({ ids: [...selected], bookmark: !chosen.every((c) => c.bookmark) }, finishSelection)}
           onDownload={() => {
             setDownloadError(null);
-            offline.downloads.enqueue([...selected]).then(
+            core.downloads.enqueue([...selected]).then(
               () => setSelected(null),
               (e: unknown) => setDownloadError(describeError(e)),
             );

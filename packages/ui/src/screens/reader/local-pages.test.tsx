@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReaderDefaults } from '@ostrel/core';
 import { createFakeOffline } from '../../testing/offline-fakes';

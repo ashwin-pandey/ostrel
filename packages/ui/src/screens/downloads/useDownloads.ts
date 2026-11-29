@@ -14,22 +14,32 @@ export function useDownloads(): { items: DownloadItem[]; status: QueueStatus; re
 
   useEffect(() => {
     let alive = true;
-    // A Core without the Phase 4 services (an older build, a screen test) simply has an empty queue.
-    if (!core.downloads) {
-      setState({ items: [], status: EMPTY, ready: true });
-      return;
-    }
+    // The services can throw at once (a Core whose queue is not built yet): that is an empty queue, never a crash.
+    const status = (): QueueStatus => {
+      try {
+        return core.downloads.status();
+      } catch {
+        return EMPTY;
+      }
+    };
     const load = () => {
       timer.current = null;
-      core.downloads.list().then(
-        (items) => alive && setState({ items, status: core.downloads.status(), ready: true }),
-        () => alive && setState((s) => ({ ...s, status: core.downloads.status(), ready: true })),
-      );
+      Promise.resolve()
+        .then(() => core.downloads.list())
+        .then(
+          (items) => alive && setState({ items, status: status(), ready: true }),
+          () => alive && setState((s) => ({ ...s, status: status(), ready: true })),
+        );
     };
     load();
-    const off = core.downloads.subscribe(() => {
-      if (!timer.current) timer.current = setTimeout(load, COALESCE_MS);
-    });
+    let off = () => {};
+    try {
+      off = core.downloads.subscribe(() => {
+        if (!timer.current) timer.current = setTimeout(load, COALESCE_MS);
+      });
+    } catch {
+      /* no events from this Core */
+    }
     return () => {
       alive = false;
       off();
@@ -45,9 +55,12 @@ export function useRefreshOnDownloaded(mangaId: number, mangaKey: (id: number) =
   const core = useOffline();
   const client = useQueryClient();
   useEffect(() => {
-    if (!core.downloads) return;
-    return core.downloads.subscribe((e) => {
-      if (e.type === 'done') void client.invalidateQueries({ queryKey: mangaKey(mangaId) });
-    });
+    try {
+      return core.downloads.subscribe((e) => {
+        if (e.type === 'done') void client.invalidateQueries({ queryKey: mangaKey(mangaId) });
+      });
+    } catch {
+      return; // no events from this Core
+    }
   }, [core, client, mangaId, mangaKey]);
 }

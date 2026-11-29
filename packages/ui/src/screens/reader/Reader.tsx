@@ -7,7 +7,7 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { Loader } from '../../brand/Loader';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
-import type { OfflineCore, PageRef } from '../../offline/types';
+import type { PageRef } from '../../offline/types';
 import { usePlatform } from '../../platform/Platform';
 import { useCore } from '../../shell/CoreProvider';
 import { describeError } from '../browse/errors';
@@ -17,6 +17,7 @@ import { useBackToSeries } from './navigation';
 import { PagedView } from './PagedView';
 import { ReaderControls } from './ReaderControls';
 import { ReaderSettings } from './ReaderSettings';
+import { toImageRequest } from './use-page-image';
 import { useReaderProgress } from './use-reader-progress';
 import { WebtoonView } from './WebtoonView';
 
@@ -92,17 +93,15 @@ type Loaded = { pages: Page[]; refs: PageRef[] };
  * the remote page list, which is what every chapter used before downloads.
  */
 async function loadPages(core: Core, chapterId: number, sourceId: number): Promise<Loaded> {
-  const offline = core as unknown as OfflineCore;
-  if (typeof offline.chapters.pageRefs === 'function') {
-    try {
-      const refs = await offline.chapters.pageRefs(chapterId);
-      if (refs.length > 0) return { refs, pages: refs.map((r): Page => (r.kind === 'remote' ? { url: r.url, ...(r.imageUrl ? { imageUrl: r.imageUrl } : {}), ...(r.headers ? { headers: r.headers } : {}) } : { url: `local:${r.path}` })) };
-    } catch (e) {
-      if (!(e instanceof Error && e.name === 'NotImplementedError')) throw e;
-    }
+  try {
+    const refs = await core.chapters.pageRefs(chapterId);
+    if (refs.length > 0) return { refs, pages: refs.map((r): Page => (r.kind === 'remote' ? { url: r.url, ...(r.headers ? { headers: r.headers } : {}) } : { url: `local:${r.path}` })) };
+  } catch (e) {
+    // A Core whose page references are not built yet: the remote page list below is what every chapter used before.
+    if (!(e instanceof Error && e.name === 'NotImplementedError')) throw e;
   }
   const pages = await core.chapters.pages(chapterId);
-  return { pages, refs: pages.map((p): PageRef => ({ kind: 'remote', sourceId, url: p.url, ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}), ...(p.headers ? { headers: p.headers } : {}) })) };
+  return { pages, refs: pages.map((p): PageRef => ({ kind: 'remote', sourceId, url: p.url, ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}), ...(p.headers ? { headers: p.headers } : {}) } as PageRef)) };
 }
 
 function neighbours(chapters: Chapter[], current: Chapter): { prev: Chapter | null; next: Chapter | null } {
@@ -141,9 +140,7 @@ function ReaderBody({ manga, chapters, chapter, pages, refs, defaults, startPage
   /** Only remote pages are warmed in the image cache: a local page is a file already. */
   const warm = (i: number): ImageRequest[] => {
     const r = refs[i];
-    if (!r || r.kind !== 'remote') return [];
-    const { kind: _kind, ...image } = r;
-    return [image];
+    return r && r.kind === 'remote' ? [toImageRequest(r)] : [];
   };
 
   // Warm the cache two pages ahead of what is on screen.

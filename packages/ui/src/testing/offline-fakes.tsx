@@ -3,7 +3,7 @@ import { vi, type Mock } from 'vitest';
 import type { ReactElement } from 'react';
 import type { RenderResult } from '@testing-library/react';
 import type { Platform } from '../platform/Platform';
-import type { BlockedBy, DownloadEvent, DownloadItem, OfflineCore, OfflineSettings, QueueStatus, StorageUsage, UpdateItem, UpdateStatus } from '../offline/types';
+import type { PageRef, BlockedBy, DownloadEvent, DownloadItem, OfflineSettings, QueueStatus, StorageUsage, UpdateItem, UpdateStatus } from '../offline/types';
 import { OFFLINE_DEFAULTS } from '../offline/types';
 import { renderWithCore } from './test-utils';
 
@@ -11,9 +11,9 @@ import { renderWithCore } from './test-utils';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyMock = Mock<(...args: any[]) => any>;
 export interface FakeOffline {
-  downloads: Record<keyof OfflineCore['downloads'], AnyMock>;
-  updates: Record<keyof OfflineCore['updates'], AnyMock>;
-  storage: Record<keyof OfflineCore['storage'], AnyMock>;
+  downloads: Record<keyof Core['downloads'], AnyMock>;
+  updates: Record<keyof Core['updates'], AnyMock>;
+  storage: Record<keyof Core['storage'], AnyMock>;
   settings: { get: AnyMock; set: AnyMock; subscribe: () => () => void };
   pageRefs: AnyMock;
   stored: Record<string, unknown>;
@@ -94,7 +94,7 @@ export function createFakeOffline(init: { items?: DownloadItem[]; blockedBy?: Bl
     }),
     subscribe: () => () => undefined,
   };
-  const pageRefs = vi.fn<OfflineCore['chapters']['pageRefs']>(async () => []);
+  const pageRefs = vi.fn<(chapterId: number) => Promise<PageRef[]>>(async () => []);
 
   return {
     downloads,

@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ImageRequest } from '@ostrel/core';
 import { usePlatform } from '../../platform/Platform';
 import type { PageRef } from '../../offline/types';
 import { useCore } from '../../shell/CoreProvider';
+
+/** The image service's request for a remote page; keeps the image address and headers when the page has them. */
+export function toImageRequest(ref: Extract<PageRef, { kind: 'remote' }>): ImageRequest {
+  // The shared PageRef has no image address field (yet); a Core that adds one is passed through.
+  const extra = (ref as { imageUrl?: unknown }).imageUrl;
+  const imageUrl = typeof extra === 'string' ? extra : undefined;
+  return { sourceId: ref.sourceId, url: ref.url, ...(imageUrl ? { imageUrl } : {}), ...(ref.headers ? { headers: ref.headers } : {}) };
+}
 
 export type PageImageState = { url: string | null; state: 'loading' | 'ready' | 'error'; retry: () => void };
 
@@ -17,7 +26,7 @@ export function usePageImage(ref: PageRef | null): PageImageState {
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(ref);
   latest.current = ref;
-  const key = !ref ? null : ref.kind === 'local' ? `local\n${ref.path}` : `${ref.sourceId}\n${ref.url}\n${ref.imageUrl ?? ''}`;
+  const key = !ref ? null : ref.kind === 'local' ? `local\n${ref.path}` : `${ref.sourceId}\n${ref.url}\n${toImageRequest(ref).imageUrl ?? ''}`;
 
   useEffect(() => {
     const request = latest.current;
@@ -35,8 +44,7 @@ export function usePageImage(ref: PageRef | null): PageImageState {
       };
     }
     setResult({ url: null, state: 'loading' });
-    const { kind: _kind, ...image } = request;
-    core.images.load(image, abort.signal).then(
+    core.images.load(toImageRequest(request), abort.signal).then(
       (loaded) => {
         if (abort.signal.aborted) return;
         shown = platform.fileUrl(loaded.path);
