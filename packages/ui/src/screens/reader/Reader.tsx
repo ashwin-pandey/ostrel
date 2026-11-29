@@ -8,11 +8,11 @@ import { Loader } from '../../brand/Loader';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
 import { usePlatform } from '../../platform/Platform';
-import { mangaRoutes } from '../../routes';
 import { useCore } from '../../shell/CoreProvider';
 import { describeError } from '../browse/errors';
 import { mangaKeys, useManga } from '../detail/queries';
 import { ChapterTransition } from './ChapterTransition';
+import { useBackToSeries } from './navigation';
 import { PagedView } from './PagedView';
 import { ReaderControls } from './ReaderControls';
 import { ReaderSettings } from './ReaderSettings';
@@ -45,8 +45,9 @@ export function Reader({ mangaId, chapterId, startPage }: { mangaId: number; cha
     gcTime: 60_000,
   });
 
+  const backToSeries = useBackToSeries(mangaId);
   const back = (
-    <Link to={mangaRoutes.detail(mangaId)} className="btn">
+    <Link to={backToSeries.href} onClick={backToSeries.onClick} className="btn">
       Back to series
     </Link>
   );

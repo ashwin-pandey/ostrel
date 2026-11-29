@@ -4,6 +4,7 @@ import type { Chapter } from '@ostrel/core';
 import { Link } from 'react-router';
 import { formatAgo } from '../../lib/format';
 import { useScrollVirtualizer } from '../../lib/use-scroll-virtualizer';
+import { FROM_SERIES } from '../reader/navigation';
 import { mangaRoutes } from '../../routes';
 
 const ROW_HEIGHT = 60;
@@ -85,7 +86,7 @@ export function ChapterList({ chapters, mangaId, selected, onToggle, onBeginSele
             onPointerLeave={clear}
             onContextMenu={(e) => e.preventDefault()}
           >
-            <Link to={mangaRoutes.read(mangaId, c.id)} className="crow__main" onClick={onClick}>
+            <Link to={mangaRoutes.read(mangaId, c.id)} state={FROM_SERIES} className="crow__main" onClick={onClick}>
               <span className="crow__text">{body}</span>
             </Link>
             {marks}

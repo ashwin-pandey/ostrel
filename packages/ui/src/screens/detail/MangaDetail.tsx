@@ -16,6 +16,7 @@ import { useCore } from '../../shell/CoreProvider';
 import { describeError } from '../browse/errors';
 import { useSourceEntries } from '../browse/queries';
 import { libraryKeys } from '../library/queries';
+import { FROM_SERIES } from '../reader/navigation';
 import { CategoryPickerSheet } from './CategoryPickerSheet';
 import { ChapterList } from './ChapterList';
 import { ChapterSelectionBar } from './ChapterSelectionBar';
@@ -238,7 +239,7 @@ export function MangaDetail() {
           onBookmark={() => actions.setBookmark.mutate({ ids: [...selected], bookmark: !chosen.every((c) => c.bookmark) }, finishSelection)}
         />
       ) : target ? (
-        <Link to={mangaRoutes.read(mangaId, target.chapter.id)} className="btn btn--primary sticky-cta">
+        <Link to={mangaRoutes.read(mangaId, target.chapter.id)} state={FROM_SERIES} className="btn btn--primary sticky-cta">
           <Play size={18} strokeWidth={1.5} aria-hidden="true" />
           {target.fresh ? 'Start reading' : 'Resume'} {target.chapter.name}
         </Link>
