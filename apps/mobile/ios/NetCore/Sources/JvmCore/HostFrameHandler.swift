@@ -39,6 +39,7 @@ public final class HostFrameHandler {
     public private(set) var maxCalls = 4
     public private(set) var libs: [Int] = []
     public private(set) var overloadedSeen = false
+    public func clearOverloaded() { overloadedSeen = false }
     public private(set) var lastStatus: [String: Any]?
 
     public init(send: @escaping (Data) -> Void, close: @escaping (Int) -> Void,
