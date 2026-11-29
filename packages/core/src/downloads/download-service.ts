@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { PageSchema, type Page } from '@ostrel/shared';
 import { NotImplementedError, type ChapterService, type DownloadEvent, type DownloadItem, type DownloadService, type QueueStatus, type SettingsService } from '../core-api';
 import { ImageError } from '../images/errors';
@@ -160,15 +162,17 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
     if (!parsed.success) throw new DownloadFailure('invalid pages');
     const pages: Page[] = parsed.data;
 
-    const [d] = await db.query<{ id: number; page_count: number | null }>('SELECT id, page_count FROM download WHERE chapter_id = ?', [r.chapterId]);
+    const [d] = await db.query<{ id: number; page_count: number | null; pages_key: string | null }>('SELECT id, page_count, pages_key FROM download WHERE chapter_id = ?', [r.chapterId]);
     if (!d) throw abortError(); // cancelled underneath us
     const dir = downloadDir(r.mangaId, r.chapterId);
-    if (d.page_count !== null && d.page_count !== pages.length) {
-      // The source now lists a different number of pages: never mix the two lists. Rows first, then files.
+    // A hash of the ordered address list (page url and image url): it tells a changed list from an unchanged one.
+    const pagesKey = bytesToHex(sha256(utf8ToBytes(pages.map((p) => `${p.url}\n${p.imageUrl ?? ''}`).join('\n\n'))));
+    if ((d.page_count !== null && d.page_count !== pages.length) || (d.pages_key !== null && d.pages_key !== pagesKey)) {
+      // The source now lists different pages: never mix the two lists. Rows first, then files.
       await db.exec('DELETE FROM download_page WHERE download_id = ?', [d.id]);
       await files.removeRecursive(dir);
     }
-    await db.exec('UPDATE download SET page_count = ? WHERE id = ?', [pages.length, d.id]);
+    await db.exec('UPDATE download SET page_count = ?, pages_key = ? WHERE id = ?', [pages.length, pagesKey, d.id]);
     await files.mkdir(dir);
 
     const have = new Set((await db.query<{ idx: number }>('SELECT idx FROM download_page WHERE download_id = ?', [d.id])).map((x) => x.idx));

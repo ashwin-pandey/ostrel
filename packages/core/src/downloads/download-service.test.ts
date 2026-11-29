@@ -362,6 +362,42 @@ describe('pause, resume and blocks', () => {
     expect(t.callsFor(c1, 1)).toBe(2);
   });
 
+  it('the same number of pages with different addresses on resume restarts from page 1; the same list resumes', async () => {
+    const t = await setup();
+    const [c1] = (await t.addChapters(1, 1)) as [number];
+    const list = (v: string) => [1, 2, 3, 4].map((i) => ({ url: `https://img1.example.invalid/c${c1}/${i}.png?v=${v}` }));
+    t.pagesOf.set(c1, list('a'));
+    const release = t.hold((_c, idx) => idx >= 3);
+    await t.svc.enqueue([c1]);
+    await t.until(() => t.callsFor(c1, 3) > 0 && t.callsFor(c1, 4) > 0);
+    t.svc.pause();
+    await t.until(() => t.svc.status().running === 0);
+    expect((await t.pageRows(c1)).map((p) => p.idx)).toEqual([1, 2]);
+    t.pagesOf.set(c1, list('b')); // same count, different addresses
+    release();
+    t.svc.resume();
+    await t.until(t.isDone(c1), 100);
+    expect([1, 2, 3, 4].map((i) => t.callsFor(c1, i))).toEqual([2, 2, 2, 2]); // every page twice: pages 1 and 2 are fetched again, 3 and 4 were aborted by the pause
+    expect((await t.pageRows(c1)).map((p) => p.idx)).toEqual([1, 2, 3, 4]);
+    expect((await t.dirFiles(c1)).sort()).toEqual(['0001.png', '0002.png', '0003.png', '0004.png']);
+    expect(await t.db.query('SELECT pages_key FROM download')).toEqual([{ pages_key: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+  });
+
+  it('an unchanged address list keeps the finished pages on resume', async () => {
+    const t = await setup();
+    const [c1] = (await t.addChapters(1, 1)) as [number];
+    t.pagesOf.set(c1, [1, 2, 3, 4].map((i) => ({ url: `https://img1.example.invalid/c${c1}/${i}.png` })));
+    const release = t.hold((_c, idx) => idx >= 3);
+    await t.svc.enqueue([c1]);
+    await t.until(() => t.callsFor(c1, 3) > 0 && t.callsFor(c1, 4) > 0);
+    t.svc.pause();
+    await t.until(() => t.svc.status().running === 0);
+    release();
+    t.svc.resume();
+    await t.until(t.isDone(c1), 100);
+    expect([1, 2].map((i) => t.callsFor(c1, i))).toEqual([1, 1]);
+  });
+
   it('offline blocks and lifting it resumes', async () => {
     const t = await setup();
     const [c1] = (await t.addChapters(1, 1)) as [number];
