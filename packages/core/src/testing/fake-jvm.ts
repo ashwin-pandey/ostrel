@@ -13,6 +13,8 @@ export type FakeJvm = JvmPort & {
   /** What `inspectApk` and `installApk` report for a path. Default: a package named after the path with a made-up signer. */
   inspect: (path: string) => JvmInstalled | Promise<JvmInstalled>;
   inspected: string[];
+  /** Every `installApk` request, in order. */
+  installs: { path: string; sha256: string; pkg: string }[];
   networkHandler: JvmNetHandler | null;
   emitWebView(event: JvmWebViewEvent): void;
   /** Like emitWebView, but returns what the listeners returned, so a test can wait for them like the host does. */
@@ -28,6 +30,7 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
     starts: 0,
     installed: new Map(),
     inspected: [],
+    installs: [],
     inspect: (path) => ({ pkg: path, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] }),
     networkHandler: null,
     onCall: () => null,
@@ -50,6 +53,7 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
       return fake.inspect(req.path);
     },
     async installApk(req) {
+      fake.installs.push(req);
       const info = await fake.inspect(req.path);
       fake.installed.set(info.pkg, info);
       return info;

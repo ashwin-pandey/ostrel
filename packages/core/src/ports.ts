@@ -145,7 +145,7 @@ export interface JvmPort {
    */
   inspectApk(req: { path: string }): Promise<JvmInstalled>;
   /** Reads and installs an APK that is already in app storage (`path` is app-relative). Does not decide trust. */
-  installApk(req: { path: string; sha256: string }): Promise<JvmInstalled>;
+  installApk(req: { path: string; sha256: string; /** The package id from the index; the adapter cannot derive it from the file. */ pkg: string }): Promise<JvmInstalled>;
   uninstallApk(pkg: string): Promise<void>;
   call(req: JvmCall, opts?: { signal?: AbortSignal }): Promise<unknown>;
   /** Core installs the handler that answers the JVM's network requests; `null` removes it. */

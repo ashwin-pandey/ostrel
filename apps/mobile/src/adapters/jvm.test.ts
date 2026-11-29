@@ -352,7 +352,7 @@ describe('install and uninstall through the jar (J5 side)', () => {
 
   it('refuses a request without a pkg before anything is sent', async () => {
     const { p, calls } = plugin();
-    await expect(createIosJvm(p).installApk({ path: 'a.apk', sha256: 'cd'.repeat(32) })).rejects.toThrow(/pkg/i);
+    await expect(createIosJvm(p).installApk({ path: 'a.apk', sha256: 'cd'.repeat(32) } as never)).rejects.toThrow(/pkg/i);
     expect(calls).toHaveLength(0);
   });
 
