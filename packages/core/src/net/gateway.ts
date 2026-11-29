@@ -4,7 +4,7 @@ import type { CallBudget } from './budget';
 import { createCookieJar } from './cookie-jar';
 import { GatewayError } from './errors';
 import { CROSS_HOST_REDIRECT_HEADERS, DEFAULT_REQUEST_TIMEOUT_MS, DENIED_REQUEST_HEADER_PREFIXES, DENIED_REQUEST_HEADERS, MAX_GATEWAY_REDIRECTS, MAX_REQUEST_TIMEOUT_MS, RATE } from './limits';
-import { hostMatches, parseStrictUrl, resolveUrl } from './url';
+import { hostMatches, parsePublicUrl, parseStrictUrl, resolveUrl } from './url';
 
 export { GatewayError };
 
@@ -18,7 +18,20 @@ export type GatewayRequest = {
   timeoutMs?: number;
 };
 
-export type GatewayContext = { domains: string[]; permissions: Permission[]; budget: CallBudget; signal?: AbortSignal };
+export type GatewayContext = {
+  domains: string[];
+  permissions: Permission[];
+  budget: CallBudget;
+  signal?: AbortSignal;
+  /**
+   * `allowlist` (default, sandboxed JS sources): the manifest's `net` permission and domains apply, https on 443 only.
+   * `public` (Android extensions, decision D8): any public host on 443 and 80, no manifest, cookies always on. The
+   * adapter's private-address block applies either way; a redirect from https to http is still refused.
+   */
+  policy?: 'allowlist' | 'public';
+  /** Public policy: told the host of every hop before it is requested (the contacted-domain log). */
+  onContact?: (host: string) => unknown;
+};
 
 export interface Gateway {
   request(sourceId: number, req: GatewayRequest, ctx: GatewayContext): Promise<HttpResponse & { finalUrl: HttpUrl }>;
@@ -80,29 +93,31 @@ export function createGateway(ports: Ports, options: GatewayOptions = {}): Gatew
   return {
     async request(sourceId, req, ctx) {
       if (ctx.signal?.aborted) throw aborted();
-      if (!ctx.permissions.includes('net')) throw new GatewayError('PERMISSION', 'this source does not have the net permission');
+      const open = ctx.policy === 'public';
+      if (!open && !ctx.permissions.includes('net')) throw new GatewayError('PERMISSION', 'this source does not have the net permission');
       let url: HttpUrl;
       try {
-        url = parseStrictUrl(req.url);
+        url = open ? parsePublicUrl(req.url) : parseStrictUrl(req.url);
       } catch {
-        throw new GatewayError('BAD_URL', 'the address is not a valid https address');
+        throw new GatewayError('BAD_URL', open ? 'the address is not a valid http or https address' : 'the address is not a valid https address');
       }
-      if (!hostMatches(url.host, ctx.domains)) throw new GatewayError('DOMAIN', `${url.host} is not one of this source's domains`);
+      if (!open && !hostMatches(url.host, ctx.domains)) throw new GatewayError('DOMAIN', `${url.host} is not one of this source's domains`);
 
       let method: 'GET' | 'POST' | 'HEAD' = req.method ?? 'GET';
       let body = method === 'POST' ? req.body : undefined;
       const headers = sanitizeHeaders(req.headers);
-      const jar = ctx.permissions.includes('cookies') ? createCookieJar(ports, sourceId, ctx.domains) : null;
+      const jar = open ? createCookieJar(ports, sourceId, [], { anyDomain: true }) : ctx.permissions.includes('cookies') ? createCookieJar(ports, sourceId, ctx.domains) : null;
       const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? Math.min(req.timeoutMs, MAX_REQUEST_TIMEOUT_MS) : DEFAULT_REQUEST_TIMEOUT_MS;
 
       for (let hop = 0; ; hop++) {
         if (ctx.signal?.aborted) throw aborted();
         ctx.budget.chargeRequest();
         await rateLimit(sourceId, ctx.signal);
+        if (open && ctx.onContact) await Promise.resolve(ctx.onContact(url.host)).catch(() => undefined); // a failing log never stops a request
 
         const sent = { ...headers };
         if (jar) {
-          const cookie = await jar.cookieHeaderFor(url, 'https');
+          const cookie = await jar.cookieHeaderFor(url, url.scheme);
           if (cookie) sent['cookie'] = cookie;
         }
         let res: HttpResponse;
@@ -125,14 +140,14 @@ export function createGateway(ports: Ports, options: GatewayOptions = {}): Gatew
         if (!location) return { ...res, finalUrl: url };
 
         if (hop >= MAX_GATEWAY_REDIRECTS) throw new GatewayError('REDIRECTS', `more than ${MAX_GATEWAY_REDIRECTS} redirects`);
-        if (/^http:/i.test(location.trim())) throw new GatewayError('DOWNGRADE', 'redirect to an unencrypted address');
+        if (/^http:/i.test(location.trim()) && (!open || url.scheme === 'https')) throw new GatewayError('DOWNGRADE', 'redirect to an unencrypted address');
         let next: HttpUrl;
         try {
-          next = resolveUrl(url, location);
+          next = open ? resolveUrl(url, location, parsePublicUrl) : resolveUrl(url, location);
         } catch {
           throw new GatewayError('BAD_URL', 'redirect to an invalid address');
         }
-        if (!hostMatches(next.host, ctx.domains)) throw new GatewayError('DOMAIN', `redirect to ${next.host}, which is not one of this source's domains`);
+        if (!open && !hostMatches(next.host, ctx.domains)) throw new GatewayError('DOMAIN', `redirect to ${next.host}, which is not one of this source's domains`);
 
         if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
           method = method === 'HEAD' ? 'HEAD' : 'GET';
