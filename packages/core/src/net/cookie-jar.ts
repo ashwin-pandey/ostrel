@@ -3,6 +3,7 @@ import { randomBytes } from '@noble/ciphers/utils.js';
 import { base64ToBytes, bytesToBase64 } from '@ostrel/shared';
 import type { HttpUrl, Ports } from '../ports';
 import { COOKIE_JAR_KEY_NAME, MAX_COOKIE_BYTES, MAX_COOKIES_PER_SOURCE } from './limits';
+import { registrableDomain } from './registrable';
 import { hostMatches } from './url';
 
 export { MAX_COOKIE_BYTES, MAX_COOKIES_PER_SOURCE };
@@ -42,7 +43,9 @@ function defaultPath(pathAndQuery: string): string {
 function domainAllowed(domain: string, host: string, sourceDomains: readonly string[], anyDomain = false): boolean {
   if (!domain.includes('.')) return false;
   if (host !== domain && !host.endsWith(`.${domain}`)) return false;
-  if (anyDomain) return true; // the public policy has no domain list: the page's own host is the limit
+  // The public policy has no domain list: the page's own host is the limit, and the cookie may not reach above its registrable
+  // domain (`Domain=co.uk` would be sent to every unrelated .co.uk host the extension talks to).
+  if (anyDomain) return domain.split('.').length >= registrableDomain(host).split('.').length;
   return hostMatches(domain, sourceDomains) || sourceDomains.some((d) => d.startsWith('*.') && d.slice(2) === domain);
 }
 
