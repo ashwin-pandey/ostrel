@@ -4,7 +4,7 @@ import { useId, useState } from 'react';
 import type { SourcePreferences, SettingValue } from '@ostrel/core';
 import type { SettingDef } from '@ostrel/shared';
 import { useParams } from 'react-router';
-import { Loader } from '../../brand/Loader';
+import { Loading } from '../../components/Loading';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { InlineError } from '../../components/InlineError';
@@ -57,7 +57,7 @@ export function SourceSettings() {
     <main className="screen">
       <ScreenBar title={`${name} settings`} back={{ to: browseRoutes.source(sourceId), label: name }} />
       {prefs.isPending ? (
-        <Loader />
+        <Loading label="Loading settings" />
       ) : prefs.isError ? (
         <ErrorState error={prefs.error} onRetry={() => void prefs.refetch()} />
       ) : prefs.data.defs.length === 0 ? (

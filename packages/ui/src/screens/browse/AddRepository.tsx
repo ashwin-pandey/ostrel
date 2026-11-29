@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import type { RepoPreview as Preview } from '@ostrel/core';
 import type { RepoKind } from '@ostrel/shared';
 import { useLocation, useNavigate } from 'react-router';
+import { BusyButton } from '../../components/BusyButton';
 import { ScreenBar } from '../../components/ScreenBar';
 import { looksLikeHttpsUrl } from '../../lib/format';
 import { browseRoutes } from '../../routes';
@@ -92,9 +93,9 @@ export function AddRepository() {
           </div>
         ) : null}
         <div className="pad">
-          <button type="submit" className="btn btn--primary btn--block" disabled={!valid || previewRepo.isPending}>
+          <BusyButton type="submit" className="btn btn--primary btn--block" pending={previewRepo.isPending} disabled={!valid}>
             {previewRepo.isPending ? 'Checking…' : 'Preview'}
-          </button>
+          </BusyButton>
         </div>
       </form>
     </main>
