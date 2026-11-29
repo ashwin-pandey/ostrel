@@ -7,4 +7,4 @@ export { CoreProvider, useCore } from './shell/CoreProvider';
 export { ErrorBoundary } from './shell/ErrorBoundary';
 export { ErrorScreen, type ErrorScreenProps } from './shell/ErrorScreen';
 export { TabBar } from './shell/TabBar';
-export { PlatformProvider, noPlatform, usePlatform, type InstallStatusInfo, type PickedFile, type Platform } from './platform/Platform';
+export { PlatformProvider, noPlatform, usePlatform, buildTimeLabel, commitLabel, formatBuildInfo, type BuildInfo, type DeviceInfo, type InstallStatusInfo, type PickedFile, type Platform, type RuntimeInfo } from './platform/Platform';
