@@ -113,6 +113,9 @@ public struct ChallengeCoordinator {
 
     public init() {}
 
+    /// How many solves this call has started so far.
+    public func attempts(forCall callId: String) -> Int { attempts[callId, default: 0] }
+
     public mutating func begin(callId: String, host: String) -> ChallengeBegin {
         if attempts[callId, default: 0] >= Self.maxAttemptsPerCall { return .refused(.tooManyAttempts) }
         if hostOfCall.values.contains(host) { return .refused(.hostBusy) }
@@ -174,5 +177,32 @@ public enum WebFlowLog {
     public static func done(ok: Bool, code: String?) -> String { "[JvmServer] web.done ok=\(ok) code=\(shortId(code ?? "-"))" }
     public static func closed(view: String, known: Bool) -> String { "[JvmServer] web.close view=\(shortId(view)) known=\(yn(known))" }
     public static func timeout(ms: Int) -> String { "[JvmServer] web.timeout ms=\(ms)" }
+}
+
+/// A WebKit content rule list for the extension web view (S-02). The navigation delegate polices main-frame and frame navigations;
+/// it never sees what a page loads. These rules block, for every request the page makes: plain http, websockets, ftp and file
+/// addresses, user names in addresses, IP literals in any notation (so every private, loopback and link-local range with them),
+/// unqualified names such as `localhost`, and the names of local networks. WebKit's `url-filter` supports only a small regular
+/// expression dialect (no alternation), so every rule is simple and the list is generated.
+public enum ExtWebRules {
+    /// Changes with the rules, so WebKit compiles the new list instead of reusing a stored one.
+    public static let identifier = "ostrel-ext-web-1"
+
+    public static let json: String = {
+        var filters = ["^http://", "^ws://", "^ftp://", "^file://", "^https://[^/]*@", "^https://\\[", "^https://0x"]
+        let ends = [":", "/", "$"]
+        // 1 to 4 numeric parts: 2130706433, 127.1, 127.0.1, 127.0.0.1 (a public name never ends in a number).
+        for parts in 1...4 {
+            let host = (0..<parts).map { _ in "[0-9]+" }.joined(separator: "\\.")
+            for end in ends { filters.append("^https://" + host + end) }
+        }
+        for end in ends { filters.append("^https://[^./:]+" + end) } // a name without a dot: localhost, intranet, a router's own name
+        for suffix in ["local", "internal", "lan", "intranet", "localhost", "home\\.arpa"] {
+            for end in ends { filters.append("^https://[^/:]*\\." + suffix + end) }
+        }
+        let rules = filters.map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
+        let data = (try? JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys])) ?? Data("[]".utf8)
+        return String(decoding: data, as: UTF8.self)
+    }()
 }
 

@@ -60,6 +60,9 @@ final class WebFlowHandlerLogTests: XCTestCase {
     var timers: [(seconds: Double, fire: () -> Void)] = []
     var clock = 100.0
     var handler: HostFrameHandler!
+    /// The call the host has in flight; web.open has to belong to one.
+    var callId = ""
+    var shortCall: String { String(callId.prefix(12)) }
 
     override func setUp() {
         lines = []; finishSolve = [:]; solvedDone = nil; timers = []; clock = 100
@@ -73,12 +76,17 @@ final class WebFlowHandlerLogTests: XCTestCase {
             log: { [unowned self] in lines.append($0) }, now: { [unowned self] in clock })
         handler.start()
         feed(["v": 1, "t": "ready", "id": "hello"])
+        handler.call(pkg: "p.q", method: "m", args: [], timeoutMs: 1000) { _ in }
+        callId = lines.compactMap { line -> String? in
+            guard let r = line.range(of: "rpc.call id=c[0-9a-f]{20}", options: .regularExpression) else { return nil }
+            return String(line[r].dropFirst("rpc.call id=".count))
+        }.first ?? ""
         lines = []
     }
 
     private func feed(_ o: [String: Any]) { handler.receive(try! JSONSerialization.data(withJSONObject: o)) }
     private func open(url: String = "https://www.example.invalid/series/x?token=zzz", ua: String? = WebFlowHandlerLogTests.ua) {
-        var f: [String: Any] = ["v": 1, "t": "web.open", "id": "w1", "callId": "c7", "url": url, "visible": false, "timeoutMs": 120_000, "sourceKey": "s1"]
+        var f: [String: Any] = ["v": 1, "t": "web.open", "id": "w1", "callId": callId, "url": url, "visible": false, "timeoutMs": 120_000, "sourceKey": "s1"]
         if let ua { f["userAgent"] = ua }
         feed(f)
     }
@@ -93,7 +101,7 @@ final class WebFlowHandlerLogTests: XCTestCase {
         clock += 0.13
         solvedDone?()
         XCTAssertEqual(flow, [
-            "[JvmServer] web.open call=c7 host=example.invalid ua=yes visible=false timeoutMs=120000",
+            "[JvmServer] web.open call=\(shortCall) host=example.invalid ua=yes visible=false timeoutMs=120000",
             "[JvmServer] web.policy allowed",
             "[JvmServer] web.view id=\(viewId) visible=false",
             "[JvmServer] web.result solved ms=4200",
@@ -145,7 +153,7 @@ final class WebFlowHandlerLogTests: XCTestCase {
     func testABusyHostIsLogged() throws {
         open()
         lines = []
-        feed(["v": 1, "t": "web.open", "id": "w2", "callId": "c8", "url": "https://www.example.invalid/y", "userAgent": Self.ua, "visible": false, "timeoutMs": 1000])
+        feed(["v": 1, "t": "web.open", "id": "w2", "callId": callId, "url": "https://www.example.invalid/y", "userAgent": Self.ua, "visible": false, "timeoutMs": 1000])
         XCTAssertTrue(flow.contains("[JvmServer] web.policy blocked reason=busy"), flow.joined(separator: "\n"))
     }
 
