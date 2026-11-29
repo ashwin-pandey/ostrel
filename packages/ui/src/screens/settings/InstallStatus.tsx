@@ -1,3 +1,4 @@
+import { BusyButton } from '../../components/BusyButton';
 import { Navigate } from 'react-router';
 import { Share2, TriangleAlert } from 'lucide-react';
 import { ScreenBar } from '../../components/ScreenBar';
@@ -79,10 +80,10 @@ export function InstallStatus() {
         </div>
       ) : null}
       <div className="btns btns--stack">
-        <button type="button" className="btn btn--primary" disabled={backup.isPending} onClick={() => backup.mutate()}>
+        <BusyButton pending={backup.isPending} className="btn btn--primary" onClick={() => backup.mutate()}>
           <Share2 size={18} strokeWidth={1.5} aria-hidden="true" />
           Back up library now
-        </button>
+        </BusyButton>
       </div>
     </main>
   );

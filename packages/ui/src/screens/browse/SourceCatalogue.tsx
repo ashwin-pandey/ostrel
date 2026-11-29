@@ -1,3 +1,4 @@
+import { Loading } from '../../components/Loading';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Compass, Search, Settings, ShieldAlert } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
@@ -119,7 +120,7 @@ export function SourceCatalogue() {
       ) : list.isError ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isPending ? (
-        <Loader />
+        <Loading label="Loading series" />
       ) : items.length === 0 ? (
         <EmptyState Icon={Compass} title="Nothing here" text={searching ? 'No series match this search.' : 'This source returned no series.'} />
       ) : (
@@ -137,7 +138,7 @@ export function SourceCatalogue() {
         </>
       )}
 
-      {filtersOpen && defs.isPending ? <Loader /> : null}
+      {filtersOpen && defs.isPending ? <Loading label="Loading filters" /> : null}
       {filtersOpen && defs.isError ? <InlineError message={describeError(defs.error)} /> : null}
       {filtersOpen && defs.data && defs.data.length === 0 ? (
         <div className="note note--info" role="status">

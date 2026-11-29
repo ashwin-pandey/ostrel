@@ -1,3 +1,4 @@
+import { Loading } from '../../components/Loading';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpDown, CheckCheck, Download, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -99,7 +100,7 @@ export function MangaDetail() {
     return (
       <main className="screen">
         <ScreenBar title="Details" back={back} />
-        <Loader />
+        <Loading label="Loading series" />
       </main>
     );
   }
@@ -186,8 +187,8 @@ export function MangaDetail() {
               <Download size={22} strokeWidth={1.5} aria-hidden="true" />
               Download
             </button>
-            <button type="button" className="detail__act" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-              <RefreshCw size={22} strokeWidth={1.5} aria-hidden="true" />
+            <button type="button" className="detail__act" disabled={refresh.isPending} aria-busy={refresh.isPending ? true : undefined} onClick={() => refresh.mutate()}>
+              {refresh.isPending ? <Loader size={22} decorative /> : <RefreshCw size={22} strokeWidth={1.5} aria-hidden="true" />}
               Refresh
             </button>
           </div>
@@ -250,7 +251,7 @@ export function MangaDetail() {
         ) : null}
       </div>
       {refresh.isPending && chapters.length === 0 ? (
-        <Loader label="Loading chapters" />
+        <Loading label="Loading chapters" />
       ) : (
         <ChapterList chapters={sorted} mangaId={mangaId} activity={activity} selected={selected} onToggle={toggle} onBeginSelection={(id) => setSelected(new Set([id]))} />
       )}

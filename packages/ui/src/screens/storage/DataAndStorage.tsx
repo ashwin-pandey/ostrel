@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { BusyButton } from '../../components/BusyButton';
 import { InlineError } from '../../components/InlineError';
 import { PullToRefresh } from '../../components/PullToRefresh';
 import { ScreenBar } from '../../components/ScreenBar';
@@ -145,9 +146,9 @@ export function DataAndStorage() {
               <button type="button" className="btn" disabled={run.isPending} onClick={() => setConfirm(null)}>
                 Cancel
               </button>
-              <button type="button" className={`btn ${confirm.danger ? 'btn--danger' : 'btn--primary'}`} disabled={run.isPending} onClick={() => run.mutate(confirm)}>
+              <BusyButton pending={run.isPending} className={`btn ${confirm.danger ? 'btn--danger' : 'btn--primary'}`} onClick={() => run.mutate(confirm)}>
                 {run.isPending ? 'Working…' : confirm.action}
-              </button>
+              </BusyButton>
             </div>
           </Sheet>
         ) : null}
