@@ -30,6 +30,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "call", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "webSolvedAck", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "netHandler", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "netReply", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "netFail", returnType: CAPPluginReturnPromise),
     ]
 
     /// The only place that knows the JSON shapes crossing the Capacitor boundary.
@@ -81,6 +84,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var observers: [NSObjectProtocol] = []
     private var webControllers: [String: ExtWebViewController] = [:]
     private var solvedWaiting: [String: () -> Void] = [:]
+    private var netEnabled = false
+    private var netWaiting: [String: (NetOutcome) -> Void] = [:]
+    private var ioDir: URL?
 
     public override func load() {
         let nc = NotificationCenter.default
@@ -141,6 +147,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             let finish: (Result<Data, RpcError>) -> Void = { result in
                 guard !done else { return }
                 done = true
+                if let key = call.getString("key") { self.calls[key] = nil }
                 switch result {
                 case .success(let data): call.resolve(["value": (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) ?? NSNull()])
                 case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
@@ -170,6 +177,76 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func webSolvedAck(_ call: CAPPluginCall) {
         guard let callId = call.getString("callId") else { return call.reject("callId is required", "bad_request") }
         queue.async { self.solvedWaiting.removeValue(forKey: callId)?(); call.resolve() }
+    }
+
+    // MARK: Network relay (J2.3; needs device)
+
+    /// JS turns the relay on once core's network handler is installed, and off when it is removed.
+    @objc func netHandler(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled") ?? false
+        queue.async {
+            self.netEnabled = enabled
+            if !enabled { self.failAllNet("network relay is off") }
+            call.resolve()
+        }
+    }
+
+    @objc func netReply(_ call: CAPPluginCall) {
+        guard let id = call.getString("id"), let status = call.getInt("status"), let finalUrl = call.getString("finalUrl") else {
+            return call.reject("id, status and finalUrl are required", "bad_request")
+        }
+        let headers: [[String]] = (call.getArray("headers") ?? []).compactMap { ($0 as? [Any])?.compactMap { $0 as? String } }
+        let b64 = call.getString("bodyB64") ?? ""
+        queue.async {
+            defer { call.resolve() }
+            guard let reply = self.netWaiting.removeValue(forKey: id) else { return } // aborted or already answered
+            if b64.isEmpty { return reply(.response(status: status, headers: headers, finalUrl: finalUrl, bodyFile: nil, bytes: 0)) }
+            if b64.utf8.count / 4 * 3 <= HostFrameHandler.maxInlineBodyBytes {
+                return reply(.inline(status: status, headers: headers, finalUrl: finalUrl, bodyBase64: b64))
+            }
+            // Larger bodies travel as a file in the shared folder; the jar deletes it after reading.
+            guard let root = self.ioDir, let data = Data(base64Encoded: b64) else { return reply(.failure(code: "internal", message: "bad body")) }
+            do {
+                let name = try JvmIoFolder.write(data, root: root)
+                reply(.response(status: status, headers: headers, finalUrl: finalUrl, bodyFile: name, bytes: data.count))
+            } catch { reply(.failure(code: "internal", message: "could not store the body")) }
+        }
+    }
+
+    @objc func netFail(_ call: CAPPluginCall) {
+        guard let id = call.getString("id"), let code = call.getString("code") else { return call.reject("id and code are required", "bad_request") }
+        let message = String((call.getString("message") ?? "").prefix(200))
+        queue.async {
+            self.netWaiting.removeValue(forKey: id)?(.failure(code: code, message: message))
+            call.resolve()
+        }
+    }
+
+    private func failAllNet(_ message: String) {
+        let all = netWaiting
+        netWaiting = [:]
+        for (_, reply) in all { reply(.failure(code: "blocked", message: message)) }
+    }
+
+    private func relayNet(_ req: JvmNetRequest, _ reply: @escaping (NetOutcome) -> Void) {
+        guard netEnabled else { return reply(.failure(code: "blocked", message: "network relay is off")) }
+        guard let key = calls.first(where: { $0.value == req.callId })?.key else { return reply(.failure(code: "blocked", message: "unknown call")) }
+        var payload: [String: Any] = ["id": req.id, "key": key, "method": req.method, "url": req.url, "headers": req.headers, "timeoutMs": req.timeoutMs]
+        if let b64 = req.bodyBase64 {
+            payload["bodyB64"] = b64
+        } else if let file = req.bodyFile {
+            guard let root = ioDir else { return reply(.failure(code: "internal", message: "no io folder")) }
+            do {
+                // The jar deletes its own request-body file when the request ends.
+                payload["bodyB64"] = try JvmIoFolder.read(name: file, root: root, maxBytes: HostFrameHandler.maxRequestBodyBytes).base64EncodedString()
+            } catch JvmIoError.tooLarge {
+                return reply(.failure(code: "too_large", message: "request body over 2 MiB"))
+            } catch {
+                return reply(.failure(code: "blocked", message: "request body file not readable"))
+            }
+        }
+        netWaiting[req.id] = reply
+        notifyListeners("netRequest", data: payload)
     }
 
     // MARK: Extension WebView (J7.1; needs device)
@@ -235,6 +312,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             handler?.connectionClosed()
             handler = nil
             calls = [:]
+            failAllNet("jvm stopped")
             teardownSocket()
             if code == "internal" { finishWaiters(NSError(domain: "jvm", code: 4, userInfo: [NSLocalizedDescriptionKey: "jvm stopped"])) }
         case .scheduleBackgroundTimer(let seconds):
@@ -280,7 +358,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         let dirs = ["jvm-tmp", "jvm-home", "jvm-data", "jvm-io"].map { support.appendingPathComponent($0, isDirectory: true) }
         for d in dirs { try? fm.createDirectory(at: d, withIntermediateDirectories: true) }
         // Leftover io files from a previous launch are reaped on start (protocol section 5).
-        if let left = try? fm.contentsOfDirectory(atPath: dirs[3].path) { for f in left { try? fm.removeItem(at: dirs[3].appendingPathComponent(f)) } }
+        JvmIoFolder.reap(root: dirs[3])
+        ioDir = dirs[3]
         guard let resources = Bundle.main.resourcePath,
               let options = JvmLaunchOptions.validated(
                 resourcePath: resources, runtimeLibPath: resources + "/Frameworks/OpenJDKRuntime.framework/lib",
@@ -312,7 +391,13 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             send: { [weak self] data in self?.socket?.send(.string(String(decoding: data, as: UTF8.self))) { _ in } },
             close: { [weak self] _ in self?.queue.async { self?.apply(.connectionLost) } },
             // Fail closed until the gateway policy lands (J6.1): the jar gets `blocked`, never a direct connection.
-            net: { _, reply in reply(.failure(code: "blocked", message: "network gateway not wired")) },
+            // Runs on `queue`. Fails closed unless core's handler is installed (`netHandler`), so the jar never gets a
+            // direct connection and never reaches a real network except through core's gateway.
+            net: { [weak self] req, reply in self?.relayNet(req, reply) ?? reply(.failure(code: "internal", message: "plugin gone")) },
+            netAbort: { [weak self] id in
+                self?.netWaiting[id] = nil
+                self?.notifyListeners("netAbort", data: ["id": id])
+            },
             web: makeWebHooks())
         self.handler = handler
         socket.resume()

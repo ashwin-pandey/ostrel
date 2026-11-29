@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { BlockedAddressError, HttpTimeoutError } from '@ostrel/core';
 import { createIosJvm, readJvmRuntimeInfo, type JvmPluginLike } from './jvm';
 
 const listeners = new Map<string, (data: unknown) => void>();
@@ -21,6 +22,9 @@ function plugin(over: Partial<JvmPluginLike> = {}) {
     call: rec('call', { value: { ok: 1 } }),
     cancel: rec('cancel', undefined),
     webSolvedAck: rec('webSolvedAck', undefined),
+    netHandler: rec('netHandler', undefined),
+    netReply: rec('netReply', undefined),
+    netFail: rec('netFail', undefined),
     addListener: async (name: string, fn: (data: unknown) => void) => {
       listeners.set(name, fn);
       return { remove: async () => void listeners.delete(name) };
@@ -218,5 +222,123 @@ describe('runtime availability and memory info (J8.4 data)', () => {
   it('carries no path, address, port or token', async () => {
     const info = await readJvmRuntimeInfo(plugin({ status: async () => ({ state: 'running', runtimeEmbedded: true, heapMB: 512, footprintMB: 1, availableMB: 2 }) }).p);
     expect(Object.keys(info).join(',')).not.toMatch(/path|url|port|token|host|address/i);
+  });
+});
+
+describe('network frames to the TS handler (J2.3)', () => {
+  const frame = (over: Record<string, unknown> = {}) => ({ id: 'n1', key: 'K', method: 'GET', url: 'https://example.invalid/a', headers: [['Accept', 'x'], ['Accept', 'y']], timeoutMs: 1000, ...over });
+  /** Starts a call so the adapter knows which package and source key a network request belongs to. */
+  async function withCall(jvm: ReturnType<typeof createIosJvm>, calls: { method: string; arg: unknown }[], hang = true) {
+    void hang;
+    const pending = jvm.call({ pkg: 'p.one', sourceKey: 's1', method: 'm', args: [] });
+    await tick();
+    const key = (calls.find((c) => c.method === 'call')!.arg as { key: string }).key;
+    return { pending, key };
+  }
+  const fire = (name: string, data: unknown) => listeners.get(name)!(data);
+  const replies = (calls: { method: string; arg: unknown }[]) => calls.filter((c) => c.method === 'netReply').map((c) => c.arg as Record<string, unknown>);
+  const fails = (calls: { method: string; arg: unknown }[]) => calls.filter((c) => c.method === 'netFail').map((c) => c.arg as Record<string, unknown>);
+
+  function setup(handler: Parameters<ReturnType<typeof createIosJvm>['setNetworkHandler']>[0]) {
+    let resolveCall!: (v: { value: unknown }) => void;
+    const { p, calls } = plugin({ call: ((a: unknown) => { calls.push({ method: 'call', arg: a }); return new Promise((r) => (resolveCall = r)); }) as never });
+    const jvm = createIosJvm(p);
+    jvm.setNetworkHandler(handler);
+    return { jvm, calls, finish: () => resolveCall({ value: 1 }) };
+  }
+
+  it('enables the native handler only while a handler is set, and listens only then', async () => {
+    const { p, calls } = plugin();
+    const jvm = createIosJvm(p);
+    expect(listeners.has('netRequest')).toBe(false);
+    jvm.setNetworkHandler(async () => ({ status: 200, headers: {} }));
+    await tick();
+    expect(calls.filter((c) => c.method === 'netHandler').map((c) => c.arg)).toEqual([{ enabled: true }]);
+    expect(listeners.has('netRequest')).toBe(true);
+    jvm.setNetworkHandler(null);
+    await tick();
+    expect(calls.filter((c) => c.method === 'netHandler').map((c) => c.arg)).toEqual([{ enabled: true }, { enabled: false }]);
+    expect(listeners.has('netRequest')).toBe(false);
+  });
+
+  it('answers a request through the handler with pkg, sourceKey, callId, joined headers and a body', async () => {
+    const seen: unknown[] = [];
+    const { jvm, calls, finish } = setup(async (req) => { seen.push(req); return { status: 201, headers: { 'Set-Cookie': ['a=1', 'b=2'], 'X': ['y'] }, body: new Uint8Array([104, 105]) }; });
+    const { key } = await withCall(jvm, calls);
+    await tick();
+    fire('netRequest', frame({ key, method: 'POST', bodyB64: 'aGk=' }));
+    await tick();
+    const req = seen[0] as { pkg: string; sourceKey: string; callId: string; method: string; url: string; headers: Record<string, string>; body: Uint8Array };
+    expect(req).toMatchObject({ pkg: 'p.one', sourceKey: 's1', callId: key, method: 'POST', url: 'https://example.invalid/a', headers: { Accept: 'x, y' } });
+    expect([...req.body]).toEqual([104, 105]);
+    expect(replies(calls)).toEqual([{ id: 'n1', status: 201, headers: [['Set-Cookie', 'a=1'], ['Set-Cookie', 'b=2'], ['X', 'y']], finalUrl: 'https://example.invalid/a', bodyB64: 'aGk=' }]);
+    finish();
+  });
+
+  it('refuses methods other than GET, POST and HEAD, bad shapes, unknown calls and oversized bodies without calling the handler', async () => {
+    const handler = vi.fn(async () => ({ status: 200, headers: {} }));
+    const { jvm, calls, finish } = setup(handler);
+    const { key } = await withCall(jvm, calls);
+    await tick();
+    fire('netRequest', frame({ key, method: 'PUT' }));
+    fire('netRequest', frame({ id: 'n2', key, method: 5 }));
+    fire('netRequest', frame({ id: 'n3', key: 'nope' }));
+    fire('netRequest', frame({ id: 'n4', key, bodyB64: 'A'.repeat(3_000_000) }));
+    fire('netRequest', frame({ id: 'n5', key, headers: 'x' }));
+    await tick();
+    expect(handler).not.toHaveBeenCalled();
+    expect(fails(calls).map((f) => [f.id, f.code])).toEqual([['n1', 'unsupported_method'], ['n3', 'blocked'], ['n4', 'too_large']]);
+    finish();
+  });
+
+  it('maps handler errors onto protocol codes', async () => {
+    const errors = [new BlockedAddressError('private'), new HttpTimeoutError('slow'), Object.assign(new Error('x'), { name: 'AbortError' }), new Error('boom')];
+    let i = 0;
+    const { jvm, calls, finish } = setup(async () => { throw errors[i++]; });
+    const { key } = await withCall(jvm, calls);
+    await tick();
+    for (let n = 0; n < 4; n++) fire('netRequest', frame({ id: `e${n}`, key }));
+    await tick();
+    expect(fails(calls).map((f) => f.code)).toEqual(['blocked', 'timeout', 'aborted', 'network']);
+    finish();
+  });
+
+  it('a response that points at a body path is not supported yet and says so', async () => {
+    const { jvm, calls, finish } = setup(async () => ({ status: 200, headers: {}, bodyPath: 'x/y' }));
+    const { key } = await withCall(jvm, calls);
+    await tick();
+    fire('netRequest', frame({ key }));
+    await tick();
+    expect(fails(calls)).toEqual([{ id: 'n1', code: 'internal', message: expect.stringMatching(/body path/i) }]);
+    finish();
+  });
+
+  it('netAbort aborts the handler signal, and nothing is sent back for it', async () => {
+    let signal!: AbortSignal;
+    let release!: () => void;
+    const { jvm, calls, finish } = setup((_req, o) => { signal = o.signal; return new Promise((r) => (release = () => r({ status: 200, headers: {} }))); });
+    const { key } = await withCall(jvm, calls);
+    await tick();
+    fire('netRequest', frame({ key }));
+    await tick();
+    fire('netAbort', { id: 'n1' });
+    expect(signal.aborted).toBe(true);
+    release();
+    await tick();
+    expect(replies(calls)).toEqual([]);
+    expect(fails(calls)).toEqual([]);
+    finish();
+  });
+
+  it('removing the handler aborts requests in flight', async () => {
+    let signal!: AbortSignal;
+    const { jvm, calls, finish } = setup((_req, o) => { signal = o.signal; return new Promise(() => {}); });
+    const { key } = await withCall(jvm, calls);
+    await tick();
+    fire('netRequest', frame({ key }));
+    await tick();
+    jvm.setNetworkHandler(null);
+    expect(signal.aborted).toBe(true);
+    finish();
   });
 });

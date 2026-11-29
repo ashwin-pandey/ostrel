@@ -1,4 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
+import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '@ostrel/core';
 import type { JvmCall, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '@ostrel/core';
 
 /**
@@ -24,8 +25,52 @@ export type JvmPluginLike = {
   cancel(options: { key: string }): Promise<void>;
   /** Tells the host that core has stored the cookies of a solved challenge; the jar is answered only after this. */
   webSolvedAck(options: { callId: string }): Promise<void>;
-  addListener(eventName: 'webSolved', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  /** Turns the native network relay on or off. Off means the jar's requests fail closed on the native side. */
+  netHandler(options: { enabled: boolean }): Promise<void>;
+  netReply(options: { id: string; status: number; headers: [string, string][]; finalUrl: string; bodyB64?: string }): Promise<void>;
+  netFail(options: { id: string; code: string; message: string }): Promise<void>;
+  addListener(eventName: 'webSolved' | 'netRequest' | 'netAbort', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
 };
+
+/** Largest request body the relay forwards to core (protocol section 4.2). */
+export const MAX_NET_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
+const NET_METHODS = new Set(['GET', 'POST', 'HEAD']);
+
+type NetFrame = { id: string; key: string; method: string; url: string; headers: [string, string][]; bodyB64?: string };
+
+function isNetFrame(d: unknown): d is NetFrame {
+  if (typeof d !== 'object' || d === null) return false;
+  const f = d as Record<string, unknown>;
+  return (
+    typeof f.id === 'string' && typeof f.key === 'string' && typeof f.method === 'string' && typeof f.url === 'string' &&
+    Array.isArray(f.headers) && f.headers.every((h) => Array.isArray(h) && h.length === 2 && typeof h[0] === 'string' && typeof h[1] === 'string') &&
+    (f.bodyB64 === undefined || typeof f.bodyB64 === 'string')
+  );
+}
+
+function fromBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** Maps what the gateway throws onto the protocol's net.err codes. */
+function netCode(e: unknown): string {
+  if (e instanceof BlockedAddressError) return 'blocked';
+  if (e instanceof HttpTimeoutError) return 'timeout';
+  if (e instanceof BodyTooLargeError) return 'too_large';
+  if (e instanceof Error && e.name === 'AbortError') return 'aborted';
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && ['blocked', 'timeout', 'aborted', 'too_large', 'tls', 'dns', 'network'].includes(code)) return code;
+  return 'network';
+}
 
 type SolvedPayload = { callId: string; sourceKey?: string; url: string; cookies: unknown[] };
 
@@ -93,8 +138,50 @@ function newKey(): string {
 export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLike>('JvmServer')): JvmPort {
   const webListeners = new Set<(event: JvmWebViewEvent) => void>();
   let networkHandler: JvmNetHandler | null = null;
-  void networkHandler;
   let subscription: Promise<{ remove(): Promise<void> }> | null = null;
+  const activeCalls = new Map<string, { pkg: string; sourceKey?: string }>();
+  const netControllers = new Map<string, AbortController>();
+  let netSubs: Promise<{ remove(): Promise<void> }>[] = [];
+
+  const fail = (id: string, code: string, message: string) => plugin.netFail({ id, code, message }).catch(() => {});
+
+  // A request from the jar: validated here, answered by core's handler (the gateway), never sent anywhere else.
+  const relayNet = async (data: unknown): Promise<void> => {
+    if (!isNetFrame(data) || !networkHandler) return;
+    const f = data;
+    if (!NET_METHODS.has(f.method)) return void (await fail(f.id, 'unsupported_method', 'only GET, POST and HEAD'));
+    const call = activeCalls.get(f.key);
+    if (!call) return void (await fail(f.id, 'blocked', 'no such call'));
+    if (f.bodyB64 !== undefined && (f.bodyB64.length / 4) * 3 > MAX_NET_REQUEST_BODY_BYTES) return void (await fail(f.id, 'too_large', 'request body over 2 MiB'));
+    const headers: Record<string, string> = {};
+    for (const [n, v] of f.headers) headers[n] = n in headers ? `${headers[n]}, ${v}` : v;
+    const controller = new AbortController();
+    netControllers.set(f.id, controller);
+    try {
+      const req: Parameters<JvmNetHandler>[0] = { callId: f.key, pkg: call.pkg, method: f.method, url: f.url, headers };
+      if (call.sourceKey !== undefined) req.sourceKey = call.sourceKey;
+      if (f.bodyB64 !== undefined) req.body = fromBase64(f.bodyB64);
+      const res = await networkHandler(req, { signal: controller.signal });
+      if (controller.signal.aborted) return; // the jar gave up; nothing is sent for it
+      if (res.bodyPath !== undefined) return void (await fail(f.id, 'internal', 'a response body path is not supported yet'));
+      const pairs: [string, string][] = Object.entries(res.headers).flatMap(([n, vs]) => vs.map((v): [string, string] => [n, v]));
+      const reply: Parameters<JvmPluginLike['netReply']>[0] = { id: f.id, status: res.status, headers: pairs, finalUrl: f.url };
+      if (res.body !== undefined && res.body.length > 0) reply.bodyB64 = toBase64(res.body);
+      await plugin.netReply(reply).catch(() => {});
+    } catch (e) {
+      if (!controller.signal.aborted) await fail(f.id, netCode(e), e instanceof Error ? e.message.slice(0, 200) : 'request failed');
+    } finally {
+      netControllers.delete(f.id);
+    }
+  };
+
+  const stopNetRelay = () => {
+    for (const c of netControllers.values()) c.abort();
+    netControllers.clear();
+    const subs = netSubs;
+    netSubs = [];
+    for (const s of subs) void s.then((h) => h.remove()).catch(() => {});
+  };
 
   // A solve is relayed to every listener; the host is acked only if all of them resolve. A listener that fails (or no
   // listener at all) means no ack, and the host fails the solve after its own timeout rather than wait forever.
@@ -135,6 +222,7 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
       const signal = opts?.signal;
       if (signal?.aborted) throw abortError();
       const key = newKey();
+      activeCalls.set(key, req.sourceKey === undefined ? { pkg: req.pkg } : { pkg: req.pkg, sourceKey: req.sourceKey });
       const timeoutMs = Math.min(req.budgetMs ?? MAX_JVM_CALL_MS, MAX_JVM_CALL_MS);
       const options: Parameters<JvmPluginLike['call']>[0] = { key, pkg: req.pkg, method: req.method, args: req.args, timeoutMs };
       if (req.sourceKey !== undefined) options.sourceKey = req.sourceKey;
@@ -153,10 +241,24 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
         return (await Promise.race([done, aborted])).value;
       } finally {
         if (onAbort) signal?.removeEventListener('abort', onAbort);
+        activeCalls.delete(key);
       }
     },
     setNetworkHandler(handler) {
       networkHandler = handler;
+      if (handler && netSubs.length === 0) {
+        netSubs = [
+          plugin.addListener('netRequest', (d) => void relayNet(d)),
+          plugin.addListener('netAbort', (d) => {
+            const id = typeof d === 'object' && d !== null ? (d as { id?: unknown }).id : undefined;
+            if (typeof id === 'string') netControllers.get(id)?.abort();
+          }),
+        ];
+        void plugin.netHandler({ enabled: true }).catch(() => {});
+      } else if (!handler) {
+        stopNetRelay();
+        void plugin.netHandler({ enabled: false }).catch(() => {});
+      }
     },
     onWebViewEvent(listener) {
       webListeners.add(listener);
