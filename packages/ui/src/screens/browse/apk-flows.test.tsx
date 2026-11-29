@@ -198,3 +198,50 @@ describe('the backend badge on a source row (J8.1)', () => {
     expect(screen.queryByText('Android extension')).toBeNull();
   });
 });
+
+describe('specific error messages and the address hint (J8.1)', () => {
+  const coreError = (name: string, userMessage: string | undefined, text = 'ApkIndexError: a legacy repository address must end in /index.min.json (https://leak.example.invalid/x)') => Object.assign(new Error(text), { name, ...(userMessage ? { userMessage } : {}) });
+
+  async function previewWith(error: Error, kind: 'catalog' | 'apk' = 'apk') {
+    renderAdd({ repos: { preview: async () => Promise.reject(error) } });
+    if (kind === 'apk') await userEvent.click(screen.getByRole('radio', { name: 'Android extensions' }));
+    await userEvent.type(field(), 'https://repo.example.invalid/x');
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    return screen.findByRole('alert');
+  }
+
+  it('shows the message core supplied, and none of the technical text', async () => {
+    const alert = await previewWith(coreError('ApkIndexError', 'That address should end in index.min.json.'));
+    expect(alert).toHaveTextContent('That address should end in index.min.json.');
+    expect(alert.textContent).not.toContain('leak.example.invalid');
+    expect(alert.textContent).not.toContain('ApkIndexError');
+    expect(alert.textContent).not.toMatch(/Something went wrong/);
+  });
+
+  it('an unknown error with no message is the generic text only', async () => {
+    const alert = await previewWith(coreError('ApkIndexError', undefined));
+    expect(alert).toHaveTextContent('Something went wrong. Try again.');
+    expect(alert.textContent).not.toContain('leak.example.invalid');
+  });
+
+  it('a failed add on the preview screen shows core\'s message too', async () => {
+    renderAdd({ repos: { preview: async () => apkPreview(), add: async () => Promise.reject(coreError('RepoExistsError', 'You already added this repository.')) } });
+    await userEvent.click(screen.getByRole('radio', { name: 'Android extensions' }));
+    await userEvent.type(field(), 'https://repo.example.invalid/x');
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'I understand' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'I understand this code is not sandboxed' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add repository' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('You already added this repository.');
+  });
+
+  it('the Android repository type hints at the usual address ending, and the signed catalog type does not', async () => {
+    renderAdd();
+    expect(screen.queryByText('Paste the repository address, usually ending in index.min.json')).toBeNull();
+    await userEvent.click(screen.getByRole('radio', { name: 'Android extensions' }));
+    expect(screen.getByText('Paste the repository address, usually ending in index.min.json')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'Signed catalog' }));
+    expect(screen.queryByText('Paste the repository address, usually ending in index.min.json')).toBeNull();
+  });
+});
+

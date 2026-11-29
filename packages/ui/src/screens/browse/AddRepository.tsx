@@ -81,6 +81,7 @@ export function AddRepository() {
           onChange={(e) => setUrl(e.target.value)}
         />
         <p className="help">Paste the address of a repository index. Only https addresses are accepted.</p>
+        {kind === 'apk' ? <p className="help">Paste the repository address, usually ending in index.min.json</p> : null}
         <div className="note note--info">
           <Info size={18} strokeWidth={1.5} aria-hidden="true" />
           <span>The app fetches the index so you can see what is in it. Nothing is added or installed until you confirm.</span>
