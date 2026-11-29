@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { BlockedAddressError, HttpTimeoutError } from '@ostrel/core';
 import { createIosJvm, readJvmRuntimeInfo, type JvmPluginLike } from './jvm';
 
-const installedFromJar = { name: 'X', versionName: '1.0', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'https://s.example.invalid' }] };
+const installedFromJar = { pkg: 'com.example.ext', name: 'X', versionName: '1.0', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'https://s.example.invalid' }] };
+const inspectedFromJar = { pkg: 'com.example.ext', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [] };
 const listeners = new Map<string, (data: unknown) => void>();
 const solvedPayload = { callId: 'c1', sourceKey: 's1', url: 'https://example.invalid/a', cookies: [{ name: 'cf_clearance', value: 'v', domain: '.example.invalid', path: '/', secure: true, httpOnly: true }] };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -28,6 +29,7 @@ function plugin(over: Partial<JvmPluginLike> = {}) {
     netFail: rec('netFail', undefined),
     installApk: rec('installApk', { value: installedFromJar }),
     uninstallApk: rec('uninstallApk', undefined),
+    inspectApk: rec('inspectApk', { value: inspectedFromJar }),
     addListener: async (name: string, fn: (data: unknown) => void) => {
       listeners.set(name, fn);
       return { remove: async () => void listeners.delete(name) };
@@ -383,7 +385,12 @@ describe('install and uninstall through the jar (J5 side)', () => {
     await expect(createIosJvm(p).uninstallApk('')).rejects.toThrow(/pkg/i);
   });
 
-  it('inspect stays unsupported until the jar has apk.inspect', async () => {
-    await expect(createIosJvm(plugin().p).inspectApk({ path: 'a.apk' })).rejects.toThrow(/not supported/i);
+  it('install refuses an answer for a different package than the one asked for, and accepts one without a pkg field', async () => {
+    const { p } = plugin({ installApk: async () => ({ value: { ...installedFromJar, pkg: 'other.pkg' } }) });
+    await expect(createIosJvm(p).installApk(req)).rejects.toMatchObject({ code: 'internal' });
+    const { pkg: _omit, ...withoutPkg } = installedFromJar;
+    void _omit;
+    const q = plugin({ installApk: async () => ({ value: withoutPkg }) });
+    expect((await createIosJvm(q.p).installApk(req)).pkg).toBe('com.example.ext');
   });
 });

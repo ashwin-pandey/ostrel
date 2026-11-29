@@ -78,9 +78,20 @@ function coded(message: string, code: string): Error {
   return Object.assign(new Error(message), { code });
 }
 
-/** The jar's answer to apk.load, checked field by field: the signer, library version and sources are never guessed. */
-function toInstalled(pkg: string, value: unknown): JvmInstalled {
+const PKG_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
+/**
+ * The jar's answer to apk.load or apk.inspect, checked field by field: the signer, library version and package are
+ * never guessed. `expectedPkg` is the package the caller asked for: if the answer names another one it is refused, and
+ * an answer that names none is taken to be for it (load only; inspect passes no expected package).
+ */
+function toInstalled(value: unknown, expectedPkg?: string): JvmInstalled {
   const v = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+  const answered = typeof v.pkg === 'string' ? v.pkg : expectedPkg;
+  if (answered === undefined || !PKG_PATTERN.test(answered) || (expectedPkg !== undefined && answered !== expectedPkg)) {
+    throw coded('the extension runtime named a different package than the one asked for', 'internal');
+  }
+  const pkg = answered;
   const sources = v.sources;
   const okSources =
     Array.isArray(sources) &&
@@ -248,7 +259,7 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     async installApk(req: { path: string; sha256: string; pkg?: string }) {
       if (typeof req.pkg !== 'string' || req.pkg.length === 0) throw coded('installApk needs the package id (pkg)', 'bad_request');
       const res = await plugin.installApk({ path: req.path, sha256: req.sha256, pkg: req.pkg });
-      return toInstalled(req.pkg, res.value);
+      return toInstalled(res.value, req.pkg);
     },
     async uninstallApk(pkg: string) {
       if (pkg.length === 0) throw coded('uninstallApk needs the package id (pkg)', 'bad_request');
