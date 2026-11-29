@@ -1043,3 +1043,14 @@ h2.sh,
   display: inline-flex;
   pointer-events: none;
 }
+/* ---------- Source failure quote ---------- */
+.error-quote {
+  margin: 10px 0 4px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--border-1);
+  color: var(--fg-2);
+  font-size: 14px;
+  line-height: var(--leading-normal);
+  text-align: left;
+  overflow-wrap: anywhere;
+}

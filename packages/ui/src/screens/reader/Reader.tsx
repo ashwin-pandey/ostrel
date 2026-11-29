@@ -7,10 +7,10 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { Loader } from '../../brand/Loader';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
+import { SourceInlineError } from '../../components/SourceInlineError';
 import type { PageRef } from '../../offline/types';
 import { usePlatform } from '../../platform/Platform';
 import { useCore } from '../../shell/CoreProvider';
-import { describeError } from '../browse/errors';
 import { mangaKeys, useManga } from '../detail/queries';
 import { ChapterTransition } from './ChapterTransition';
 import { useBackToSeries } from './navigation';
@@ -57,7 +57,7 @@ export function Reader({ mangaId, chapterId, startPage }: { mangaId: number; cha
   if (failed)
     return (
       <div className="reader reader--note">
-        <InlineError message={describeError(failed.error)} onRetry={() => void failed.refetch()} />
+        <SourceInlineError error={failed.error} {...(detail.data ? { sourceId: detail.data.manga.sourceId } : {})} onRetry={() => void failed.refetch()} />
         {back}
       </div>
     );

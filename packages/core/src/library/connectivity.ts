@@ -2,7 +2,7 @@ import { SandboxError, SandboxMemory, SandboxTimeout } from '@ostrel/source-runt
 import { ImageError } from '../images/errors';
 import { GatewayError } from '../net/errors';
 import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '../ports';
-import { RepoFetchError, RepoKeyChangedError, SourceDisabledError, SourceError, SourceResultError, WrongContentTypeError } from '../sources/errors';
+import { RepoFetchError, RepoKeyChangedError, SOURCE_REFUSAL_CODES, SourceDisabledError, SourceError, SourceResultError, WrongContentTypeError } from '../sources/errors';
 
 export type ErrorClass = 'offline' | 'timeout' | 'blocked' | 'source' | 'unknown';
 
@@ -15,6 +15,7 @@ function classifyOne(e: unknown): ErrorClass | null {
   if (e instanceof BlockedAddressError || e instanceof RepoKeyChangedError) return 'blocked';
   if (e instanceof GatewayError) return BLOCKING_GATEWAY_CODES.has(e.code) ? 'blocked' : e.code === 'ABORTED' ? null : 'source';
   if (e instanceof RepoFetchError) return e.code === 'NETWORK' ? 'offline' : null;
+  if (e instanceof SourceError && SOURCE_REFUSAL_CODES.has(e.code)) return 'blocked'; // the app refused a request of an Android extension
   if (e instanceof SourceResultError || e instanceof SourceError || e instanceof SandboxMemory || e instanceof SandboxError) return 'source';
   if (e instanceof SourceDisabledError || e instanceof WrongContentTypeError || e instanceof BodyTooLargeError || e instanceof ImageError) return 'source';
   if (typeof e === 'object' && e !== null) {

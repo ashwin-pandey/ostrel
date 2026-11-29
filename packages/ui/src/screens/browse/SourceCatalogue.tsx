@@ -117,7 +117,7 @@ export function SourceCatalogue() {
           </EmptyState>
         </div>
       ) : list.isError ? (
-        <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+        <ErrorState error={list.error} sourceId={sourceId} onRetry={() => void list.refetch()} />
       ) : list.isPending ? (
         <Loader />
       ) : items.length === 0 ? (

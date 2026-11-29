@@ -7,6 +7,7 @@ import { Link } from 'react-router';
 import { Loader } from '../../brand/Loader';
 import { Chip, type ChipTone } from '../../components/Chip';
 import { InlineError } from '../../components/InlineError';
+import { SourceInlineError } from '../../components/SourceInlineError';
 import { ScreenBar } from '../../components/ScreenBar';
 import { useErrorKind } from '../../lib/connectivity';
 import { languageTag } from '../../lib/format';
@@ -192,16 +193,17 @@ export function MangaDetail() {
             </button>
           </div>
 
-          {refresh.isError ? (
+          {refresh.isError && refreshKind !== 'offline' && chapters.length === 0 ? (
+            // Nothing to show yet: say what the source reported, or why the app refused its request.
+            <SourceInlineError error={refresh.error} sourceId={detail.data.manga.sourceId} onRetry={() => refresh.mutate()} />
+          ) : refresh.isError ? (
             <InlineError
               message={
                 refreshKind === 'offline'
                   ? chapters.length === 0
                     ? "You're offline. Chapters will load when you are back online."
                     : "You're offline. The chapter list below is from your last refresh."
-                  : chapters.length === 0
-                    ? describeError(refresh.error)
-                    : 'Could not refresh. The chapter list below is unchanged.'
+                  : 'Could not refresh. The chapter list below is unchanged.'
               }
               onRetry={() => refresh.mutate()}
             />
