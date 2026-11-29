@@ -1,7 +1,7 @@
 import type { Page } from '@ostrel/shared';
 import { createCore } from '../core';
-import type { DownloadEvent, DownloadService } from '../core-api';
-import { createDownloadService } from '../downloads/download-service';
+import type { DownloadEvent } from '../core-api';
+import { createDownloadService, type DownloadQueue } from '../downloads/download-service';
 import { recoverDownloads } from '../downloads/recover';
 import { createSourceLookup } from '../downloads/source-lookup';
 import { createImageLoader } from '../images/image-loader';
@@ -112,7 +112,7 @@ export async function setupDownloads(opts: DownloadHarnessOptions = {}) {
   const free = { bytes: 10 * 1024 ** 3 };
   const reporting: FilePort = { ...ports.files, freeBytes: async () => free.bytes };
   const events: DownloadEvent[] = [];
-  const build = (db: DbPort, files: FilePort): DownloadService => {
+  const build = (db: DbPort, files: FilePort): DownloadQueue => {
     const portsHere = { ...ports, files } as FakePorts;
     const images = createImageLoader(portsHere, { maxImageBytes: 1000, gateway: createGateway(portsHere as Ports, { rate: { requests: 100_000, perMs: 1000 } }) });
     const service = createDownloadService({
@@ -133,7 +133,7 @@ export async function setupDownloads(opts: DownloadHarnessOptions = {}) {
     service.subscribe((e) => events.push(e));
     return service;
   };
-  const svc: DownloadService = build(opts.wrapDb ? opts.wrapDb(ports.db) : ports.db, opts.wrapFiles ? opts.wrapFiles(reporting) : reporting);
+  const svc: DownloadQueue = build(opts.wrapDb ? opts.wrapDb(ports.db) : ports.db, opts.wrapFiles ? opts.wrapFiles(reporting) : reporting);
   let current = svc;
   /** Simulates the app being killed and relaunched: the old service is abandoned where it stands (its hung call never returns), recovery runs, a fresh service starts on the same database and files. */
   const restart = async () => {

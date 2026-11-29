@@ -51,7 +51,10 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     ...invoker,
   };
   const library = createLibraryService(ports, { settings, images });
-  const chapters = createChapterService(ports, { settings, invoke: invoker.invoke });
+  // The chapter service tells the download queue which chapters became read; the queue needs the chapter service for page lists.
+  const late: { queue?: ReturnType<typeof createDownloadService> } = {};
+  const chapters = createChapterService(ports, { settings, invoke: invoker.invoke, hooks: { afterRead: (ids) => late.queue?.afterRead(ids) ?? Promise.resolve() } });
+  const downloadQueue = (late.queue = createDownloadService({ ports, db: ports.db, images, chapters, settings, sources: createSourceLookup(ports.db) }));
   return createStubCore({
     repos,
     sources,
@@ -61,7 +64,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     categories: createCategoryService(ports),
     history: createHistoryService(ports, { settings }),
     chapters,
-    downloads: createDownloadService({ ports, db: ports.db, images, chapters, settings, sources: createSourceLookup(ports.db) }),
+    downloads: downloadQueue,
     manga: createMangaService(ports, { sources: invoker }),
     settings,
     backup: createBackupService(ports),
