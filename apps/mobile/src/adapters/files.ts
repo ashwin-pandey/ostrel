@@ -1,8 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
-import { FileNotFoundError, PathEscapeError, BodyTooLargeError, type FilePort } from '@ostrel/core';
+import { FileNotFoundError, PathEscapeError, BodyTooLargeError, StorageFullError, type FilePort } from '@ostrel/core';
 import { base64ToBytes, bytesToBase64 } from '@ostrel/shared';
 import { Device, type DevicePlugin } from './device';
+import { isStorageFull } from './storage-error';
 
 /** Where the app keeps everything, relative to `Directory.Library`. The image cache and downloads live below it. */
 export const STORAGE_ROOT = 'Application Support/ostrel';
@@ -81,6 +82,7 @@ export function createIosFiles(opts: IosFilesOptions = {}): FilePort {
     } catch (e) {
       if (isMissing(e)) throw new FileNotFoundError(path);
       if (isEscape(e)) throw new PathEscapeError(path);
+      if (isStorageFull(e)) throw new StorageFullError();
       throw e;
     }
   }
@@ -120,7 +122,7 @@ export function createIosFiles(opts: IosFilesOptions = {}): FilePort {
     async write(path, data) {
       const clean = normalizePath(path);
       refuseRoot(clean, path);
-      await fs.writeFile({ path: at(clean), directory, data: bytesToBase64(data), recursive: true });
+      await native(path, () => fs.writeFile({ path: at(clean), directory, data: bytesToBase64(data), recursive: true }));
     },
 
     async remove(path) {

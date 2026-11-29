@@ -1,5 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
-import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError, PathEscapeError, type HttpPort, type HttpRequest } from '@ostrel/core';
+import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError, PathEscapeError, StorageFullError, type HttpPort, type HttpRequest } from '@ostrel/core';
 import { base64ToBytes, bytesToBase64 } from '@ostrel/shared';
 
 /**
@@ -58,6 +58,8 @@ function mapError(e: unknown): Error {
       return abortError();
     case 'PATH_ESCAPE':
       return new PathEscapeError(message);
+    case 'STORAGE_FULL':
+      return new StorageFullError();
     default:
       return e instanceof Error ? e : new Error(message);
   }

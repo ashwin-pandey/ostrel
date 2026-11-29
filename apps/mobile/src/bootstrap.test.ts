@@ -63,6 +63,34 @@ describe('bootstrap', () => {
   });
 });
 
+describe('backup policy', () => {
+  it('excludes the downloads root and the image cache from backup, not the database', async () => {
+    const excluded: string[] = [];
+    const b = createBootstrap({ openPorts: async () => createFakePorts(), createRunner: runner, excludeFromBackup: async (p) => void excluded.push(p) });
+    await b.bootstrap();
+    expect(excluded.sort()).toEqual(['cache/images', 'downloads']);
+  });
+
+  it('creates the folders first, so they exist to be excluded', async () => {
+    const ports = createFakePorts();
+    const b = createBootstrap({ openPorts: async () => ports, createRunner: runner, excludeFromBackup: async () => undefined });
+    await b.bootstrap();
+    expect((await ports.files.stat('downloads'))?.isDir).toBe(true);
+    expect((await ports.files.stat('cache/images'))?.isDir).toBe(true);
+  });
+
+  it('a failing exclusion never stops the app from starting', async () => {
+    const b = createBootstrap({
+      openPorts: async () => createFakePorts(),
+      createRunner: runner,
+      excludeFromBackup: async () => {
+        throw new Error('not supported');
+      },
+    });
+    await expect(b.bootstrap()).resolves.toBeDefined();
+  });
+});
+
 describe('buildDiagnostics', () => {
   it('lists the app version, iOS version, error name and message', () => {
     const text = buildDiagnostics({ appVersion: '0.1.0', osVersion: 'iOS 26.5', error: new TypeError('no such table') });

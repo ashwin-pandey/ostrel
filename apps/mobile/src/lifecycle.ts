@@ -45,3 +45,35 @@ export function createResilientRunner(make: () => Runner, opts: { pingTimeoutMs?
     },
   };
 }
+
+const FOREGROUND_COOLDOWN_MS = 60_000;
+
+/**
+ * What happens when the app opens or comes back to the front (plan T4.8): the library refresh, then the source update
+ * check. Both are fire-and-forget (the first screen never waits for them), a failed refresh does not stop the check, and
+ * a second return within a minute is ignored. Core applies its own throttles on top (6 h for the library on open, 24 h
+ * for sources).
+ */
+export function createForegroundRefresh(deps: { updatesRun: () => Promise<unknown>; checkUpdates: () => Promise<unknown>; now?: () => number }): { onForeground(): void } {
+  const now = deps.now ?? Date.now;
+  let lastRun = -Infinity;
+  return {
+    onForeground() {
+      const t = now();
+      if (t - lastRun < FOREGROUND_COOLDOWN_MS) return;
+      lastRun = t;
+      void (async () => {
+        try {
+          await deps.updatesRun();
+        } catch {
+          // offline or a source failing is normal; the source check below is independent
+        }
+        try {
+          await deps.checkUpdates();
+        } catch {
+          // same
+        }
+      })();
+    },
+  };
+}

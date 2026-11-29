@@ -1,5 +1,5 @@
 import { runHttpPortContract } from '@ostrel/core/testing/contracts';
-import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError, PathEscapeError, type HttpRequest } from '@ostrel/core';
+import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError, PathEscapeError, StorageFullError, type HttpRequest } from '@ostrel/core';
 import { startFixtureServer } from '@ostrel/core/testing/fixture-server';
 import { bytesToBase64 } from '@ostrel/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -55,6 +55,11 @@ describe('createIosHttp', () => {
   it('maps BODY_TOO_LARGE to BodyTooLargeError', async () => {
     const http = createIosHttp({ net: fakeNet(() => rejectWith('BODY_TOO_LARGE')).net });
     await expect(http.request(request())).rejects.toThrow(BodyTooLargeError);
+  });
+
+  it('maps STORAGE_FULL (a saveTo write that ran out of space) to StorageFullError', async () => {
+    const http = createIosHttp({ net: fakeNet(() => rejectWith('STORAGE_FULL', 'no space left on device')).net });
+    await expect(http.request(request({ saveTo: 'downloads/1/2/0001.tmp' } as never))).rejects.toThrow(StorageFullError);
   });
 
   it('maps PATH_ESCAPE, ABORTED, BAD_URL and NETWORK', async () => {

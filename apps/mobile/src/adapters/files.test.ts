@@ -1,5 +1,5 @@
 import { runFilePortContract } from '@ostrel/core/testing/contracts';
-import { BodyTooLargeError, FileNotFoundError, PathEscapeError } from '@ostrel/core';
+import { BodyTooLargeError, FileNotFoundError, PathEscapeError, StorageFullError } from '@ostrel/core';
 import { base64ToBytes, bytesToBase64 } from '@ostrel/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { DevicePlugin } from './device';
@@ -141,6 +141,17 @@ describe('createIosFiles', () => {
     expect(spy).toHaveBeenCalledWith({ path: `${STORAGE_ROOT}/a/b/c.bin`, directory: 'LIBRARY', data: bytesToBase64(Uint8Array.of(1)), recursive: true });
     await expect(files.write('../x', Uint8Array.of(1))).rejects.toThrow(PathEscapeError);
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps a write that ran out of space to StorageFullError, for write and replace, by code or by message', async () => {
+    const { files, fs, device } = make();
+    vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(Object.assign(new Error('The file could not be saved because there is not enough space.'), {}));
+    await expect(files.write('a', Uint8Array.of(1))).rejects.toThrow(StorageFullError);
+    vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(new Error('No space left on device'));
+    await expect(files.write('a', Uint8Array.of(1))).rejects.toThrow(StorageFullError);
+    await files.write('from', Uint8Array.of(1));
+    vi.spyOn(device, 'replace').mockRejectedValueOnce(Object.assign(new Error('replace failed'), { code: 'STORAGE_FULL' }));
+    await expect(files.replace('from', 'to')).rejects.toThrow(StorageFullError);
   });
 
   it('maps plugin "file does not exist" to FileNotFoundError', async () => {

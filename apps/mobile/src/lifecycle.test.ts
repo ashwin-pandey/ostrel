@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SandboxError, type CallRequest, type Runner } from '@ostrel/source-runtime';
 import { createResilientRunner } from './lifecycle';
 
@@ -67,5 +67,60 @@ describe('createResilientRunner', () => {
     });
     await rr.resume();
     expect(made).toBe(1);
+  });
+});
+
+import { createForegroundRefresh } from './lifecycle';
+
+describe('createForegroundRefresh', () => {
+  const setup = () => {
+    const order: string[] = [];
+    let t = 0;
+    let releaseUpdates: () => void = () => undefined;
+    const updatesRun = vi.fn(() => {
+      order.push('updates');
+      return new Promise<void>((r) => (releaseUpdates = r));
+    });
+    const checkUpdates = vi.fn(async () => void order.push('check'));
+    const f = createForegroundRefresh({ updatesRun, checkUpdates, now: () => t });
+    return { f, order, updatesRun, checkUpdates, advance: (ms: number) => (t += ms), release: () => releaseUpdates() };
+  };
+
+  it('runs updates then checkUpdates, and returns before either finishes', async () => {
+    const s = setup();
+    const started = s.f.onForeground();
+    expect(started).toBeUndefined(); // fire and forget: nothing to await
+    expect(s.order).toEqual(['updates']);
+    s.release();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(s.order).toEqual(['updates', 'check']);
+  });
+
+  it('a second foreground return within a minute does not run the pair again, a later one does', async () => {
+    const s = setup();
+    s.f.onForeground();
+    s.release();
+    await Promise.resolve();
+    s.advance(30_000);
+    s.f.onForeground();
+    expect(s.updatesRun).toHaveBeenCalledTimes(1);
+    s.advance(31_000);
+    s.f.onForeground();
+    expect(s.updatesRun).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failing updates run does not stop the source check and never throws', async () => {
+    const order: string[] = [];
+    const f = createForegroundRefresh({
+      updatesRun: async () => {
+        throw new Error('offline');
+      },
+      checkUpdates: async () => void order.push('check'),
+      now: () => 0,
+    });
+    expect(() => f.onForeground()).not.toThrow();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(['check']);
   });
 });
