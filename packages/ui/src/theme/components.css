@@ -48,7 +48,11 @@ a.row {
   align-items: center;
   justify-content: space-between;
   padding: 0 14px;
-  position: relative;
+  /* Stays at the top of the scrolling area while the list moves under it. */
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg-page);
 }
 .bar__title {
   position: absolute;
