@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router';
 import { AddRepository } from '../screens/browse/AddRepository';
 import { GlobalSearch } from '../screens/browse/GlobalSearch';
 import { SourceCatalogue } from '../screens/browse/SourceCatalogue';
+import { SourceSettings } from '../screens/browse/SourceSettings';
 import { Categories } from '../screens/library/Categories';
 import { DownloadQueue } from '../screens/downloads/DownloadQueue';
 import { DataAndStorage } from '../screens/storage/DataAndStorage';
@@ -41,6 +42,7 @@ export function AppRoutes() {
         <Route path={browseRoutes.add} element={<AddRepository />} />
         <Route path={browseRoutes.search} element={<GlobalSearch />} />
         <Route path="/browse/source/:sourceId" element={<SourceCatalogue />} />
+        <Route path="/browse/source/:sourceId/settings" element={<SourceSettings />} />
         <Route path={`${browseRoutes.repositories}/:repoId`} element={<RepoSources />} />
         <Route path={routes.more} element={<More />} />
         <Route path={moreRoutes.backup} element={<Backup />} />

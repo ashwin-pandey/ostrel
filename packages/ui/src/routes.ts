@@ -17,6 +17,7 @@ export const browseRoutes = {
   repo: (id: number) => `/browse/repositories/${id}`,
   search: '/browse/search',
   source: (id: number, tab: 'popular' | 'latest' = 'popular') => `/browse/source/${id}?tab=${tab}`,
+  sourceSettings: (id: number) => `/browse/source/${id}/settings`,
 } as const;
 
 /** The More tab and what hangs off it. */
