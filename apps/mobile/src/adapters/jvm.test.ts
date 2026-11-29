@@ -27,6 +27,7 @@ function plugin(over: Partial<JvmPluginLike> = {}) {
     netHandler: rec('netHandler', undefined),
     netReply: rec('netReply', undefined),
     netFail: rec('netFail', undefined),
+    takeFile: rec('takeFile', undefined),
     installApk: rec('installApk', { value: installedFromJar }),
     uninstallApk: rec('uninstallApk', undefined),
     inspectApk: rec('inspectApk', { value: inspectedFromJar }),
@@ -60,12 +61,32 @@ describe('createIosJvm status', () => {
     expect(JSON.stringify(s)).not.toMatch(/127\.0\.0\.1|token|port/i);
   });
 
+  it('passes the launch id through, and leaves it out when the host reports none', async () => {
+    expect(await createIosJvm(plugin({ status: async () => ({ state: 'running', heapMB: 300, launchId: 'L-1' }) }).p).status()).toEqual({ state: 'running', heapLimitMb: 300, launchId: 'L-1' });
+    expect(await createIosJvm(plugin({ status: async () => ({ state: 'stopped', launchId: 'L-1' }) }).p).status()).toEqual({ state: 'stopped' });
+    expect((await createIosJvm(plugin({ status: async () => ({ state: 'running' }) }).p).status()).launchId).toBeUndefined();
+  });
+
   it('an unknown native state reads as error, never as running', async () => {
     expect((await createIosJvm(plugin({ status: async () => ({ state: 'weird' }) }).p).status()).state).toBe('error');
   });
 });
 
 describe('createIosJvm call', () => {
+  it('uses core call id as the key, so the network requests of the call can be matched to it', async () => {
+    const { p, calls } = plugin();
+    await createIosJvm(p).call({ pkg: 'p.one', callId: 'core-call-1', method: 'm', args: [] });
+    expect((calls.find((x) => x.method === 'call')!.arg as { key: string }).key).toBe('core-call-1');
+  });
+
+  it('refuses a second call that reuses the id of one still running', async () => {
+    const { p } = plugin({ call: () => new Promise(() => undefined) as never });
+    const jvm = createIosJvm(p);
+    void jvm.call({ pkg: 'p', callId: 'dup', method: 'm', args: [] });
+    await tick();
+    await expect(jvm.call({ pkg: 'p', callId: 'dup', method: 'm', args: [] })).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
   it('sends pkg, method, args, a key and a timeout, and returns the value', async () => {
     const { p, calls } = plugin();
     const out = await createIosJvm(p).call({ pkg: 'p.one', sourceKey: 's1', method: 'getPopular', args: [1], budgetMs: 5000 });
@@ -110,12 +131,15 @@ describe('createIosJvm call', () => {
 });
 
 describe('createIosJvm lifecycle and not-yet-wired parts', () => {
-  it('start and stop pass nothing but the plugin call', async () => {
+  it('start and stop call the plugin, and start hands over the heap setting', async () => {
     const { p, calls } = plugin();
     const jvm = createIosJvm(p);
     await jvm.start();
+    await jvm.start({ heapLimitMb: 256 });
     await jvm.stop();
-    expect(calls.map((c) => c.method)).toEqual(['start', 'stop']);
+    expect(calls.map((c) => c.method)).toEqual(['start', 'start', 'stop']);
+    expect(calls[0]!.arg).toBeUndefined();
+    expect(calls[1]!.arg).toEqual({ heapMB: 256 });
   });
 
   it('keeps the network handler and web view listeners, and unsubscribes', () => {
@@ -302,12 +326,24 @@ describe('network frames to the TS handler (J2.3)', () => {
     finish();
   });
 
-  it('a response that points at a body path is not supported yet and says so', async () => {
-    const { jvm, calls, finish } = setup(async () => ({ status: 200, headers: {}, bodyPath: 'x/y' }));
+  it('a response that points at a body file is handed to the host by its app-relative path, with no inline body', async () => {
+    const { jvm, calls, finish } = setup(async () => ({ status: 200, headers: { 'Content-Type': ['image/png'] }, body: new Uint8Array(), bodyPath: 'jvm-net/abc' }));
     const { key } = await withCall(jvm, calls);
     await tick();
     fire('netRequest', frame({ key }));
     await tick();
+    expect(replies(calls)).toEqual([{ id: 'n1', status: 200, headers: [['Content-Type', 'image/png']], finalUrl: 'https://example.invalid/a', bodyPath: 'jvm-net/abc' }]);
+    expect(fails(calls)).toEqual([]);
+    finish();
+  });
+
+  it('a body path outside jvm-net is refused, not forwarded', async () => {
+    const { jvm, calls, finish } = setup(async () => ({ status: 200, headers: {}, bodyPath: '../db/ostrel.sqlite' }));
+    const { key } = await withCall(jvm, calls);
+    await tick();
+    fire('netRequest', frame({ key }));
+    await tick();
+    expect(replies(calls)).toEqual([]);
     expect(fails(calls)).toEqual([{ id: 'n1', code: 'internal', message: expect.stringMatching(/body path/i) }]);
     finish();
   });
@@ -411,5 +447,107 @@ describe('install and uninstall through the jar (J5 side)', () => {
     void _omit;
     const q = plugin({ installApk: async () => ({ value: withoutPkg }) });
     expect((await createIosJvm(q.p).installApk(req)).pkg).toBe('com.example.ext');
+  });
+});
+
+describe('fetchImage through the jar (J6.2)', () => {
+  const req = { pkg: 'p.one', sourceKey: 's1', callId: 'img-1', url: 'https://img.example.invalid/1.png', headers: { referer: 'https://example.invalid/' } };
+
+  it('calls the jar method fetchImage under core call id, moves the jar file into app storage and returns its path and mime', async () => {
+    const { p, calls } = plugin({ call: async (a: unknown) => { calls.push({ method: 'call', arg: a }); return { value: { file: 'img123.bin', mime: 'image/png' } }; } } as never);
+    const out = await createIosJvm(p).fetchImage(req);
+    const c = calls.find((x) => x.method === 'call')!.arg as Record<string, unknown>;
+    expect(c).toMatchObject({ key: 'img-1', pkg: 'p.one', sourceKey: 's1', method: 'fetchImage', args: [{ url: req.url, headers: req.headers }] });
+    const take = calls.find((x) => x.method === 'takeFile')!.arg as { file: string; to: string };
+    expect(take.file).toBe('img123.bin');
+    expect(take.to).toMatch(/^jvm-img\/[A-Za-z0-9-]+$/);
+    expect(out).toEqual({ path: take.to, mime: 'image/png' });
+  });
+
+  it('refuses a file name that is not plain and a missing mime, and takes no file for them', async () => {
+    for (const value of [{ file: '../x', mime: 'image/png' }, { file: 'a/b', mime: 'image/png' }, { file: '..', mime: 'image/png' }, { file: 'ok.bin' }, null, 'x']) {
+      const { p, calls } = plugin({ call: async () => ({ value }) } as never);
+      await expect(createIosJvm(p).fetchImage(req)).rejects.toMatchObject({ code: 'internal' });
+      expect(calls.some((x) => x.method === 'takeFile')).toBe(false);
+    }
+  });
+
+  it('a jar without fetchImage (code unsupported) rejects with unsupported so core falls back to the gateway', async () => {
+    const { p } = plugin({ call: async () => { throw Object.assign(new Error('method fetchImage is not supported'), { code: 'unsupported' }); } } as never);
+    await expect(createIosJvm(p).fetchImage(req)).rejects.toMatchObject({ code: 'unsupported' });
+  });
+
+  it('keeps the protocol code of other failures (a blocked host stays net_error, a timeout stays timeout)', async () => {
+    for (const code of ['net_error', 'timeout', 'source_error']) {
+      const { p } = plugin({ call: async () => { throw Object.assign(new Error('x'), { code }); } } as never);
+      await expect(createIosJvm(p).fetchImage(req)).rejects.toMatchObject({ code });
+    }
+  });
+
+  it('the requests the jar makes for the image reach the handler under the same call id', async () => {
+    let resolveCall!: (v: unknown) => void;
+    const { p, calls } = plugin({ call: ((a: unknown) => { calls.push({ method: 'call', arg: a }); return new Promise((r) => (resolveCall = r)); }) as never });
+    const jvm = createIosJvm(p);
+    const seen: { callId?: string; pkg: string; sourceKey?: string }[] = [];
+    jvm.setNetworkHandler(async (r) => { seen.push(r); return { status: 200, headers: {} }; });
+    const pending = jvm.fetchImage(req);
+    await tick();
+    listeners.get('netRequest')!({ id: 'n9', key: 'img-1', method: 'GET', url: req.url, headers: [] });
+    await tick();
+    expect(seen).toEqual([expect.objectContaining({ callId: 'img-1', pkg: 'p.one', sourceKey: 's1' })]);
+    resolveCall({ value: { file: 'i.bin', mime: 'image/png' } });
+    await expect(pending).resolves.toMatchObject({ mime: 'image/png' });
+  });
+
+  it('abort cancels the native call and rejects with AbortError; no file is taken', async () => {
+    const { p, calls } = plugin({ call: (() => new Promise(() => undefined)) as never });
+    const ac = new AbortController();
+    const pending = createIosJvm(p).fetchImage(req, { signal: ac.signal });
+    await tick();
+    ac.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls.some((x) => x.method === 'cancel' && (x.arg as { key: string }).key === 'img-1')).toBe(true);
+    expect(calls.some((x) => x.method === 'takeFile')).toBe(false);
+  });
+
+  it('a budget longer than the cap is capped at 120 s', async () => {
+    const { p, calls } = plugin({ call: async (a: unknown) => { calls.push({ method: 'call', arg: a }); return { value: { file: 'i.bin', mime: 'image/png' } }; } } as never);
+    await createIosJvm(p).fetchImage({ ...req, budgetMs: 999_999 });
+    expect((calls.find((x) => x.method === 'call')!.arg as { timeoutMs: number }).timeoutMs).toBe(120_000);
+  });
+});
+
+describe('the runtime starts on demand for work that does not come through core runner', () => {
+  const stopped = { status: async () => ({ state: 'stopped', heapMB: 512 }) };
+  it('inspectApk, installApk and fetchImage start a stopped runtime first, exactly once for concurrent work', async () => {
+    const { p, calls } = plugin({ ...stopped, call: async (a: unknown) => { calls.push({ method: 'call', arg: a }); return { value: { file: 'i.bin', mime: 'image/png' } }; } } as never);
+    const jvm = createIosJvm(p);
+    await Promise.all([jvm.inspectApk({ path: 'a.apk' }), jvm.installApk({ path: 'a.apk', sha256: 'x', pkg: 'com.example.ext' }), jvm.fetchImage({ pkg: 'p', url: 'https://i.example.invalid/1', headers: {}, callId: 'c' })]);
+    const order = calls.map((c) => c.method);
+    expect(order.filter((m) => m === 'start')).toHaveLength(1);
+    expect(order.indexOf('start')).toBeLessThan(order.indexOf('inspectApk'));
+    expect(order.indexOf('start')).toBeLessThan(order.indexOf('installApk'));
+    expect(order.indexOf('start')).toBeLessThan(order.indexOf('call'));
+  });
+
+  it('a running runtime is not started again', async () => {
+    const { p, calls } = plugin({ status: async () => ({ state: 'running' }) });
+    await createIosJvm(p).inspectApk({ path: 'a.apk' });
+    expect(calls.some((c) => c.method === 'start')).toBe(false);
+  });
+
+  it('a build without the runtime says so with the unavailable code and sends nothing else', async () => {
+    const { p, calls } = plugin({ status: async () => ({ state: 'stopped', runtimeEmbedded: false }) });
+    await expect(createIosJvm(p).inspectApk({ path: 'a.apk' })).rejects.toMatchObject({ code: 'unavailable' });
+    expect(calls.map((c) => c.method)).toEqual([]);
+  });
+
+  it('a failed start is not remembered: the next piece of work tries again', async () => {
+    let n = 0;
+    const { p, calls } = plugin({ ...stopped, start: async () => { n++; if (n === 1) throw Object.assign(new Error('restart limit'), { code: 'START_FAILED' }); return { state: 'running' }; } } as never);
+    const jvm = createIosJvm(p);
+    await expect(jvm.inspectApk({ path: 'a.apk' })).rejects.toMatchObject({ code: 'START_FAILED' });
+    await jvm.inspectApk({ path: 'a.apk' });
+    expect(calls.filter((c) => c.method === 'inspectApk')).toHaveLength(1);
   });
 });
