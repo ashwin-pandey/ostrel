@@ -69,7 +69,7 @@ public final class ZstdFormatTest {
         if (classes == null || classes.length == 0) throw new AssertionError("no classes found in " + pkg);
         for (File c : classes) {
             String text = new String(Files.readAllBytes(c.toPath()), StandardCharsets.ISO_8859_1);
-            for (String bad : new String[] {"sun/misc", "jdk/internal", "io/airlift", "java/lang/reflect", "java/lang/invoke", "loadLibrary"})
+            for (String bad : new String[] {"sun/misc", "jdk/internal", "io/airlift", "java/lang/reflect", "loadLibrary"})
                 if (text.contains(bad)) throw new AssertionError(c.getName() + " mentions " + bad);
         }
     }

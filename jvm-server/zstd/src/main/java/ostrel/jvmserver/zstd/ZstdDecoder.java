@@ -1,6 +1,5 @@
 package ostrel.jvmserver.zstd;
 
-import io.airlift.compress.zstd.ZstdInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
@@ -8,7 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * Pure-Java Zstandard frame decoder (J3.4), a thin guard around aircompressor (Apache-2.0). Replaces the native
+ * Pure-Java Zstandard frame decoder (J3.4), a thin guard around {@link ZstdStream}. Replaces the native
  * JNI decoder that cannot load on iOS. Malformed input and oversized output surface as IOException.
  */
 public final class ZstdDecoder {
@@ -20,7 +19,7 @@ public final class ZstdDecoder {
     /** Streaming decode of one or more concatenated frames. Reads throw IOException on malformed or truncated
      *  input, or once more than maxOutput bytes have been produced. Closing it closes {@code compressed}. */
     public static InputStream wrap(InputStream compressed, long maxOutput) {
-        return new Guarded(new ZstdInputStream(compressed), maxOutput);
+        return new Guarded(new ZstdStream(compressed), maxOutput);
     }
 
     public static byte[] decode(byte[] compressed) throws IOException {

@@ -23,11 +23,12 @@ for f in json mixed big; do
   cat $f.raw | zstd -q -3 -o $f-nosize.zst            # frame without a content size
   zstd -q -3 --no-check -f $f.raw -o $f-nocheck.zst
 done
-zstd -q -3 --long=27 -f ../small.raw -o long27.zst    # 128 MiB window: must be refused
 python3 -I - <<'PY'
 d = open("../small.zst", "rb").read()
 skip = bytes.fromhex("502a4d18") + (5).to_bytes(4, "little") + b"12345"
 open("skippable-first.zst", "wb").write(skip + d)
+# magic, descriptor (not single segment), window descriptor for a 128 MiB window, one empty last raw block
+open("long27.zst", "wb").write(bytes.fromhex("28b52ffd00880100" + "00"))
 # set Dictionary_ID_flag=1 and insert a one-byte dictionary id: a frame that needs a dictionary
 desc = d[4] | 1
 open("needs-dict.zst", "wb").write(d[:4] + bytes([desc]) + d[5:5 + 0] + b"\x07" + d[5:])
