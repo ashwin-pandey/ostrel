@@ -100,6 +100,23 @@ index 4ffd257..4a0a1d2 100644
          }
      }
  
+diff --git a/server/src/main/kotlin/mextensionserver/controller/DalvikHandler.kt b/server/src/main/kotlin/mextensionserver/controller/DalvikHandler.kt
+index 6a77e1a..5a28abe 100644
+--- a/server/src/main/kotlin/mextensionserver/controller/DalvikHandler.kt
++++ b/server/src/main/kotlin/mextensionserver/controller/DalvikHandler.kt
+@@ -176,9 +176,11 @@ class DalvikHandler {
+                 }
+                 else -> NanoHTTPD.Response.Status.INTERNAL_ERROR
+             }
++        val classified = ErrorKinds.classify(error)
+         val errorResponse =
+             mapOf(
+-                "error" to (error.message ?: error.javaClass.simpleName),
++                "error" to classified.message,
++                "kind" to classified.kind,
+                 "code" to
+                     when (error) {
+                         is MExtensionServerLoader.ExtensionNotLoadedException -> 409
 diff --git a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
 index e59c6c9..e40eef4 100644
 --- a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
