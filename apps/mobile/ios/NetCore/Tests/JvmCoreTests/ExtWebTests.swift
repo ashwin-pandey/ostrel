@@ -12,6 +12,12 @@ final class ExtWebPolicyTests: XCTestCase {
             XCTAssertFalse(ExtWebPolicy.allowsNavigation(to: bad), bad)
         }
     }
+    func testHostUserAgentConstantIsUsableAndLooksLikeABrowser() {
+        XCTAssertTrue(ExtWebPolicy.isUsableUserAgent(ExtWebPolicy.hostUserAgent))
+        XCTAssertTrue(ExtWebPolicy.hostUserAgent.hasPrefix("Mozilla/5.0 "))
+        XCTAssertFalse(ExtWebPolicy.hostUserAgent.lowercased().contains("okhttp"))
+    }
+
     func testBlankPageIsAllowedAsTheStartingPoint() { XCTAssertTrue(ExtWebPolicy.allowsNavigation(to: "about:blank")) }
 
     func testUserAgentMustBeUsableAndExact() {

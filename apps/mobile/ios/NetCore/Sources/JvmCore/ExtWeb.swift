@@ -19,6 +19,10 @@ public enum ExtWebPolicy {
         return true
     }
 
+    /// The one User-Agent the host owns: the HTTP path and the extension WebView both send exactly this, because a
+    /// clearance cookie is bound to it. A browser-style string (some sources refuse requests without one).
+    public static let hostUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+
     public static let maxUserAgentBytes = 512
 
     public static func isUsableUserAgent(_ ua: String) -> Bool {

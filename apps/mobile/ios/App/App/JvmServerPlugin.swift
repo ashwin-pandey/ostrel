@@ -27,6 +27,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "call", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "webSolvedAck", returnType: CAPPluginReturnPromise),
     ]
 
     /// The only place that knows the JSON shapes crossing the Capacitor boundary.
@@ -36,6 +37,13 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         static func error(_ e: RpcError) -> (message: String, code: String) { (e.message, e.code) }
         static let eventName = "jvmEvent"
+        /// Emitted after a challenge is solved; JS stores the cookies in that source's jar and then calls `webSolvedAck`.
+        static let webSolvedEvent = "webSolved"
+        static func solved(_ s: WebSolved) -> [String: Any] {
+            ["callId": s.callId, "sourceKey": s.sourceKey as Any, "url": s.url,
+             "cookies": s.cookies.map { ["name": $0.name, "value": $0.value, "domain": $0.domain, "path": $0.path,
+                                         "secure": $0.secure, "httpOnly": $0.httpOnly, "expires": $0.expires as Any] }]
+        }
     }
 
     private let queue = DispatchQueue(label: "ostrel.jvm")
@@ -48,6 +56,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var startWaiters: [(Error?) -> Void] = []
     private var heapMB = JvmLaunchOptions.resolveHeap(stored: UserDefaults.standard.object(forKey: "ostrel.jvm.heapMB") as? Int)
     private var observers: [NSObjectProtocol] = []
+    private var webControllers: [String: ExtWebViewController] = [:]
+    private var solvedWaiting: [String: () -> Void] = [:]
 
     public override func load() {
         let nc = NotificationCenter.default
@@ -131,6 +141,60 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let id = self.calls.removeValue(forKey: key) { self.handler?.cancel(id: id) }
             call.resolve()
         }
+    }
+
+    /// JS calls this after core stored the cookies of a solve; the jar is then told `web.done`.
+    @objc func webSolvedAck(_ call: CAPPluginCall) {
+        guard let callId = call.getString("callId") else { return call.reject("callId is required", "bad_request") }
+        queue.async { self.solvedWaiting.removeValue(forKey: callId)?(); call.resolve() }
+    }
+
+    // MARK: Extension WebView (J7.1; needs device)
+
+    private func makeWebHooks() -> WebHooks {
+        WebHooks(
+            expectedUserAgent: ExtWebPolicy.hostUserAgent,
+            open: { [weak self] request, done in
+                DispatchQueue.main.async { self?.presentWebView(request, done: { r in self?.queue.async { done(r) } }) }
+            },
+            cancel: { [weak self] viewId in DispatchQueue.main.async { self?.dismissWebView(viewId) } },
+            solved: { [weak self] solved, done in
+                // Called on `queue`. Core answers through `webSolvedAck`; until then the jar is not told `web.done`.
+                guard let self else { return }
+                self.solvedWaiting[solved.callId] = done
+                self.notifyListeners(Surface.webSolvedEvent, data: Surface.solved(solved))
+            })
+    }
+
+    private func presentWebView(_ request: WebOpenRequest, done: @escaping (WebSolveResult) -> Void) {
+        guard let host = bridge?.viewController else { return done(.failed(code: "internal")) }
+        let controller = ExtWebViewController(url: request.url, userAgent: request.userAgent, timeoutMs: request.timeoutMs) { [weak self] result in
+            self?.dismissWebView(request.viewId)
+            switch result.outcome {
+            case .solved: done(.solved(url: request.url, cookies: result.cookies))
+            case .failed(let code): done(.failed(code: code))
+            }
+        }
+        guard let controller else { return done(.failed(code: "blocked")) }
+        webControllers[request.viewId] = controller
+        if request.visible {
+            let nav = UINavigationController(rootViewController: controller)
+            host.present(nav, animated: true)
+        } else {
+            // Hidden: still in the view tree (a WKWebView outside a window may not run), but tiny and transparent.
+            host.addChild(controller)
+            controller.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+            controller.view.alpha = 0.01
+            controller.view.isUserInteractionEnabled = false
+            host.view.addSubview(controller.view)
+            controller.didMove(toParent: host)
+        }
+    }
+
+    private func dismissWebView(_ viewId: String) {
+        guard let controller = webControllers.removeValue(forKey: viewId) else { return }
+        if let nav = controller.navigationController { nav.dismiss(animated: true) }
+        else { controller.willMove(toParent: nil); controller.view.removeFromSuperview(); controller.removeFromParent() }
     }
 
     // MARK: Lifecycle actions (all on `queue`)
@@ -224,7 +288,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             send: { [weak self] data in self?.socket?.send(.string(String(decoding: data, as: UTF8.self))) { _ in } },
             close: { [weak self] _ in self?.queue.async { self?.apply(.connectionLost) } },
             // Fail closed until the gateway policy lands (J6.1): the jar gets `blocked`, never a direct connection.
-            net: { _, reply in reply(.failure(code: "blocked", message: "network gateway not wired")) })
+            net: { _, reply in reply(.failure(code: "blocked", message: "network gateway not wired")) },
+            web: makeWebHooks())
         self.handler = handler
         socket.resume()
         handler.start()
