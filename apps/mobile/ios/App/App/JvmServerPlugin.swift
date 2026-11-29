@@ -180,6 +180,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard !done else { return }
                 done = true
                 if let key = call.getString("key") { self.calls[key] = nil }
+                if let rid = rpcId { self.callWaits[rid] = nil; self.stopTimerIfIdle() }
                 switch result {
                 case .success(let data): call.resolve(["value": (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) ?? NSNull()])
                 case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
@@ -188,10 +189,10 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             rpcId = handler.call(pkg: pkg, sourceKey: sourceKey, method: method, args: args, timeoutMs: timeout, completion: finish)
             guard let id = rpcId else { return }
             if let key = call.getString("key") { self.calls[key] = id }
-            // The host's own deadline, in case the jar never answers (jar timeout + 5 s).
-            self.queue.asyncAfter(deadline: .now() + .milliseconds(HostFrameHandler.hostDeadlineMs(forJarTimeoutMs: timeout))) {
-                if !done { jvmLog("[JvmServer] waiter timed out id=\(id) type=rpc.call"); handler.cancel(id: id); finish(.failure(RpcError(code: "timeout", message: "host deadline"))) }
-            }
+            // The host's own deadline, in case the jar never answers (the call's timeout plus 5 s of work). The time of a challenge solve
+            // does not count (`CallDeadline`): the clock stops between web.opened and web.done.
+            self.callWaits[id] = CallWait(deadline: CallDeadline(startedAt: self.monotonic(), timeoutMs: timeout), fail: { finish(.failure($0)) })
+            self.ensureTimer()
         }
     }
 
@@ -214,21 +215,48 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     /// A clock that does not move while the device sleeps, so a long wait is measured by awake time.
     private func monotonic() -> Double { ProcessInfo.processInfo.systemUptime }
 
-    private func loadsChanged() {
-        if loads.isEmpty {
-            loadTimer?.cancel(); loadTimer = nil
-            endBackgroundTask()
-            // The last load ended while the app is away: the grace period that was set aside for it is over now.
-            if backgroundedAt != nil, lifecycle.state == .running { apply(.backgroundTimerFired) }
-            return
-        }
-        if backgroundedAt != nil { beginBackgroundTask() }
+    private struct CallWait {
+        var deadline: CallDeadline
+        let fail: (RpcError) -> Void
+    }
+    private var callWaits: [String: CallWait] = [:]
+
+    private func ensureTimer() {
         guard loadTimer == nil else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1, repeating: 1)
         t.setEventHandler { [weak self] in self?.checkLoadDeadlines() }
         t.resume()
         loadTimer = t
+    }
+
+    private func stopTimerIfIdle() {
+        if loads.isEmpty && callWaits.isEmpty { loadTimer?.cancel(); loadTimer = nil }
+    }
+
+    /// A challenge solve began or ended for a call: its deadline stops and starts, and JS is told (core pauses its own clock the same way).
+    private func solveState(_ s: SolveState) {
+        let now = monotonic()
+        if var wait = callWaits[s.callId] {
+            if s.state == .started { wait.deadline.solveStarted(at: now) } else { wait.deadline.solveEnded(at: now) }
+            callWaits[s.callId] = wait
+        }
+        guard let key = calls.first(where: { $0.value == s.callId })?.key else { return }
+        let name = s.state == .started ? "started" : "ended"
+        jvmLog("[JvmServer] solve \(name)")
+        notifyListeners("solveState", data: ["key": key, "state": name])
+    }
+
+    private func loadsChanged() {
+        if loads.isEmpty {
+            stopTimerIfIdle()
+            endBackgroundTask()
+            // The last load ended while the app is away: the grace period that was set aside for it is over now.
+            if backgroundedAt != nil, lifecycle.state == .running { apply(.backgroundTimerFired) }
+            return
+        }
+        if backgroundedAt != nil { beginBackgroundTask() }
+        ensureTimer()
     }
 
     private func checkLoadDeadlines() {
@@ -240,6 +268,11 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             jvmLog("[JvmServer] waiter timed out id=\(id) type=apk.load reason=\(state == .hardTimeout ? "deadline" : "no-progress")")
             handler?.cancel(id: id)
             load.fail(RpcError(code: "timeout", message: state == .hardTimeout ? "host deadline" : "no progress from the extension runtime"))
+        }
+        for (id, wait) in callWaits where wait.deadline.expired(at: now) {
+            jvmLog("[JvmServer] waiter timed out id=\(id) type=rpc.call")
+            handler?.cancel(id: id)
+            wait.fail(RpcError(code: "timeout", message: "host deadline"))
         }
     }
 
@@ -693,6 +726,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             web: makeWebHooks(),
             log: { jvmLog($0) })
         handler.onLoadProgress = { [weak self] in self?.loadProgress($0) }
+        handler.onSolveState = { [weak self] in self?.solveState($0) }
         self.handler = handler
         socket.resume()
         handler.start()
