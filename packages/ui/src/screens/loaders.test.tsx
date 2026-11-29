@@ -3,6 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithCore, repo, sourceInfo } from '../testing/test-utils';
+import { createFakeOffline, renderOffline } from '../testing/offline-fakes';
+import { Library } from './library/Library';
+import { Updates } from './updates/Updates';
+import { Backup } from './settings/Backup';
 import { AddRepository } from './browse/AddRepository';
 import { RemoveRepository } from './browse/RemoveRepository';
 import { SourceSettings } from './browse/SourceSettings';
@@ -46,4 +50,35 @@ describe('loaders where the app waits (brand loader, one pattern)', () => {
   });
 });
 
-void vi;
+describe('loaders on the main tabs and in settings', () => {
+  it('Library: while the installed sources load, a named loader in a box that keeps its size', () => {
+    renderWithCore(<Library />, { overrides: { sources: { list: never } } as never });
+    const loader = screen.getByRole('status', { name: 'Loading library' });
+    expect(loader.closest('.loading')).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('Updates: while the feed loads, a named loader', async () => {
+    const fake = createFakeOffline();
+    fake.updates.feed = vi.fn(never) as never;
+    renderOffline(
+      <Routes>
+        <Route path="/updates" element={<Updates />} />
+      </Routes>,
+      fake,
+      { path: '/updates' },
+    );
+    const loader = await screen.findByRole('status', { name: 'Loading updates' });
+    expect(loader.closest('.loading')).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('Backup: the row that started the work swaps its icon for the loader and keeps its size', async () => {
+    renderWithCore(<Backup />, { overrides: { backup: { export: never } } as never });
+    const row = screen.getByRole('button', { name: /Create backup/ });
+    expect(row.querySelector('.ostrel-loader')).toBeNull();
+    await userEvent.click(row);
+    expect(row).toBeDisabled();
+    expect(row).toHaveAttribute('aria-busy', 'true');
+    expect(row.querySelector('.ostrel-loader')).toHaveAttribute('aria-hidden', 'true');
+    expect(row.querySelector('svg:not(.ostrel-loader svg)')).toBeNull(); // the icon is gone, not shown beside the loader
+  });
+});
