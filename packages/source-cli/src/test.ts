@@ -12,13 +12,25 @@ import {
   SettingDefSchema,
   type Manifest,
 } from '@ostrel/shared';
+import {
+  checkStorageKey,
+  checkStorageValue,
+  createCryptoHost,
+  createLogHost,
+  hostMatches,
+  MAX_STORAGE_BYTES,
+  parseStrictUrl,
+  storageEntryBytes,
+  STORAGE_QUOTA_MESSAGE,
+  type LogLine,
+} from '@ostrel/core';
 import { createRunner, type HostApi, type Runner } from '@ostrel/source-runtime';
 import { spawnNodeWorker } from '@ostrel/source-runtime/src/testing/node-worker';
 import { z } from 'zod';
 import { CliError } from './errors';
 import { stageSource } from './source-dir';
 
-export type MethodResult = { method: string; status: 'ok' | 'failed' | 'skipped'; detail?: string };
+export type MethodResult = { method: string; status: 'ok' | 'failed' | 'skipped'; detail?: string; /** What the source logged during a failed method (`level: message`). */ log?: string[] };
 export type TestReport = { ok: boolean; results: MethodResult[] };
 
 type Recording = { method?: string; url: string; status?: number; headers?: Record<string, string>; body?: string; json?: unknown };
@@ -37,27 +49,48 @@ function loadRecordings(srcDir: string): Recording[] {
   }
 }
 
-/** The host API for a test run: only recorded responses, only the manifest's domains, never the network. */
-function recordedHost(manifest: Manifest, recordings: Recording[]): HostApi {
-  const host: HostApi = {};
+/**
+ * The host API for one call of a test run: recorded responses only, never the network; `crypto` and `log` exactly as
+ * the app builds them; `storage` in memory (kept for the whole run, like the app keeps it between calls) when the
+ * manifest asks for it; the manifest's domains matched the way the app matches them. It enforces the shapes, not the
+ * runtime limits (no budget, rate, redirects, body caps or cookies).
+ */
+function recordedHost(manifest: Manifest, recordings: Recording[], store: Map<string, string>, onLog: (line: LogLine) => void): HostApi {
+  const host: HostApi = { crypto: createCryptoHost(), log: createLogHost(onLog) };
   if (manifest.permissions.includes('net')) {
     host.http = {
       request: (_ctx, req: { url?: unknown; method?: unknown }) => {
         const url = typeof req?.url === 'string' ? req.url : '';
         const method = typeof req?.method === 'string' ? req.method : 'GET';
-        let hostname = '';
+        let hostname: string;
         try {
-          hostname = new URL(url).hostname;
-        } catch {
-          throw new Error(`not a valid url: ${url}`);
+          hostname = parseStrictUrl(url).host; // the app's own parser: https, port 443, no credentials, a real domain name
+        } catch (e) {
+          throw new Error(e instanceof Error ? e.message : `not a valid https address: ${url}`, { cause: e });
         }
-        if (!manifest.domains.some((d) => hostname === d || hostname.endsWith(`.${d}`))) {
-          throw new Error(`${hostname} is not in the manifest domains (${manifest.domains.join(', ')})`);
-        }
+        if (!hostMatches(hostname, manifest.domains)) throw new Error(`${hostname} is not in the manifest domains (${manifest.domains.join(', ')})`);
         const hit = recordings.find((r) => r.url === url && (r.method ?? 'GET') === method);
         if (!hit) throw new Error(`no recorded response for ${method} ${url}; add it to fixtures/http.json`);
         const body = hit.json !== undefined ? JSON.stringify(hit.json) : (hit.body ?? '');
         return { status: hit.status ?? 200, headers: hit.headers ?? {}, body, url };
+      },
+    };
+  }
+  if (manifest.permissions.includes('storage')) {
+    host.storage = {
+      get: (_ctx, key: unknown) => store.get(checkStorageKey(key)) ?? null,
+      set: (_ctx, key: unknown, value: unknown) => {
+        const k = checkStorageKey(key);
+        const v = checkStorageValue(value);
+        let others = 0;
+        for (const [ek, ev] of store) if (ek !== k) others += storageEntryBytes(ek, ev);
+        if (others + storageEntryBytes(k, v) > MAX_STORAGE_BYTES) throw new Error(STORAGE_QUOTA_MESSAGE);
+        store.set(k, v);
+        return null;
+      },
+      remove: (_ctx, key: unknown) => {
+        store.delete(checkStorageKey(key));
+        return null;
       },
     };
   }
@@ -111,10 +144,13 @@ export async function testSource(srcDir: string, opts: { runner?: Runner } = {})
   staged.cleanup();
 
   const runner = opts.runner ?? createRunner(() => spawnNodeWorker(), { watchdogMs: 15_000 });
-  const host = recordedHost(manifest, loadRecordings(srcDir));
+  const recordings = loadRecordings(srcDir);
+  const store = new Map<string, string>();
   const results: MethodResult[] = [];
 
   async function call<T>(method: string, args: unknown[], schema: z.ZodType<T>, optional = false): Promise<T | undefined> {
+    const logs: string[] = [];
+    const host = recordedHost(manifest, recordings, store, (l) => logs.push(`${l.level}: ${l.message}`)); // a fresh host per call: the log budget is per call
     try {
       const raw = await runner.call({ code, sourceKey: manifest.sources[0]?.key, method, args, host } as Parameters<Runner['call']>[0]);
       const value = schema.parse(raw);
@@ -122,7 +158,7 @@ export async function testSource(srcDir: string, opts: { runner?: Runner } = {})
       return value;
     } catch (e) {
       if (optional && e instanceof Error && NO_METHOD.test(e.message)) results.push({ method, status: 'skipped', detail: 'not implemented' });
-      else results.push({ method, status: 'failed', detail: (e instanceof Error && explainUnavailable(e.message, manifest.permissions)) || describeIssues(e) });
+      else results.push({ method, status: 'failed', detail: (e instanceof Error && explainUnavailable(e.message, manifest.permissions)) || describeIssues(e), ...(logs.length > 0 ? { log: logs } : {}) });
       return undefined;
     }
   }
@@ -158,5 +194,6 @@ export async function testSource(srcDir: string, opts: { runner?: Runner } = {})
 
 export function formatReport(report: TestReport): string[] {
   const mark = { ok: 'ok     ', failed: 'FAILED ', skipped: 'skipped' } as const;
-  return [...report.results.map((r) => `${mark[r.status]} ${r.method}${r.detail ? `  ${r.detail}` : ''}`), report.ok ? 'all methods ok' : 'some methods failed'];
+  const lines = report.results.flatMap((r) => [`${mark[r.status]} ${r.method}${r.detail ? `  ${r.detail}` : ''}`, ...(r.log ?? []).map((l) => `          log ${l.length > 300 ? `${l.slice(0, 300)}…` : l}`)]);
+  return [...lines, report.ok ? 'all methods ok' : 'some methods failed'];
 }
