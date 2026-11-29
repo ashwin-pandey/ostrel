@@ -12,7 +12,10 @@ import mextensionserver.net.LoopbackNet
 import mextensionserver.net.NetException
 import mextensionserver.net.NetReply
 import mextensionserver.net.NetRequest
+import mextensionserver.net.ChallengeSolver
 import mextensionserver.net.NetTransport
+import mextensionserver.net.SolveOutcome
+import mextensionserver.net.WebTransport
 import ostrel.jvmserver.calls.CallRunner
 import java.io.File
 import java.io.IOException
@@ -34,7 +37,8 @@ internal class BridgeSocket(
     handshake: NanoHTTPD.IHTTPSession,
     private val services: BridgeServices,
 ) : NanoWSD.WebSocket(handshake),
-    NetTransport {
+    NetTransport,
+    WebTransport {
     private var ready = false
 
     /** Ids of requests that are still being worked on; a request reusing one is refused. */
@@ -43,12 +47,16 @@ internal class BridgeSocket(
     /** Requests the extension made that the host has not answered yet, by request id. */
     private val pending = ConcurrentHashMap<String, CompletableFuture<JsonNode>>()
     private val netCounter = AtomicLong()
+
+    /** The answer of each web view the jar opened, by view id. */
+    private val views = ConcurrentHashMap<String, CompletableFuture<JsonNode>>()
     private val perCall = ConcurrentHashMap<String, java.util.concurrent.Semaphore>()
 
     override fun onOpen() {
         services.ioDir.mkdirs()
         LoopbackNet.ioDir = services.ioDir
         LoopbackNet.transport = this
+        LoopbackNet.web = this
     }
 
     override fun onClose(
@@ -59,6 +67,7 @@ internal class BridgeSocket(
         logger.info { "loopback socket closed" }
         statusTask?.cancel(false)
         if (LoopbackNet.transport === this) LoopbackNet.transport = null
+        if (LoopbackNet.web === this) LoopbackNet.web = null
         val gone =
             JsonResponses.mapper
                 .createObjectNode()
@@ -123,6 +132,64 @@ internal class BridgeSocket(
             limit.release()
         }
     }
+
+    // ---- WebTransport: a bot-protection challenge solved in the host's web view
+
+    override fun solve(
+        callId: String,
+        sourceKey: String?,
+        url: String,
+        userAgent: String,
+        timeoutMs: Long,
+    ): SolveOutcome {
+        val id = "w${netCounter.incrementAndGet()}"
+        val opened = CompletableFuture<JsonNode>()
+        pending[id] = opened
+        var viewId: String? = null
+        try {
+            reply("web.open", id) {
+                put("callId", callId)
+                if (sourceKey != null) put("sourceKey", sourceKey)
+                put("url", url)
+                put("userAgent", userAgent)
+                put("visible", false)
+                put("timeoutMs", timeoutMs)
+            }
+            val deadline = System.nanoTime() + (timeoutMs + NET_GRACE_MS) * 1_000_000
+            val answer = await(opened, deadline) ?: return SolveOutcome(false, "timeout")
+            if (answer.path("t").asText() == "web.err") return SolveOutcome(false, answer.path("code").asText("internal"))
+            viewId = answer.path("viewId").asText("").takeIf { it.isNotEmpty() } ?: return SolveOutcome(false, "internal")
+            val done = await(views.computeIfAbsent(viewId) { CompletableFuture() }, deadline)
+            if (done == null) {
+                closeView(viewId)
+                return SolveOutcome(false, "timeout")
+            }
+            return if (done.path("ok").asBoolean(false)) SolveOutcome(true) else SolveOutcome(false, done.path("code").asText("internal"))
+        } catch (e: InterruptedException) {
+            // the call was cancelled or ran out of time: the view is not wanted any more
+            viewId?.let(::closeView)
+            throw e
+        } finally {
+            pending.remove(id)
+            viewId?.let { views.remove(it) }
+        }
+    }
+
+    private fun await(
+        future: CompletableFuture<JsonNode>,
+        deadlineNanos: Long,
+    ): JsonNode? {
+        while (System.nanoTime() < deadlineNanos) {
+            try {
+                return future.get(100, TimeUnit.MILLISECONDS)
+            } catch (_: java.util.concurrent.TimeoutException) {
+                continue
+            }
+        }
+        return null
+    }
+
+    private fun closeView(viewId: String) = reply("web.close", "x${netCounter.incrementAndGet()}") { put("viewId", viewId) }
 
     private fun abort(requestId: String) = reply("net.abort", "a${netCounter.incrementAndGet()}") { put("target", requestId) }
 
@@ -192,7 +259,14 @@ internal class BridgeSocket(
                 } catch (_: IOException) {
                 }
             }
-            "net.response", "net.err" -> pending[id]?.complete(frame)
+            "net.response", "net.err", "web.err" -> pending[id]?.complete(frame)
+            "web.opened" -> {
+                // the solve may finish right after this frame: its waiter must find the place to look
+                val viewId = frame.path("viewId").asText("")
+                if (viewId.isNotEmpty() && pending.containsKey(id)) views.computeIfAbsent(viewId) { CompletableFuture() }
+                pending[id]?.complete(frame)
+            }
+            "web.done" -> views[frame.path("viewId").asText("")]?.complete(frame)
             "rpc.call" -> rpcCall(frame, id)
             "rpc.cancel" -> services.runner.cancel(frame.path("target").asText("")) // the call itself answers `aborted`
             "apk.load" -> apkLoad(frame, id)
@@ -230,7 +304,7 @@ internal class BridgeSocket(
             }
         if (plan is RpcMapping.Local) return resultOk(id, plan.value)
         plan as RpcMapping.Call
-        runAsync(id, timeout.asLong()) { services.host.call(pkg, sourceKey, plan).let(plan.convert) }
+        runAsync(id, timeout.asLong(), sourceKey = sourceKey) { services.host.call(pkg, sourceKey, plan).let(plan.convert) }
     }
 
     private fun apkLoad(
@@ -305,10 +379,11 @@ internal class BridgeSocket(
         id: String,
         timeoutMs: Long,
         progress: LoadProgress? = null,
+        sourceKey: String? = null,
         work: () -> JsonNode,
     ) {
         if (!inFlight.add(id)) return resultError(id, "bad_request", "id already in flight")
-        val ctx = CallContext.Ctx(id, System.nanoTime() + timeoutMs * 1_000_000)
+        val ctx = CallContext.Ctx(id, System.nanoTime() + timeoutMs * 1_000_000, sourceKey)
         try {
             services.pool.execute {
                 CallContext.register(ctx)
@@ -347,6 +422,7 @@ internal class BridgeSocket(
                     ticker?.cancel(false)
                     CallContext.unregister(id)
                     perCall.remove(id)
+                    ChallengeSolver.finish(id)
                     inFlight.remove(id)
                 }
             }

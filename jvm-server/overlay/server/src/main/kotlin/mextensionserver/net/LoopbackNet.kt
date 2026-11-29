@@ -68,6 +68,10 @@ object LoopbackNet {
     @Volatile
     var transport: NetTransport? = null
 
+    /** The host's web view, for bot-protection challenges; null when no host is connected. */
+    @Volatile
+    var web: WebTransport? = null
+
     /** True for the embedded iOS jar: with no host connection requests fail instead of opening a connection. */
     @Volatile
     var loopbackOnly: Boolean = false
@@ -86,6 +90,8 @@ object CallContext {
     class Ctx(
         val callId: String,
         val deadlineNanos: Long,
+        /** The source the call is for (`rpc.call` `sourceKey`), so the host can keep a solved challenge's cookies with it. */
+        val sourceKey: String? = null,
     )
 
     private val local = ThreadLocal<Ctx?>()
