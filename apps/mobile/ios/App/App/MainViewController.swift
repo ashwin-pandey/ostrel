@@ -12,5 +12,6 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(SigningPlugin())
         bridge?.registerPluginInstance(BackupPlugin())
         bridge?.registerPluginInstance(SystemPlugin())
+        bridge?.registerPluginInstance(NotificationsPlugin())
     }
 }

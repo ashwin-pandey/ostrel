@@ -32,3 +32,21 @@ export function computeInstallStatus(now: Date, info: { expiresAt: string | null
   const level = remainingMs < CRITICAL_MS ? 'critical' : remainingMs < SOON_MS ? 'soon' : 'ok';
   return { level, remainingMs, installedAt: signed, expiresAt, method: fromProfile === null ? 'stored' : 'profile' };
 }
+
+/** The one local notification: this long before the profile expires. */
+export const REMINDER_LEAD_MS = 24 * 60 * 60 * 1000;
+/** Never sooner than this from now, and not at all with less than this left (the banner covers the end). */
+export const REMINDER_MIN_DELAY_MS = 10 * 60 * 1000;
+
+export type ExpiryReminder = { fireAt: number; expiresAt: number };
+
+/**
+ * When to remind: `REMINDER_LEAD_MS` before the expiry; if that moment has passed, shortly from now; never when the
+ * expiry is unknown, past, or too close for a reminder to help. The plan holds times only.
+ */
+export function planExpiryReminder(now: Date, status: InstallStatus): ExpiryReminder | null {
+  if (status.expiresAt === null) return null;
+  const t = now.getTime();
+  if (status.expiresAt - t < REMINDER_MIN_DELAY_MS) return null;
+  return { fireAt: Math.max(status.expiresAt - REMINDER_LEAD_MS, t + REMINDER_MIN_DELAY_MS), expiresAt: status.expiresAt };
+}
