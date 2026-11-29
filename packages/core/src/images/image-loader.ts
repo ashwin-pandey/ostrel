@@ -5,7 +5,7 @@ import type { SourcePkgRow } from '../db/schema';
 import { createCallBudget } from '../net/budget';
 import { createGateway, type Gateway } from '../net/gateway';
 import type { DbTx, Ports } from '../ports';
-import { SourceDisabledError, SourceError, SourceNotFoundError } from '../sources/errors';
+import { RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError } from '../sources/errors';
 import { toSourcePkg } from '../sources/rows';
 import { ImageError } from './errors';
 import { detectMime } from './magic';
@@ -31,7 +31,7 @@ const MAX_QUEUED_PREFETCH = 200;
 const IMAGE_RATE = { requests: 8, perMs: 1000 } as const;
 
 type Entry = { promise: Promise<LoadedImage>; controller: AbortController; waiters: number };
-type SourceRow = SourcePkgRow & { home_url: string | null };
+type SourceRow = SourcePkgRow & { home_url: string | null; key_changed: number };
 
 const abortError = () => Object.assign(new Error('the image load was aborted'), { name: 'AbortError' });
 
@@ -62,9 +62,10 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
   }
 
   async function sourceRow(sourceId: number): Promise<SourceRow> {
-    const [row] = await db.query<SourceRow>('SELECT p.*, s.home_url AS home_url FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id WHERE s.id = ?', [sourceId]);
+    const [row] = await db.query<SourceRow>('SELECT p.*, s.home_url AS home_url, COALESCE(r.key_changed, 0) AS key_changed FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id LEFT JOIN repo r ON r.id = p.repo_id WHERE s.id = ?', [sourceId]);
     if (!row) throw new SourceNotFoundError(sourceId);
     if (row.enabled !== 1 || row.trusted_at === null) throw new SourceDisabledError();
+    if (row.key_changed === 1) throw new RepoKeyChangedError(); // same rule as invoke (security review S1-06)
     return row;
   }
 

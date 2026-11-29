@@ -3,6 +3,12 @@
 
 /** Request headers a source may never set: the gateway or the adapter owns them. `proxy-*` is matched by prefix. */
 export const DENIED_REQUEST_HEADERS: readonly string[] = ['host', 'cookie', 'content-length', 'connection', 'transfer-encoding', 'upgrade'];
+/**
+ * The only source-supplied headers that follow a redirect to another host (security review S1-13). Everything else
+ * (authorization, api keys, custom tokens, referer) is dropped for the rest of the call; the cookie jar rebuilds
+ * `cookie` for each host itself.
+ */
+export const CROSS_HOST_REDIRECT_HEADERS: readonly string[] = ['accept', 'accept-language', 'content-type', 'user-agent'];
 export const DENIED_REQUEST_HEADER_PREFIXES: readonly string[] = ['proxy-'];
 
 /** Redirect hops followed per request, each re-checked against the source's domains. */

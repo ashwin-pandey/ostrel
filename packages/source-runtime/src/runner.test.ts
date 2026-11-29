@@ -7,7 +7,7 @@ import { spawnNodeWorker } from './testing/node-worker';
 const MB = 1024 * 1024;
 const src = (body: string) => `export default { ${body} };`;
 
-function makeRunner(opts: { watchdogMs?: number; modes?: Array<'normal' | 'hang' | 'crash'> } = {}) {
+function makeRunner(opts: { watchdogMs?: number; maxWorkers?: number; modes?: Array<'normal' | 'hang' | 'crash'> } = {}) {
   let spawned = 0;
   const modes = [...(opts.modes ?? [])];
   const runner = createRunner(
@@ -15,7 +15,7 @@ function makeRunner(opts: { watchdogMs?: number; modes?: Array<'normal' | 'hang'
       spawned++;
       return spawnNodeWorker(modes.shift() ?? 'normal');
     },
-    { watchdogMs: opts.watchdogMs ?? 5000 },
+    { watchdogMs: opts.watchdogMs ?? 5000, ...(opts.maxWorkers ? { maxWorkers: opts.maxWorkers } : {}) },
   );
   return { runner, spawned: () => spawned };
 }
@@ -87,6 +87,67 @@ describe('createRunner', () => {
     expect(await runner.call({ code, method: 'getPopular', args: [1], host: {}, budgetMs: 15_000 })).toBe('ok');
     expect(spawned()).toBe(2);
     runner.dispose();
+  });
+
+  // S1-09 (security review, Phase 1): an external signal must be able to cancel a call, running or queued.
+  describe('CallRequest.signal', () => {
+    const code = src('async getPopular() { return "ok"; }');
+
+    it('aborting a running call terminates its worker and rejects it promptly; the next call succeeds', async () => {
+      const { runner, spawned } = makeRunner({ watchdogMs: 20_000, modes: ['hang'] });
+      const ac = new AbortController();
+      const running = runner.call({ code, method: 'getPopular', args: [1], host: {}, signal: ac.signal });
+      await new Promise((r) => setTimeout(r, 50));
+      const t0 = Date.now();
+      ac.abort();
+      const err = await running.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(SandboxError);
+      expect((err as Error).message).toMatch(/abort/i);
+      expect(Date.now() - t0).toBeLessThan(500);
+      expect(await runner.call({ code, method: 'getPopular', args: [1], host: {}, budgetMs: 15_000 })).toBe('ok');
+      expect(spawned()).toBe(2);
+      runner.dispose();
+    });
+
+    it('aborting a running call aborts the host request it was waiting on', async () => {
+      const { host, calls } = createFakeHost();
+      const { runner } = makeRunner({ watchdogMs: 20_000 });
+      const ac = new AbortController();
+      const running = runner.call({ code: src('async getPopular() { await http.slow(5000); return "late"; }'), method: 'getPopular', args: [1], host, signal: ac.signal, budgetMs: 15_000 });
+      await new Promise((r) => setTimeout(r, 600)); // worker start plus the call reaching http.slow
+      ac.abort();
+      await expect(running).rejects.toBeInstanceOf(SandboxError);
+      expect(calls.some((c) => c.fn === 'slow-aborted')).toBe(true);
+      runner.dispose();
+    });
+
+    it('aborting a queued call rejects it at once and it never starts', async () => {
+      const { runner, spawned } = makeRunner({ watchdogMs: 20_000, maxWorkers: 1, modes: ['hang'] });
+      const first = runner.call({ code, method: 'getPopular', args: [1], host: {} });
+      first.catch(() => undefined);
+      const ac = new AbortController();
+      const queued = runner.call({ code, method: 'getPopular', args: [1], host: {}, signal: ac.signal });
+      await new Promise((r) => setTimeout(r, 30));
+      ac.abort();
+      await expect(queued).rejects.toBeInstanceOf(SandboxError);
+      expect(spawned()).toBe(1); // only the hanging first call ever got a worker
+      runner.dispose();
+    });
+
+    it('a signal that is already aborted rejects without starting a worker', async () => {
+      const { runner, spawned } = makeRunner();
+      const ac = new AbortController();
+      ac.abort();
+      await expect(runner.call({ code, method: 'getPopular', args: [1], host: {}, signal: ac.signal })).rejects.toBeInstanceOf(SandboxError);
+      expect(spawned()).toBe(0);
+      runner.dispose();
+    });
+
+    it('a signal that never fires changes nothing', async () => {
+      const { runner } = makeRunner();
+      expect(await runner.call({ code, method: 'getPopular', args: [1], host: {}, signal: new AbortController().signal, budgetMs: 15_000 })).toBe('ok');
+      runner.dispose();
+    });
   });
 
   it('a worker that exits mid-call is a SandboxError and the next call succeeds', async () => {

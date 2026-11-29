@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ImageError } from '../images/errors';
 import { GatewayError } from '../net/errors';
 import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '../ports';
-import { RepoFetchError, SourceDisabledError, SourceError, SourceResultError } from '../sources/errors';
+import { RepoFetchError, RepoKeyChangedError, SourceDisabledError, SourceError, SourceResultError } from '../sources/errors';
 import { classifyError } from './connectivity';
 
 describe('classifyError', () => {
@@ -13,6 +13,7 @@ describe('classifyError', () => {
     expect(classifyError(new BlockedAddressError())).toBe('blocked');
     expect(classifyError(new GatewayError('DOMAIN', 'x'))).toBe('blocked');
     expect(classifyError(new GatewayError('PERMISSION', 'x'))).toBe('blocked');
+    expect(classifyError(new RepoKeyChangedError())).toBe('blocked'); // the app refuses the call itself
     expect(classifyError(new GatewayError('BUDGET_REQUESTS', 'x'))).toBe('source');
     expect(classifyError(new SourceResultError('bad'))).toBe('source');
     expect(classifyError(new SourceError('boom'))).toBe('source');

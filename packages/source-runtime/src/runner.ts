@@ -28,6 +28,11 @@ export interface CallRequest {
   limits?: Partial<Limits>;
   /** Overrides the runner's wall-clock budget for this call. */
   budgetMs?: number;
+  /**
+   * Cancels the call: a queued call is rejected at once and never starts; a running call has its worker terminated
+   * and its host requests aborted. Rejects with a SandboxError.
+   */
+  signal?: AbortSignal;
 }
 
 export interface Runner {
@@ -76,7 +81,14 @@ export function createRunner(spawn: () => WorkerLike, opts: RunnerOptions = {}):
     while (queue.length > 0 && busy.size < maxWorkers) queue.shift()!.go();
   };
 
+  const aborted = (): SandboxError => new SandboxError('the call was aborted', { fatal: true });
+
   function start(req: CallRequest, resolve: (v: unknown) => void, reject: (e: Error) => void): void {
+    if (req.signal?.aborted) {
+      reject(aborted());
+      drain();
+      return;
+    }
     let slot: Slot | undefined = idle.pop();
     try {
       if (!slot) {
@@ -109,6 +121,22 @@ export function createRunner(spawn: () => WorkerLike, opts: RunnerOptions = {}):
       },
     };
     s.current = call;
+
+    // An external abort ends only this call: its worker is terminated and its host requests are aborted by settle().
+    const onAbort = () => {
+      if (s.current !== call) return;
+      kill(s);
+      call.settle({ ok: false, error: aborted() });
+      drain();
+    };
+    if (req.signal) {
+      req.signal.addEventListener('abort', onAbort, { once: true });
+      const done = call.settle;
+      call.settle = (result) => {
+        req.signal?.removeEventListener('abort', onAbort);
+        done(result);
+      };
+    }
 
     // Watchdog: terminates only this call's worker.
     call.timer = setTimeout(() => {
@@ -184,8 +212,19 @@ export function createRunner(spawn: () => WorkerLike, opts: RunnerOptions = {}):
       if (disposed) return Promise.reject(new SandboxError('runner is disposed'));
       return new Promise((resolve, reject) => {
         const go = () => start(req, resolve, reject);
-        if (busy.size < maxWorkers) go();
-        else queue.push({ go, fail: reject });
+        if (busy.size < maxWorkers) return go();
+        const entry = { go, fail: reject };
+        queue.push(entry);
+        req.signal?.addEventListener(
+          'abort',
+          () => {
+            const i = queue.indexOf(entry);
+            if (i < 0) return; // already started; the running-call handler takes over
+            queue.splice(i, 1);
+            reject(aborted());
+          },
+          { once: true },
+        );
       });
     },
     dispose() {

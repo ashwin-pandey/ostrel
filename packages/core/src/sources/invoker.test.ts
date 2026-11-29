@@ -124,14 +124,51 @@ describe('invoke: who may be called, and how', () => {
     expect((await h.invoke<{ items: unknown[] }>('getPopular', [1])).items.length).toBe(2);
   });
 
-  it('revoke makes the next call fail and an in-flight call is not corrupted', async () => {
+  // S1-09 (security review, Phase 1): revoking or disabling a source used to let its running and queued calls carry on.
+  const slowCode = inline(`async getPopular() { await http.request({ url: 'https://fixture.example.invalid/slow?ms=4000' }); return { items: [], hasNext: false }; }`);
+  const slowManifest = { ...httpExampleManifest, id: ID };
+  const deactivations: [string, (h: SourceHarness) => Promise<unknown>][] = [
+    ['revoke', (h) => h.core.sources.revoke(h.pkgRowId)],
+    ['revokeAll', (h) => h.core.sources.revokeAll()],
+    ['setEnabled(false)', (h) => h.core.sources.setEnabled(h.pkgRowId, false)],
+    ['uninstall with keepLibrary', (h) => h.core.sources.uninstall(h.pkgRowId, { keepLibrary: true })],
+  ];
+  for (const [name, deactivate] of deactivations) {
+    it(`${name} aborts a running call and a queued one, which never starts, without counting an error`, async () => {
+      const h = await harness({ code: slowCode, manifest: slowManifest, core: { maxConcurrentCalls: 1 } });
+      const running = h.invoke('getPopular', [1]).catch((e: unknown) => e);
+      await new Promise((r) => setTimeout(r, 1500)); // worker start and the request reaching the fixture site
+      const queued = h.invoke('getPopular', [1]).catch((e: unknown) => e);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(h.site.log.filter((e) => e.path.startsWith('/slow')).length).toBe(1);
+      const t0 = Date.now();
+      await deactivate(h);
+      expect(await running).toBeInstanceOf(SourceDisabledError);
+      expect(await queued).toBeInstanceOf(SourceDisabledError);
+      expect(Date.now() - t0).toBeLessThan(2000); // not the 4 s the request would have taken
+      expect(h.site.log.filter((e) => e.path.startsWith('/slow')).length).toBe(1);
+      expect((await h.core.sources.list())[0]?.errorCount24h ?? 0).toBe(0);
+    }, 30_000);
+  }
+
+  it('revoke makes the next call fail', async () => {
     const h = await harness();
-    const inFlight = h.invoke<{ title: string }>('getMangaDetails', [manga('/series/slow')]);
-    await new Promise((r) => setTimeout(r, 80));
     await h.core.sources.revoke(h.pkgRowId);
     await expect(h.invoke('getPopular', [1])).rejects.toBeInstanceOf(SourceDisabledError);
-    expect((await inFlight).title).toBe('Slow Series');
   });
+
+  it('a call that waited for a slot checks again whether the source is still usable', async () => {
+    const code = inline(`async getPopular() { await http.request({ url: 'https://fixture.example.invalid/slow?ms=3000' }); return { items: [], hasNext: false }; }`);
+    const h = await harness({ code, manifest: slowManifest, core: { maxConcurrentCalls: 1 } });
+    const first = h.invoke('getPopular', [1]);
+    await new Promise((r) => setTimeout(r, 1200));
+    const second = h.invoke('getPopular', [1]).catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 50));
+    await h.ports.db.exec('UPDATE source_pkg SET enabled = 0'); // changed behind the invoker's back: no abort signal is sent
+    await first.catch(() => undefined);
+    expect(await second).toBeInstanceOf(SourceDisabledError);
+    expect(h.site.log.filter((e) => e.path.startsWith('/slow')).length).toBe(1); // the second call never reached the network
+  }, 30_000);
 
   it('a method the source does not define throws SourceError', async () => {
     const h = await harness({ code: inline('async getPopular() { return { items: [], hasNext: false }; }'), manifest: baseManifest });

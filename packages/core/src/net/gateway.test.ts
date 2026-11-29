@@ -147,17 +147,54 @@ describe('gateway: redirects', () => {
     expect(ports.http.calls[0]?.body).toBeUndefined();
   });
 
-  it('Authorization is dropped on a cross-host redirect and kept on a same-host one', async () => {
+  // S1-13 (security review, Phase 1): only Authorization used to be dropped on a cross-host hop; other source-supplied
+  // headers (x-api-key, referer, custom tokens) followed the redirect.
+  it('a same-host redirect keeps every header', async () => {
     const { ports, gateway, ctx } = await setup();
     ports.http.route((r) => r.url.pathAndQuery === '/same', () => redirect('/same2'));
-    ports.http.route((r) => r.url.pathAndQuery === '/same2', () => redirect('https://b.example.invalid/cross'));
     ports.http.route(() => true, () => ok());
-    await drive(ports, call(gateway, ctx(), 'https://a.example.invalid/same', { headers: { Authorization: 'Bearer secret', 'X-Keep': '1' } }));
-    expect(ports.http.calls.map((c) => [hostOf(c), c.headers['authorization'], c.headers['x-keep']])).toEqual([
-      ['a.example.invalid', 'Bearer secret', '1'],
-      ['a.example.invalid', 'Bearer secret', '1'],
-      ['b.example.invalid', undefined, '1'],
+    await call(gateway, ctx(), 'https://a.example.invalid/same', { headers: { Authorization: 'Bearer secret', 'X-Api-Key': 'k', 'X-Keep': '1', Referer: 'https://a.example.invalid/p' } });
+    expect(ports.http.calls.map((c) => [c.headers['authorization'], c.headers['x-api-key'], c.headers['x-keep'], c.headers['referer']])).toEqual([
+      ['Bearer secret', 'k', '1', 'https://a.example.invalid/p'],
+      ['Bearer secret', 'k', '1', 'https://a.example.invalid/p'],
     ]);
+  });
+
+  it('a cross-host redirect keeps only accept, accept-language, content-type and user-agent', async () => {
+    const { ports, gateway, ctx } = await setup();
+    ports.http.route((r) => r.url.pathAndQuery === '/start', () => redirect('https://b.example.invalid/cross'));
+    ports.http.route(() => true, () => ok());
+    await drive(
+      ports,
+      call(gateway, ctx(), 'https://a.example.invalid/start', {
+        headers: { Authorization: 'Bearer secret', 'X-Api-Key': 'k', 'X-Keep': '1', Referer: 'https://a.example.invalid/p', Accept: 'image/*', 'Accept-Language': 'en', 'Content-Type': 'text/plain', 'User-Agent': 'ua' },
+      }),
+    );
+    expect(Object.keys((ports.http.calls[0] as HttpRequest).headers).sort()).toEqual(['accept', 'accept-language', 'authorization', 'content-type', 'referer', 'user-agent', 'x-api-key', 'x-keep']);
+    expect(hostOf(ports.http.calls[1] as HttpRequest)).toBe('b.example.invalid');
+    expect(Object.keys((ports.http.calls[1] as HttpRequest).headers).sort()).toEqual(['accept', 'accept-language', 'content-type', 'user-agent']);
+  });
+
+  it('headers dropped on a cross-host hop stay dropped, also when the chain returns to the first host', async () => {
+    const { ports, gateway, ctx } = await setup();
+    ports.http.route((r) => r.url.pathAndQuery === '/one', () => redirect('https://b.example.invalid/two'));
+    ports.http.route((r) => r.url.pathAndQuery === '/two', () => redirect('https://a.example.invalid/three'));
+    ports.http.route(() => true, () => ok());
+    await drive(ports, call(gateway, ctx(), 'https://a.example.invalid/one', { headers: { 'X-Api-Key': 'k', Accept: 'text/html' } }));
+    expect(ports.http.calls.map((c) => [hostOf(c), c.headers['x-api-key'], c.headers['accept']])).toEqual([
+      ['a.example.invalid', 'k', 'text/html'],
+      ['b.example.invalid', undefined, 'text/html'],
+      ['a.example.invalid', undefined, 'text/html'],
+    ]);
+  });
+
+  it('a cross-host 307 keeps the method, the body and content-type but no other source header', async () => {
+    const { ports, gateway, ctx } = await setup();
+    ports.http.route((r) => r.url.pathAndQuery === '/post', () => redirect('https://b.example.invalid/dest', 307));
+    ports.http.route(() => true, () => ok());
+    await drive(ports, call(gateway, ctx(), 'https://a.example.invalid/post', { method: 'POST', body: new Uint8Array([1, 2]), headers: { 'Content-Type': 'text/plain', 'X-Api-Key': 'k' } }));
+    const last = ports.http.calls.at(-1) as HttpRequest;
+    expect([last.method, last.body?.length, last.headers['content-type'], last.headers['x-api-key']]).toEqual(['POST', 2, 'text/plain', undefined]);
   });
 });
 
