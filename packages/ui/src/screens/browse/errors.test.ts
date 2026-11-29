@@ -94,3 +94,32 @@ describe('describeError', () => {
     expect(describeError(crossed)).toMatch(/nothing was installed/i);
   });
 });
+
+describe('describeError with a message from core (userMessage)', () => {
+  const withMessage = (name: string, userMessage: unknown, text = 'technical detail https://leak.example.invalid/x') => Object.assign(new Error(text), { name, userMessage });
+
+  it('shows the plain-English message core supplied, never the error text', () => {
+    const msg = describeError(withMessage('ApkIndexError', 'That address should end in index.min.json.'));
+    expect(msg).toBe('That address should end in index.min.json.');
+    expect(msg).not.toContain('leak.example.invalid');
+  });
+
+  it('prefers it over the generic text for a known name and over the per-code advice', () => {
+    expect(describeError(withMessage('RepoFetchError', 'No repository was found there.'))).toBe('No repository was found there.');
+    expect(describeError(Object.assign(withMessage('PackageVerifyError', 'Custom.'), { code: 'HASH_MISMATCH' }))).toBe('Custom.');
+  });
+
+  it('falls back to the existing text when the message is missing, empty, not text, or not plain', () => {
+    expect(describeError(withMessage('RepoExistsError', undefined))).toBe('This repository is already added.');
+    expect(describeError(withMessage('RepoExistsError', ''))).toBe('This repository is already added.');
+    expect(describeError(withMessage('RepoExistsError', 42))).toBe('This repository is already added.');
+    expect(describeError(withMessage('RepoExistsError', 'line one\nline two'))).toBe('This repository is already added.');
+    expect(describeError(withMessage('RepoExistsError', 'x'.repeat(400)))).toBe('This repository is already added.');
+  });
+
+  it('an unknown error with no message is still the generic text', () => {
+    expect(describeError(withMessage('SomethingNew', undefined))).toBe('Something went wrong. Try again.');
+    expect(describeError('plain string')).toBe('Something went wrong. Try again.');
+  });
+});
+
