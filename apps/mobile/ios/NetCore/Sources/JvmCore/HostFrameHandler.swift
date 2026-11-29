@@ -22,6 +22,44 @@ public enum NetOutcome {
     case failure(code: String, message: String)
 }
 
+public struct WebOpenRequest: Equatable {
+    public let viewId: String
+    public let callId: String
+    public let sourceKey: String?
+    public let url: String
+    public let userAgent: String
+    public let visible: Bool
+    public let timeoutMs: Int
+}
+
+public enum WebSolveResult {
+    case solved(url: String, cookies: [ExtCookie])
+    case failed(code: String)
+}
+
+/// What the host tells core after a solve: the filtered cookies for that host. Core stores them in the source's jar.
+public struct WebSolved: Equatable {
+    public let callId: String
+    public let sourceKey: String?
+    public let url: String
+    public let cookies: [ExtCookie]
+}
+
+/// The extension WebView and its core hand-off, injected so the frame logic is testable (J7.1).
+public struct WebHooks {
+    /// The host-owned User-Agent constant; `web.open` must carry exactly this string.
+    public let expectedUserAgent: String
+    public let open: (WebOpenRequest, @escaping (WebSolveResult) -> Void) -> Void
+    public let cancel: (String) -> Void
+    /// Hands the cookies to core; the closure passed in is called when core has stored them.
+    public let solved: (WebSolved, @escaping () -> Void) -> Void
+
+    public init(expectedUserAgent: String, open: @escaping (WebOpenRequest, @escaping (WebSolveResult) -> Void) -> Void,
+                cancel: @escaping (String) -> Void, solved: @escaping (WebSolved, @escaping () -> Void) -> Void) {
+        self.expectedUserAgent = expectedUserAgent; self.open = open; self.cancel = cancel; self.solved = solved
+    }
+}
+
 /// The host's side of docs/JVM_LOOPBACK_PROTOCOL.md: handshake, RPC bookkeeping, and answering the jar's network
 /// requests through an injected gateway handler. It owns no socket and no timers; the plugin feeds it frames and
 /// supplies `send`, `close` and `net`. Not thread-safe by itself: the plugin calls it on one serial queue.
@@ -32,6 +70,10 @@ public final class HostFrameHandler {
     private let send: (Data) -> Void
     private let close: (Int) -> Void
     private let net: (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void
+    private let web: WebHooks?
+    private var coordinator = ChallengeCoordinator()
+    private var views: [String: (callId: String, host: String)] = [:]
+    private var nextView = 0
     private var pending: [String: (Result<Data, RpcError>) -> Void] = [:]
     private var nextId = 0
 
@@ -43,7 +85,8 @@ public final class HostFrameHandler {
     public private(set) var lastStatus: [String: Any]?
 
     public init(send: @escaping (Data) -> Void, close: @escaping (Int) -> Void,
-                net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void) {
+                net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void, web: WebHooks? = nil) {
+        self.web = web
         self.send = send
         self.close = close
         self.net = net
@@ -80,6 +123,7 @@ public final class HostFrameHandler {
 
     public func connectionClosed() {
         isReady = false
+        for viewId in Array(views.keys) { closeView(viewId) }
         let all = pending
         pending = [:]
         for (_, done) in all { done(.failure(RpcError(code: "internal", message: "connection closed"))) }
@@ -108,12 +152,19 @@ public final class HostFrameHandler {
         case "status": lastStatus = obj
         case "rpc.result": finish(frame.id, obj)
         case "net.request": handleNet(frame.id, obj)
+        case "web.open": handleWebOpen(frame.id, obj)
+        case "web.close": handleWebClose(frame.id, obj)
+        case "web.eval": webErr(frame.id, "unsupported", "web.eval is not supported")
+        case "cookie.get", "cookie.set":
+            emit(["v": 1, "t": "cookie.err", "id": frame.id, "code": "unsupported", "message": "cookies live in the core jar"])
         default: emit(["v": 1, "t": "err", "id": frame.id, "code": "unsupported", "message": "unknown frame type"])
         }
     }
 
     private func finish(_ id: String, _ obj: [String: Any]) {
         guard let done = pending.removeValue(forKey: id) else { return }
+        for (viewId, v) in views where v.callId == id { closeView(viewId) }
+        coordinator.finish(callId: id)
         if (obj["ok"] as? Bool) == true {
             let value = obj["value"] ?? NSNull()
             let data = (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data("null".utf8)
@@ -149,6 +200,67 @@ public final class HostFrameHandler {
                 var frame: [String: Any] = ["v": 1, "t": "net.response", "id": id, "status": status, "headers": kept, "finalUrl": finalUrl]
                 frame["body"] = bodyFile.map { ["file": $0, "bytes": bytes] as [String: Any] } ?? NSNull()
                 self.emit(frame)
+            }
+        }
+    }
+
+    private func webErr(_ id: String, _ code: String, _ message: String) {
+        emit(["v": 1, "t": "web.err", "id": id, "code": code, "message": message])
+    }
+
+    private func closeView(_ viewId: String) {
+        guard let v = views.removeValue(forKey: viewId) else { return }
+        _ = coordinator.event(.closedByUser, forCall: v.callId)
+        web?.cancel(viewId)
+    }
+
+    private func handleWebClose(_ id: String, _ obj: [String: Any]) {
+        guard let viewId = obj["viewId"] as? String else { return close(4400) }
+        guard views[viewId] != nil else { return webErr(id, "not_found", "unknown viewId") }
+        closeView(viewId)
+    }
+
+    private func handleWebOpen(_ id: String, _ obj: [String: Any]) {
+        guard let web else { return webErr(id, "unsupported", "no extension web view on this build") }
+        guard let callId = obj["callId"] as? String, let url = obj["url"] as? String else { return close(4400) }
+        guard let ua = obj["userAgent"] as? String, ExtWebPolicy.userAgentsMatch(webView: ua, http: web.expectedUserAgent),
+              ExtWebPolicy.isUsableUserAgent(ua) else { return webErr(id, "blocked", "User-Agent must be the host's") }
+        guard ExtWebPolicy.allowsNavigation(to: url), let host = URL(string: url)?.host?.lowercased() else { return webErr(id, "blocked", "url not allowed") }
+        let timeout = min(max((obj["timeoutMs"] as? Int) ?? Self.maxTimeoutMs, 1), Self.maxTimeoutMs)
+        guard coordinator.begin(callId: callId, host: host) == .start else { return webErr(id, "busy", "a solve is already running or attempts are used up") }
+        nextView += 1
+        let viewId = "v\(nextView)"
+        views[viewId] = (callId, host)
+        let request = WebOpenRequest(viewId: viewId, callId: callId, sourceKey: obj["sourceKey"] as? String, url: url, userAgent: ua,
+                                     visible: (obj["visible"] as? Bool) ?? false, timeoutMs: timeout)
+        emit(["v": 1, "t": "web.opened", "id": id, "viewId": viewId])
+        web.open(request) { [weak self] result in self?.webFinished(viewId, request, host, result) }
+    }
+
+    private func webFinished(_ viewId: String, _ request: WebOpenRequest, _ host: String, _ result: WebSolveResult) {
+        guard let v = views[viewId] else { return } // closed by the jar or its call ended: nothing to report
+        func done(_ ok: Bool, _ code: String?) {
+            var f: [String: Any] = ["v": 1, "t": "web.done", "id": viewId, "viewId": viewId, "ok": ok]
+            if let code { f["code"] = code }
+            emit(f)
+        }
+        switch result {
+        case .failed(let code):
+            views[viewId] = nil
+            _ = coordinator.event(code == "timeout" ? .timedOut : (code == "aborted" ? .closedByUser : .navigationFailed), forCall: v.callId)
+            done(false, code)
+        case .solved(let url, let cookies):
+            let kept = ExtCookieFilter.filter(cookies, forHost: host)
+            guard ExtCookieFilter.hasClearance(kept, forHost: host), let web else {
+                views[viewId] = nil
+                _ = coordinator.event(.navigationFailed, forCall: v.callId)
+                return done(false, "internal")
+            }
+            web.solved(WebSolved(callId: request.callId, sourceKey: request.sourceKey, url: url, cookies: kept)) { [weak self] in
+                guard let self, self.views[viewId] != nil else { return }
+                self.views[viewId] = nil
+                _ = self.coordinator.event(.loaded(hasClearance: true), forCall: v.callId)
+                done(true, nil)
             }
         }
     }
