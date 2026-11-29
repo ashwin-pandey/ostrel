@@ -160,10 +160,11 @@ public class DbCryptoPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let path = call.getString("path"), let url = DevicePlugin.resolve(path) else { return fail(call, "the path is not inside the storage root", "bad_request") }
         queue.async {
             Self.adoptLegacyLocation(into: url)
-            guard FileManager.default.fileExists(atPath: url.path) else { return call.resolve(["kind": "missing"]) }
+            guard FileManager.default.fileExists(atPath: url.path) else { jvmLog("[DbCrypto] inspect kind=missing"); return call.resolve(["kind": "missing"]) }
             // A plain file opens without a key; an encrypted one only with the stored key; anything else is unreadable.
-            if let db = Self.open(url, key: nil) { return call.resolve(Self.facts(db, kind: "plain")) }
-            if let key = try? DbKeychain.read(), let db = Self.open(url, key: key) { return call.resolve(Self.facts(db, kind: "encrypted")) }
+            if let db = Self.open(url, key: nil) { jvmLog("[DbCrypto] inspect kind=plain"); return call.resolve(Self.facts(db, kind: "plain")) }
+            if let key = try? DbKeychain.read(), let db = Self.open(url, key: key) { jvmLog("[DbCrypto] inspect kind=encrypted"); return call.resolve(Self.facts(db, kind: "encrypted")) }
+            jvmLog("[DbCrypto] inspect kind=unreadable")
             call.resolve(["kind": "unreadable"])
         }
     }
@@ -192,11 +193,17 @@ public class DbCryptoPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private static func open(_ url: URL, key: String?) -> OpaquePointer? {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { sqlite3_close(db); return nil }
+        func fail(_ what: String) -> OpaquePointer? {
+            // SQLite's own message carries no data; the code and text tell why a file did not open.
+            jvmLog("[DbCrypto] open \(what) keyed=\(key == nil ? "no" : "yes") code=\(sqlite3_extended_errcode(db)) message=\(String(cString: sqlite3_errmsg(db)))")
+            sqlite3_close(db)
+            return nil
+        }
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return fail("failed") }
         // The same statement the SQLite plugin uses to key a connection (the passphrase is hex, so it has no quote in it).
-        if let key, sqlite3_exec(db, "PRAGMA key = '\(key)'", nil, nil, nil) != SQLITE_OK { sqlite3_close(db); return nil }
+        if let key, sqlite3_exec(db, "PRAGMA key = '\(key)'", nil, nil, nil) != SQLITE_OK { return fail("key") }
         // Reading the schema is what fails on a file that is encrypted (or damaged) when the key is missing or wrong.
-        guard sqlite3_exec(db, "SELECT count(*) FROM sqlite_master", nil, nil, nil) == SQLITE_OK else { sqlite3_close(db); return nil }
+        guard sqlite3_exec(db, "SELECT count(*) FROM sqlite_master", nil, nil, nil) == SQLITE_OK else { return fail("read") }
         return db
     }
 
@@ -237,26 +244,63 @@ public class DbCryptoPlugin: CAPPlugin, CAPBridgedPlugin {
               let to = call.getString("to"), let target = DevicePlugin.resolve(to) else { return fail(call, "a path is not inside the storage root", "bad_request") }
         queue.async {
             let fm = FileManager.default
-            guard !fm.fileExists(atPath: target.path) else { return self.fail(call, "the copy already exists", "export_failed") }
             guard let key = try? DbKeychain.read() else { return self.fail(call, "there is no database key", "export_failed") }
+            // The source must exist: the open below carries CREATE, which would otherwise make an empty database.
+            guard fm.fileExists(atPath: source.path) else { return self.fail(call, "the plain database is missing", "export_failed") }
+            // What an earlier attempt that was killed left behind (the copy and its journal files) goes first: a copy is never resumed.
+            for suffix in ["", "-journal", "-wal", "-shm"] { try? fm.removeItem(atPath: target.path + suffix) }
             try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard let db = Self.open(source, key: nil) else { return self.fail(call, "the plain database does not open", "export_failed") }
+
+            var db: OpaquePointer?
             defer { sqlite3_close(db) }
-            let version = Self.text(db, "PRAGMA user_version") ?? "0"
-            let path = target.path.replacingOccurrences(of: "'", with: "''")
-            // `sqlcipher_export` copies the schema and every row, not the user_version: it is set on the copy by hand.
+            var version = 0
+            func outcome(_ rc: Int32, done: Bool = false) -> SqlOutcome {
+                rc == SQLITE_OK || (done && rc == SQLITE_DONE) ? SqlOutcome(code: 0, message: "") : SqlOutcome(code: sqlite3_extended_errcode(db), message: String(cString: sqlite3_errmsg(db)))
+            }
+            func exec(_ sql: String) -> SqlOutcome { outcome(sqlite3_exec(db, sql, nil, nil, nil)) }
+
             let steps = [
-                "ATTACH DATABASE '\(path)' AS encrypted KEY '\(key)'",
-                "SELECT sqlcipher_export('encrypted')",
-                "PRAGMA encrypted.user_version = \(Int(version) ?? 0)",
-                "DETACH DATABASE encrypted",
+                // Does this code run on SQLCipher? On the system's SQLite there is neither `ATTACH ... KEY` nor `sqlcipher_export`.
+                DbExportStep(name: "cipher_version") {
+                    var probe: OpaquePointer?
+                    defer { sqlite3_close(probe) }
+                    guard sqlite3_open(":memory:", &probe) == SQLITE_OK else { return SqlOutcome(code: -1, message: "cannot open a memory database") }
+                    let v = Self.text(probe, "PRAGMA cipher_version")
+                    jvmLog(DbExportRunner.cipherVersionLine(v))
+                    return v == nil || v!.isEmpty ? SqlOutcome(code: -1, message: "this is not SQLCipher") : SqlOutcome(code: 0, message: "")
+                },
+                DbExportStep(name: "open") {
+                    // CREATE is needed even though the file exists: an attached database is opened with the flags of the connection it
+                    // is attached to, and without CREATE `ATTACH` cannot make the new encrypted file ("unable to open database", code 14).
+                    // This was the failure of the first real run. The file is checked to exist before, so nothing is created here.
+                    let rc = sqlite3_open_v2(source.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil)
+                    if rc != SQLITE_OK { return outcome(rc) }
+                    let read = exec("SELECT count(*) FROM sqlite_master")
+                    if !read.ok { return read }
+                    version = Int(Self.text(db, "PRAGMA user_version") ?? "") ?? 0
+                    _ = exec("PRAGMA wal_checkpoint(TRUNCATE)") // fold the write-ahead log into the file; failing to is harmless
+                    return read
+                },
+                DbExportStep(name: "attach") {
+                    var stmt: OpaquePointer?
+                    defer { sqlite3_finalize(stmt) }
+                    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+                    let rc = sqlite3_prepare_v2(db, "ATTACH DATABASE ?1 AS encrypted KEY ?2", -1, &stmt, nil)
+                    if rc != SQLITE_OK { return outcome(rc) }
+                    sqlite3_bind_text(stmt, 1, target.path, -1, transient)
+                    sqlite3_bind_text(stmt, 2, key, -1, transient)
+                    return outcome(sqlite3_step(stmt), done: true)
+                },
+                // `sqlcipher_export` copies the schema and every row, not the user_version: that is set on the copy by hand.
+                DbExportStep(name: "export") { exec("SELECT sqlcipher_export('encrypted')") },
+                DbExportStep(name: "user_version") { exec("PRAGMA encrypted.user_version = \(version)") },
+                DbExportStep(name: "detach") { exec("DETACH DATABASE encrypted") },
             ]
-            for sql in steps where sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK {
-                try? fm.removeItem(at: target) // a half-written copy is never left behind
-                return self.fail(call, "the export failed", "export_failed")
+            if let failure = DbExportRunner.run(steps, log: { jvmLog($0); NSLog("%@", $0) }) {
+                for suffix in ["", "-journal", "-wal", "-shm"] { try? fm.removeItem(atPath: target.path + suffix) } // a half-written copy is never left behind
+                return self.fail(call, failure.text, "export_failed")
             }
             call.resolve()
         }
     }
 }
-

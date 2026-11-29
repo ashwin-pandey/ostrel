@@ -213,3 +213,59 @@ public final class JvmLogFile {
     }
 }
 
+
+// MARK: Encrypted export, step by step (database encryption, D9)
+
+/// What one SQLite call did: its (extended) result code (0 is success) and the message SQLite gave.
+public struct SqlOutcome: Equatable {
+    public let code: Int32
+    public let message: String
+    public init(code: Int32, message: String) { self.code = code; self.message = message }
+    public var ok: Bool { code == 0 }
+}
+
+public struct DbExportStep {
+    public let name: String
+    public let run: () -> SqlOutcome
+    public init(name: String, run: @escaping () -> SqlOutcome) { self.name = name; self.run = run }
+}
+
+/// The step that failed, with the SQLite code and message (scrubbed: SQLite messages carry no data, but a path or the key must
+/// never reach a log or a bug report).
+public struct DbExportFailure: Equatable, Error {
+    public let step: String
+    public let code: Int32
+    public let message: String
+    public init(step: String, code: Int32, message: String) {
+        self.step = step; self.code = code
+        self.message = String(LogScrub.scrub(message).prefix(160))
+    }
+    public var text: String { "the export failed at \(step) (code \(code)): \(message)" }
+}
+
+public enum DbExportRunner {
+    /// `cipher_version` proves the code runs on SQLCipher and not on the system's SQLite (which has neither `ATTACH ... KEY` nor
+    /// `sqlcipher_export`); then open the plain database, attach the encrypted copy with the key, export into it, give it the
+    /// plain database's `user_version`, and detach.
+    public static let stepNames = ["cipher_version", "open", "attach", "export", "user_version", "detach"]
+
+    /// Runs the steps in order and stops at the first failure. Every step leaves one line (never the SQL, which holds the key).
+    public static func run(_ steps: [DbExportStep], log: (String) -> Void) -> DbExportFailure? {
+        for step in steps {
+            let outcome = step.run()
+            if outcome.ok {
+                log("[DbCrypto] export step=\(step.name) ok")
+                continue
+            }
+            let failure = DbExportFailure(step: step.name, code: outcome.code, message: outcome.message)
+            log("[DbCrypto] export step=\(step.name) failed code=\(failure.code) message=\(failure.message)")
+            return failure
+        }
+        return nil
+    }
+
+    public static func cipherVersionLine(_ version: String?) -> String {
+        guard let version, !version.isEmpty else { return "[DbCrypto] cipher_version=none (this is not SQLCipher)" }
+        return "[DbCrypto] cipher_version=\(LogScrub.scrub(version))"
+    }
+}
