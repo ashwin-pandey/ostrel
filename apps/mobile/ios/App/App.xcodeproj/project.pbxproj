@@ -23,6 +23,7 @@
 		B2C3D4E5F60718293A4B0431 /* FixtureOverride.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0411 /* FixtureOverride.swift */; };
 		B2C3D4E5F60718293A4B0432 /* NetClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0412 /* NetClient.swift */; };
 		B2C3D4E5F60718293A4B0433 /* RequestPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0413 /* RequestPolicy.swift */; };
+		B2C3D4E5F60718293A4B0451 /* StorageError.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0450 /* StorageError.swift */; };
 		B2C3D4E5F60718293A4B0434 /* SystemResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0414 /* SystemResolver.swift */; };
 		B2C3D4E5F60718293A4B0435 /* URLSessionTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0415 /* URLSessionTransport.swift */; };
 		B2C3D4E5F60718293A4B0402 /* NetPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0401 /* NetPlugin.swift */; };
@@ -54,6 +55,7 @@
 		B2C3D4E5F60718293A4B0411 /* FixtureOverride.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FixtureOverride.swift; path = ../NetCore/Sources/NetCore/FixtureOverride.swift; sourceTree = SOURCE_ROOT; };
 		B2C3D4E5F60718293A4B0412 /* NetClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NetClient.swift; path = ../NetCore/Sources/NetCore/NetClient.swift; sourceTree = SOURCE_ROOT; };
 		B2C3D4E5F60718293A4B0413 /* RequestPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RequestPolicy.swift; path = ../NetCore/Sources/NetCore/RequestPolicy.swift; sourceTree = SOURCE_ROOT; };
+		B2C3D4E5F60718293A4B0450 /* StorageError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StorageError.swift; path = ../NetCore/Sources/NetCore/StorageError.swift; sourceTree = SOURCE_ROOT; };
 		B2C3D4E5F60718293A4B0414 /* SystemResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SystemResolver.swift; path = ../NetCore/Sources/NetCore/SystemResolver.swift; sourceTree = SOURCE_ROOT; };
 		B2C3D4E5F60718293A4B0415 /* URLSessionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = URLSessionTransport.swift; path = ../NetCore/Sources/NetCore/URLSessionTransport.swift; sourceTree = SOURCE_ROOT; };
 		B2C3D4E5F60718293A4B0401 /* NetPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetPlugin.swift; sourceTree = "<group>"; };
@@ -130,6 +132,7 @@
 				B2C3D4E5F60718293A4B0411 /* FixtureOverride.swift */,
 				B2C3D4E5F60718293A4B0412 /* NetClient.swift */,
 				B2C3D4E5F60718293A4B0413 /* RequestPolicy.swift */,
+				B2C3D4E5F60718293A4B0450 /* StorageError.swift */,
 				B2C3D4E5F60718293A4B0414 /* SystemResolver.swift */,
 				B2C3D4E5F60718293A4B0415 /* URLSessionTransport.swift */,
 			);
@@ -243,6 +246,7 @@
 				B2C3D4E5F60718293A4B0431 /* FixtureOverride.swift in Sources */,
 				B2C3D4E5F60718293A4B0432 /* NetClient.swift in Sources */,
 				B2C3D4E5F60718293A4B0433 /* RequestPolicy.swift in Sources */,
+				B2C3D4E5F60718293A4B0451 /* StorageError.swift in Sources */,
 				B2C3D4E5F60718293A4B0434 /* SystemResolver.swift in Sources */,
 				B2C3D4E5F60718293A4B0435 /* URLSessionTransport.swift in Sources */,
 				B2C3D4E5F60718293A4B0402 /* NetPlugin.swift in Sources */,
