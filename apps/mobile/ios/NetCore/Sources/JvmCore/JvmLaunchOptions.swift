@@ -22,6 +22,11 @@ public struct JvmLaunchOptions: Equatable {
         self.maxHeapMB = min(max(maxHeapMB, Self.minHeapMB), Self.maxHeapMB)
     }
 
+    /// The heap limit from the stored setting (nil when never set), clamped to the allowed range.
+    public static func resolveHeap(stored: Int?) -> Int {
+        min(max(stored ?? defaultHeapMB, minHeapMB), maxHeapMB)
+    }
+
     /// Nil when a path is not absolute or contains a character that could add a class path entry or a second option
     /// (whitespace, control characters, the class path separator).
     public static func validated(resourcePath: String, runtimeLibPath: String, tmpDir: String, homeDir: String, maxHeapMB: Int) -> JvmLaunchOptions? {
