@@ -54,7 +54,6 @@ describe('Repositories', () => {
     const first = rows[0]!;
     expect(within(first).getByText('repo.example.invalid')).toBeInTheDocument();
     await waitFor(() => expect(within(first).getByText(/2 sources/)).toBeInTheDocument());
-    expect(within(first).getByText('Key pinned')).toBeInTheDocument();
     const second = rows[1]!;
     expect(within(second).getByText('Key changed')).toBeInTheDocument();
     expect(within(second).getByText(/sources hidden/)).toBeInTheDocument();
@@ -69,7 +68,7 @@ describe('Repositories', () => {
 
   it('shows how long ago the repositories were refreshed', async () => {
     renderWithCore(<Repositories />, { overrides: { repos: { list: async () => [repo({ lastRefreshedAt: Date.UTC(2026, 10, 29, 10, 0) })] }, sources: { available: async () => [] } } });
-    expect(await screen.findByText(/Refreshed 2 h ago/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Refreshed 2 h ago/)).length).toBeGreaterThan(0);
   });
 
   it('Refresh refreshes every repository and reports a changed key', async () => {

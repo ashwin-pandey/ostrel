@@ -2,6 +2,7 @@ import { Loading } from '../../components/Loading';
 import { Check, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { LanguageFilter } from './LanguageFilter';
+import { useAutoDismiss } from '../../lib/auto-dismiss';
 import { usePlatform } from '../../platform/Platform';
 import { defaultLanguages, matchesLanguages, readRepoLanguages, writeRepoLanguages } from '../../lib/language-filter';
 import type { AvailablePackage } from '@ostrel/core';
@@ -40,6 +41,7 @@ export function RepoSources() {
   const hideNsfw = useHideNsfw();
   const removeRepo = useRemoveRepo();
   const refresh = useRefreshRepos();
+  useAutoDismiss(refresh.isSuccess, refresh.reset); // "Catalog refreshed." does not stay on screen
 
   const [query, setQuery] = useState('');
   const platform = usePlatform();
@@ -130,6 +132,7 @@ export function RepoSources() {
       />
       {refresh.isPending ? (
         <div className="note note--info" role="status">
+          <Loader size={20} decorative />
           <span>Refreshing…</span>
         </div>
       ) : refresh.isSuccess ? (
@@ -137,7 +140,7 @@ export function RepoSources() {
           <span>Catalog refreshed.</span>
         </div>
       ) : null}
-      {refresh.isError ? <InlineError message={describeError(refresh.error)} /> : null}
+      {refresh.isError ? <InlineError message={describeError(refresh.error)} onDismiss={refresh.reset} /> : null}
       <SearchField label="Search sources" value={query} onChange={setQuery} />
       <div className="chips chips--filters">
         <LanguageFilter counts={counts} selected={languages} onChange={chooseLanguages} />
