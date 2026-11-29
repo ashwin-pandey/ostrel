@@ -6,7 +6,9 @@ import { createFakeDb } from '@ostrel/core/testing';
 /** A runner double that answers like a healthy sandbox: bombs and loops are stopped with the typed errors. */
 function healthyRunner(): Runner {
   return {
-    call: async (req) => {
+    call: async (request) => {
+      if (request.kind === 'jvm') throw new Error('jvm calls are not served here');
+      const req = request;
       if (req.code.includes('while (true)')) throw new SandboxTimeout();
       if (/push\(|repeat\(|new Array|ArrayBuffer|s \+ s/.test(req.code)) throw new SandboxMemory();
       if (req.code.includes('key: "a"')) return { items: [{ key: 'a', title: 'A' }], hasNext: false };

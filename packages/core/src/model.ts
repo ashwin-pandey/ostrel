@@ -1,4 +1,4 @@
-import type { ContentType, ContentWarning, Permission } from '@ostrel/shared';
+import type { ContentType, ContentWarning, Permission, RepoKind, SourceBackend } from '@ostrel/shared';
 
 export type Repo = {
   id: number;
@@ -14,6 +14,8 @@ export type Repo = {
   keyChanged: boolean;
   /** The key the repository's URL serves now, when it differs from `signingKey`; otherwise null. */
   servedSigningKey: string | null;
+  /** Absent means a signed catalog. */
+  kind?: RepoKind;
 };
 
 export type SourcePkg = {
@@ -32,4 +34,6 @@ export type SourcePkg = {
   trustedAt: number | null;
   enabled: boolean;
   errorCount24h: number;
+  /** Absent means `js`. */
+  backend?: SourceBackend;
 };

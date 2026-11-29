@@ -1,4 +1,4 @@
-// The five ports through which core touches the outside world. Core imports nothing platform-specific.
+// The ports through which core touches the outside world: five required, plus the optional JvmPort (decision D8). Core imports nothing platform-specific.
 // Definitions follow docs/superpowers/plans/2026-11-28-review-amendments-v2.md (sections D, E, K).
 
 // ---- database -------------------------------------------------------------------------------------------------
@@ -83,12 +83,70 @@ export interface HttpPort {
   request(req: HttpRequest, opts?: { signal?: AbortSignal }): Promise<HttpResponse>;
 }
 
+// ---- jvm (optional, decision D8) ------------------------------------------------------------------------------
+
+export type JvmStatus = {
+  state: 'unavailable' | 'stopped' | 'starting' | 'running' | 'error';
+  /** Heap limit the VM was started with, when running. */
+  heapLimitMb?: number;
+  /** Plain-language reason for `unavailable` or `error`. No addresses, no ports, no tokens. */
+  detail?: string;
+};
+
+/** What the host read from an installed APK. The signer certificate is taken from the APK, never from the repository. */
+export type JvmInstalled = {
+  pkg: string;
+  versionCode: number;
+  libVersion: number;
+  signerSha256: string;
+  androidPermissions?: string[];
+  sources: { key: string; name: string; lang: string; homeUrl?: string }[];
+};
+
+export type JvmCall = {
+  pkg: string;
+  /** The extension's own source id when the package holds several sources. */
+  sourceKey?: string;
+  method: string;
+  args: unknown[];
+  /** The adapter stops the work inside the JVM when this elapses (a stuck JVM thread cannot be killed like a worker). */
+  budgetMs?: number;
+};
+
+/** A request the JVM wants made. Core answers it through the gateway; the JVM never opens its own connection. */
+export type JvmNetRequest = { sourceKey?: string; pkg: string; method: string; url: string; headers: Record<string, string>; body?: Uint8Array };
+export type JvmNetResponse = { status: number; headers: Record<string, string[]>; body?: Uint8Array; /** App-relative path holding the body (large bodies, images). */ bodyPath?: string };
+export type JvmNetHandler = (req: JvmNetRequest, opts: { signal: AbortSignal }) => Promise<JvmNetResponse>;
+
+/** Events from the extension WebView bridge (anti-bot pages). The shape grows with the WebView work (J7). */
+export type JvmWebViewEvent = { kind: string; data?: unknown };
+
+/**
+ * The on-device JVM that runs Android extensions. The channel to it (address, port, token) is private to the adapter:
+ * nothing here takes a URL, so core's private-address rule is untouched. Adapters: Swift plugin (iOS), later Kotlin.
+ */
+export interface JvmPort {
+  status(): Promise<JvmStatus>;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  /** Reads and installs an APK that is already in app storage (`path` is app-relative). Does not decide trust. */
+  installApk(req: { path: string; sha256: string }): Promise<JvmInstalled>;
+  uninstallApk(pkg: string): Promise<void>;
+  call(req: JvmCall, opts?: { signal?: AbortSignal }): Promise<unknown>;
+  /** Core installs the handler that answers the JVM's network requests; `null` removes it. */
+  setNetworkHandler(handler: JvmNetHandler | null): void;
+  /** Returns a function that removes the listener. */
+  onWebViewEvent(listener: (event: JvmWebViewEvent) => void): () => void;
+}
+
 export type Ports = {
   http: HttpPort;
   db: DbPort;
   files: FilePort;
   secrets: SecretPort;
   clock: ClockPort;
+  /** Present only on platforms that can run Android extensions. */
+  jvm?: JvmPort;
 };
 
 // ---- errors adapters must throw -------------------------------------------------------------------------------

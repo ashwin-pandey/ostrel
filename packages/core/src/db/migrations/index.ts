@@ -9,6 +9,7 @@ import { imageCache } from './0012_image_cache';
 import { downloads } from './0020_downloads';
 import { updates } from './0021_updates';
 import { downloadPagesKey } from './0022_download_pages_key';
+import { jvmSources } from './0030_jvm_sources';
 
 /** All migrations in ascending id order. */
-export const MIGRATIONS: readonly Migration[] = [init, repoKeyAndContentType, repoServedKey, sourceState, library, categoriesAndHistory, imageCache, downloads, updates, downloadPagesKey];
+export const MIGRATIONS: readonly Migration[] = [init, repoKeyAndContentType, repoServedKey, sourceState, library, categoriesAndHistory, imageCache, downloads, updates, downloadPagesKey, jvmSources];

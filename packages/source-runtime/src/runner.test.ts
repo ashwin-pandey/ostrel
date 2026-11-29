@@ -225,3 +225,20 @@ describe('createRunner', () => {
     await expect(runner.call({ code: src('async getPopular() { return 1; }'), method: 'getPopular', args: [1], host: {} })).rejects.toBeInstanceOf(SandboxError);
   });
 });
+
+describe('createRunner and the jvm call kind (ITT-98 J1.2)', () => {
+  it('rejects a jvm call with a SandboxError and starts no worker: this runner only runs JavaScript', async () => {
+    const { runner, spawned } = makeRunner();
+    await expect(runner.call({ kind: 'jvm', pkg: 'com.example.ext', method: 'getPopular', args: [1] })).rejects.toThrow(SandboxError);
+    expect(spawned()).toBe(0);
+    runner.dispose();
+  });
+
+  it('a call without a kind is still a JavaScript call', async () => {
+    const { host } = createFakeHost();
+    const { runner } = makeRunner();
+    await expect(runner.call({ code: src('async getPopular() { return 1; }'), method: 'getPopular', args: [], host })).resolves.toBe(1);
+    await expect(runner.call({ kind: 'js', code: src('async getPopular() { return 2; }'), method: 'getPopular', args: [], host })).resolves.toBe(2);
+    runner.dispose();
+  });
+});
