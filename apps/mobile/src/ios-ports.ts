@@ -3,6 +3,7 @@ import { createIosDb } from './adapters/db';
 import { createIosFiles } from './adapters/files';
 import { createIosHttp } from './adapters/http';
 import { createIosJvm } from './adapters/jvm';
+import { createSystem } from './adapters/system';
 import { createIosSecrets } from './adapters/secrets';
 
 const realClock: ClockPort = {
@@ -30,6 +31,6 @@ export async function openIosPorts(opts: { http?: HttpPort; jvm?: JvmPort } = {}
     http: opts.http ?? createIosHttp(),
     // Android extensions (decision D8). Always present: a build without the runtime reports `unavailable` from `status()`,
     // which core turns into a plain message, instead of pretending that the platform has no such port.
-    jvm: opts.jvm ?? createIosJvm(),
+    jvm: opts.jvm ?? createIosJvm(undefined, { keepAwake: createSystem().keepAwake }),
   };
 }
