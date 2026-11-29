@@ -193,6 +193,19 @@ describe('ImageLoader.load', () => {
     expect(fetches()).toBe(0);
   });
 
+  it('a source of a key-changed repository fetches nothing, like invoke; images already cached are still served', async () => {
+    const { loader, req, db, fetches } = await setup();
+    await loader.load(req(1));
+    await db.exec('UPDATE repo SET key_changed = 1');
+    const before = fetches();
+    await expect(loader.load(req(2))).rejects.toMatchObject({ name: 'RepoKeyChangedError' });
+    expect(fetches()).toBe(before);
+    await expect(loader.load(req(1))).resolves.toMatchObject({ size: 100 }); // cached: no network involved
+    expect(fetches()).toBe(before);
+    await db.exec('UPDATE repo SET key_changed = 0');
+    await expect(loader.load(req(2))).resolves.toMatchObject({ size: 100 });
+  });
+
   it('a cache row whose file is gone is fetched again instead of served', async () => {
     const { loader, req, ports, fetches } = await setup();
     const img = await loader.load(req(1));
