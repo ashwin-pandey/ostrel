@@ -230,8 +230,6 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         receiveLoop(socket: socket, handler: handler)
     }
 
-    private var readyNotified = false
-
     private func receiveLoop(socket: URLSessionWebSocketTask, handler: HostFrameHandler) {
         socket.receive { [weak self] result in
             guard let self else { return }
