@@ -1,12 +1,13 @@
 import type { Platform } from '@ostrel/ui';
 import { createFileUrl } from './adapters/files';
+import { createStableConnectivity } from './connectivity';
 import { createShare } from './adapters/share';
 import { createInstallStatus } from './adapters/signing';
 import { createSystem } from './adapters/system';
 
 declare const __APP_VERSION__: string;
 
-/** The browser's own connectivity signal; swapped for @capacitor/network when that plugin lands (T2.12). */
+/** The browser's own connectivity signal (raw: see createStableConnectivity). */
 function browserConnectivity(): Platform['connectivity'] {
   return {
     online: () => navigator.onLine,
@@ -42,7 +43,8 @@ export function createIosPlatform(opts: { rootUri: string; convert?: (uri: strin
     fileUrl: (path) => toUrl(path).url,
     releaseFileUrl: () => undefined,
     keepAwake: system.keepAwake,
-    connectivity: browserConnectivity(),
+    // Steadied: the web view fires online/offline in bursts on a device, and a screen retrying on each event loops.
+    connectivity: createStableConnectivity(browserConnectivity()),
     openUrl: system.openUrl,
   };
 }

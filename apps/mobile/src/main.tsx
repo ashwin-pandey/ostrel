@@ -5,7 +5,9 @@ import { App } from './app';
 import { BootstrapGate } from './BootstrapGate';
 import { createBootstrap } from './bootstrap';
 import { openIosPorts } from './ios-ports';
-import { resolveRootUri } from './adapters/files';
+import { Device } from './adapters/device';
+import { createIosFiles, resolveRootUri } from './adapters/files';
+import { CONNECTIVITY_LOG_ARGUMENT, CONNECTIVITY_LOG_PATH, startConnectivityLog } from './devtools/connectivity-log';
 import { createIosPlatform } from './platform';
 import { createWorkerFactory } from './worker/worker-factory';
 import { createRunner } from '@ostrel/source-runtime';
@@ -40,6 +42,19 @@ function start(root: HTMLElement, platform: ReturnType<typeof createIosPlatform>
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void app.runner()?.resume();
   });
+  // Debug builds launched with -ostrel-debug-connectivity record the web view's online/offline events to a file.
+  void Device.launchArgs().then(({ args }) => {
+    if (!args.includes(CONNECTIVITY_LOG_ARGUMENT)) return;
+    const files = createIosFiles();
+    startConnectivityLog({
+      win: window,
+      doc: document,
+      onLine: () => navigator.onLine,
+      write: async (text) => {
+        await files.write(CONNECTIVITY_LOG_PATH, new TextEncoder().encode(text));
+      },
+    });
+  }, () => undefined);
   createRoot(root).render(
     <PlatformProvider platform={platform}>
       <BootstrapGate start={app.bootstrap} appVersion={platform.appVersion} osVersion={osVersion()}>
