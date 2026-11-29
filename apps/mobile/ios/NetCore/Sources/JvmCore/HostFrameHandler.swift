@@ -112,7 +112,9 @@ public final class HostFrameHandler {
     public static func hostDeadlineMs(forJarTimeoutMs jar: Int) -> Int { jar + 5_000 }
 
     public func start() {
-        emit(["v": 1, "t": "hello", "id": "hello", "host": "ostrel-ios", "caps": ["net"]])
+        // `userAgent` is the host-owned constant: the jar's HTTP client sends it by default, and the extension WebView sends
+        // the same string, because a clearance cookie is bound to it. A jar that does not know the field ignores it.
+        emit(["v": 1, "t": "hello", "id": "hello", "host": "ostrel-ios", "caps": ["net"], "userAgent": ExtWebPolicy.hostUserAgent])
     }
 
     @discardableResult
@@ -147,6 +149,14 @@ public final class HostFrameHandler {
             completion(.failure(RpcError(code: "bad_request", message: "bad pkg, file name or hash"))); return nil
         }
         return sendRequest("apk.load", ["pkg": pkg, "file": file, "sha256": sha256], completion)
+    }
+
+    /// Asks the jar to verify an APK in the shared folder and report its facts (package, versions, verified signer,
+    /// permissions) without loading it. The jar leaves `sources` empty on purpose; core takes them from the index.
+    @discardableResult
+    public func inspectApk(file: String, completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
+        guard FrameEnvelope.isSafeFileName(file) else { completion(.failure(RpcError(code: "bad_request", message: "bad file name"))); return nil }
+        return sendRequest("apk.inspect", ["file": file], completion)
     }
 
     @discardableResult
