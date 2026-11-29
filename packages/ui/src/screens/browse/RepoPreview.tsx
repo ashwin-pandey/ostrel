@@ -13,7 +13,14 @@ export type RepoPreviewProps = { preview: Preview; adding: boolean; error?: stri
  */
 export function RepoPreview({ preview, adding, error, onAdd, onBack }: RepoPreviewProps) {
   const [understood, setUnderstood] = useState(false);
+  const [understoodUnsandboxed, setUnderstoodUnsandboxed] = useState(false);
   const checkId = useId();
+  const secondCheckId = useId();
+  const apk = preview.kind === 'apk';
+  // An Android repository is never added without the second notice: if core did not supply its text, there is nothing to consent to.
+  const secondNotice = apk ? (preview.unsandboxedNoticeText ?? null) : null;
+  const missingSecondNotice = apk && !secondNotice;
+  const canAdd = understood && !adding && (!apk || (understoodUnsandboxed && !missingSecondNotice));
   const { mixed, nsfw } = preview.warningCounts;
   return (
     <main className="screen">
@@ -26,10 +33,22 @@ export function RepoPreview({ preview, adding, error, onAdd, onBack }: RepoPrevi
           {mixed > 0 ? <Chip tone="sun">{`${mixed} mixed`}</Chip> : null}
           {nsfw > 0 ? <Chip tone="rust">{`${nsfw} NSFW`}</Chip> : null}
         </div>
-        <div className="s">Signing key fingerprint (will be pinned)</div>
-        <div className="mono" aria-label="Signing key fingerprint">
-          {groupHex(preview.signingKey)}
-        </div>
+        {apk ? (
+          <>
+            <div className="s">Index key fingerprint</div>
+            <div className="mono" aria-label="Index key fingerprint">
+              {preview.signingKey ? groupHex(preview.signingKey) : 'This index has no key'}
+            </div>
+            <p className="help">Each extension is checked against its own signer certificate when you install it.</p>
+          </>
+        ) : (
+          <>
+            <div className="s">Signing key fingerprint (will be pinned)</div>
+            <div className="mono" aria-label="Signing key fingerprint">
+              {groupHex(preview.signingKey)}
+            </div>
+          </>
+        )}
       </div>
 
       {preview.redirected ? (
@@ -51,13 +70,32 @@ export function RepoPreview({ preview, adding, error, onAdd, onBack }: RepoPrevi
         <span>I understand</span>
       </label>
 
+      {apk ? (
+        secondNotice ? (
+          <>
+            <div className="note note--warn">
+              <TriangleAlert size={18} strokeWidth={1.5} aria-hidden="true" />
+              <p>{secondNotice}</p>
+            </div>
+            <label className="check" htmlFor={secondCheckId}>
+              <input id={secondCheckId} type="checkbox" checked={understoodUnsandboxed} onChange={(e) => setUnderstoodUnsandboxed(e.target.checked)} />
+              <span>I understand this code is not sandboxed</span>
+            </label>
+          </>
+        ) : (
+          <div className="note note--err" role="alert">
+            <span>The repository did not provide the second notice, so it cannot be added.</span>
+          </div>
+        )
+      ) : null}
+
       {error ? (
         <div className="note note--err" role="alert">
           <span>{error}</span>
         </div>
       ) : null}
       <div className="pad">
-        <button type="button" className="btn btn--primary btn--block" disabled={!understood || adding} onClick={onAdd}>
+        <button type="button" className="btn btn--primary btn--block" disabled={!canAdd} onClick={onAdd}>
           {adding ? 'Adding…' : 'Add repository'}
         </button>
       </div>

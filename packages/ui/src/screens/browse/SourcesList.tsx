@@ -69,6 +69,7 @@ export function SourcesList() {
                 <>
                   <ContentWarningChip warning={source.contentWarning} />
                   <ContentTypeChip type={source.contentType} />
+                  {source.backend === 'jvm' ? <Chip tone="brand">Android extension</Chip> : null}
                   {blocked ? <Chip tone="rust">Key changed</Chip> : null}
                   {source.enabled ? null : <Chip tone="ink">Disabled</Chip>}
                   {update ? <Chip tone="grid">{`v${update.from} → v${update.to}`}</Chip> : null}
