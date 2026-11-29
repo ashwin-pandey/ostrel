@@ -3,7 +3,7 @@ import type { HttpResponse, HttpUrl, Ports } from '../ports';
 import type { CallBudget } from './budget';
 import { createCookieJar } from './cookie-jar';
 import { GatewayError } from './errors';
-import { DEFAULT_REQUEST_TIMEOUT_MS, DENIED_REQUEST_HEADER_PREFIXES, DENIED_REQUEST_HEADERS, MAX_GATEWAY_REDIRECTS, MAX_REQUEST_TIMEOUT_MS, RATE } from './limits';
+import { CROSS_HOST_REDIRECT_HEADERS, DEFAULT_REQUEST_TIMEOUT_MS, DENIED_REQUEST_HEADER_PREFIXES, DENIED_REQUEST_HEADERS, MAX_GATEWAY_REDIRECTS, MAX_REQUEST_TIMEOUT_MS, RATE } from './limits';
 import { hostMatches, parseStrictUrl, resolveUrl } from './url';
 
 export { GatewayError };
@@ -138,7 +138,10 @@ export function createGateway(ports: Ports, options: GatewayOptions = {}): Gatew
           method = method === 'HEAD' ? 'HEAD' : 'GET';
           body = undefined;
         }
-        if (next.host !== url.host) delete headers['authorization']; // the jar rebuilds Cookie per host
+        if (next.host !== url.host) {
+          // A header the source set for one host must not follow a redirect to another (S1-13); the jar rebuilds Cookie per host.
+          for (const name of Object.keys(headers)) if (!CROSS_HOST_REDIRECT_HEADERS.includes(name)) delete headers[name];
+        }
         url = next;
       }
     },
