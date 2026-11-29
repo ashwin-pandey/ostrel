@@ -145,7 +145,7 @@ describe('contract: nothing for this channel takes a url, port or token', () => 
 
   it('the JvmPort surface has no method that accepts a connection target', () => {
     const jvm = createIosJvm(plugin().p);
-    expect(Object.keys(jvm).sort()).toEqual(['call', 'inspectApk', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
+    expect(Object.keys(jvm).sort()).toEqual(['call', 'fetchImage', 'inspectApk', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
   });
 });
 
@@ -354,7 +354,7 @@ describe('install and uninstall through the jar (J5 side)', () => {
 
   it('refuses a request without a pkg before anything is sent', async () => {
     const { p, calls } = plugin();
-    await expect(createIosJvm(p).installApk({ path: 'a.apk', sha256: 'cd'.repeat(32) })).rejects.toThrow(/pkg/i);
+    await expect(createIosJvm(p).installApk({ path: 'a.apk', sha256: 'cd'.repeat(32) } as never)).rejects.toThrow(/pkg/i);
     expect(calls).toHaveLength(0);
   });
 

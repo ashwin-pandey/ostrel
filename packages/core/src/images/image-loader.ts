@@ -4,7 +4,8 @@ import type { ImageRequest, ImageService, LoadedImage, SourceService } from '../
 import type { SourcePkgRow } from '../db/schema';
 import { createCallBudget, unlimitedBudget } from '../net/budget';
 import { createGateway, type Gateway } from '../net/gateway';
-import type { DbTx, Ports } from '../ports';
+import type { DbTx, JvmPort, Ports } from '../ports';
+import type { JvmBridge } from '../sources/jvm-bridge';
 import { RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError } from '../sources/errors';
 import { toSourcePkg } from '../sources/rows';
 import { ImageError } from './errors';
@@ -20,6 +21,9 @@ export type ImageLoaderOptions = {
   gateway?: Gateway;
   /** Prefetches running at once (default 2). */
   prefetchConcurrency?: number;
+  /** Android extensions: images of `jvm` sources are fetched through the extension, so its interceptors run. */
+  jvm?: JvmPort;
+  jvmBridge?: JvmBridge;
 };
 
 const DIR = 'cache/images';
@@ -31,7 +35,7 @@ const MAX_QUEUED_PREFETCH = 200;
 const IMAGE_RATE = { requests: 8, perMs: 1000 } as const;
 
 type Entry = { promise: Promise<LoadedImage>; controller: AbortController; waiters: number };
-type SourceRow = SourcePkgRow & { home_url: string | null; key_changed: number };
+type SourceRow = SourcePkgRow & { home_url: string | null; key_changed: number; source_key: string };
 
 const abortError = () => Object.assign(new Error('the image load was aborted'), { name: 'AbortError' });
 
@@ -59,6 +63,8 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
 
   const inflight = new Map<string, Entry>();
   const noImageUrlMethod = new Set<string>();
+  /** Packages (by id and version) whose runtime answered `unsupported` to `fetchImage`: the gateway is used for them. */
+  const noFetchImage = new Set<string>();
   let visibleActive = 0;
   let tmpCounter = 0;
   let swept: Promise<void> | undefined;
@@ -77,7 +83,7 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
   }
 
   async function sourceRow(sourceId: number): Promise<SourceRow> {
-    const [row] = await db.query<SourceRow>('SELECT p.*, s.home_url AS home_url, COALESCE(r.key_changed, 0) AS key_changed FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id LEFT JOIN repo r ON r.id = p.repo_id WHERE s.id = ?', [sourceId]);
+    const [row] = await db.query<SourceRow>('SELECT p.*, s.key AS source_key, s.home_url AS home_url, COALESCE(r.key_changed, 0) AS key_changed FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id LEFT JOIN repo r ON r.id = p.repo_id WHERE s.id = ?', [sourceId]);
     if (!row) throw new SourceNotFoundError(sourceId);
     if (row.enabled !== 1 || row.trusted_at === null) throw new SourceDisabledError();
     if (row.key_changed === 1) throw new RepoKeyChangedError(); // same rule as invoke (security review S1-06)
@@ -122,18 +128,46 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
   async function fetchValidated(req: ImageRequest, tmp: string, signal: AbortSignal | undefined, budget: () => ReturnType<typeof createCallBudget>): Promise<{ size: number; mime: LoadedImage['mime'] }> {
     const row = await sourceRow(req.sourceId);
     const pkg = toSourcePkg(row);
-    const imageUrl = await resolveImageUrl(req, row);
+    const isJvm = row.backend === 'jvm';
+    // An Android extension resolves two-step images itself, inside fetchImage; JS sources go through getImageUrl.
+    const imageUrl = isJvm ? (req.imageUrl ?? req.url) : await resolveImageUrl(req, row);
     const headers: Record<string, string> = { ...(req.headers ?? {}) };
     if (row.home_url && !Object.keys(headers).some((h) => h.toLowerCase() === 'referer')) headers['referer'] = row.home_url;
 
     try {
-      const res = await gateway.request(
-        req.sourceId,
-        { url: imageUrl, headers, saveTo: tmp },
-        { domains: pkg.domains, permissions: pkg.permissions.includes('net') ? pkg.permissions : [...pkg.permissions, 'net'], budget: budget(), ...(signal ? { signal } : {}) },
-      );
+      const memo = `${row.id}:${row.version}`;
+      let viaJvm = false;
+      if (isJvm && options.jvm && !noFetchImage.has(memo)) {
+        const callId = globalThis.crypto.randomUUID();
+        const callBudget = budget();
+        const unregister = options.jvmBridge?.register(callId, { sourceId: req.sourceId, budget: callBudget, signal: signal ?? new AbortController().signal, gateway });
+        try {
+          const out = await options.jvm.fetchImage({ pkg: row.pkg_id, sourceKey: row.source_key, callId, url: imageUrl, headers }, signal ? { signal } : undefined);
+          if (signal?.aborted) {
+            await files.remove(out.path).catch(() => undefined);
+            throw abortError();
+          }
+          await files.replace(out.path, tmp); // the file was written by the extension: it is checked below like any download
+          viaJvm = true;
+        } catch (e) {
+          if ((e as { code?: unknown } | null)?.code !== 'unsupported') throw e;
+          noFetchImage.add(memo);
+        } finally {
+          unregister?.();
+        }
+      }
+      if (!viaJvm) {
+        const res = await gateway.request(
+          req.sourceId,
+          { url: imageUrl, headers, saveTo: tmp },
+          isJvm
+            ? { domains: [], permissions: [], policy: 'public', ...(options.jvmBridge ? { onContact: options.jvmBridge.contact(req.sourceId) } : {}), budget: budget(), ...(signal ? { signal } : {}) }
+            : { domains: pkg.domains, permissions: pkg.permissions.includes('net') ? pkg.permissions : [...pkg.permissions, 'net'], budget: budget(), ...(signal ? { signal } : {}) },
+        );
+        if (signal?.aborted) throw abortError();
+        if (res.status !== 200) throw new ImageError('BAD_STATUS', `the server answered ${res.status}`, res.status);
+      }
       if (signal?.aborted) throw abortError();
-      if (res.status !== 200) throw new ImageError('BAD_STATUS', `the server answered ${res.status}`, res.status);
       const stat = await files.stat(tmp);
       if (!stat || stat.size === 0) throw new ImageError('NOT_AN_IMAGE', 'the server sent no data');
       if (stat.size > maxImageBytes) throw new ImageError('TOO_LARGE', `the image is ${stat.size} bytes, over the ${maxImageBytes} byte limit`);

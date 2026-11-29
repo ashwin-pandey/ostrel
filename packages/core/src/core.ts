@@ -25,6 +25,7 @@ import { createGateway } from './net/gateway';
 import { createInvoker } from './sources/invoker';
 import { createJvmBridge } from './sources/jvm-bridge';
 import { createJvmRunner } from './sources/jvm-runner';
+import { createSourcePreferences } from './sources/preferences';
 import { createUpdateChecker } from './sources/update-checker';
 
 export type { Core } from './core-api';
@@ -54,11 +55,12 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   const jvmBridge = ports.jvm ? createJvmBridge(ports, { gateway }) : undefined;
   jvmBridge?.attach();
   const invoker = createInvoker(ports, { calls, gateway, ...(ports.jvm && jvmBridge ? { jvmRunner: createJvmRunner(ports.jvm), jvmBridge } : {}), ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
-  const images = createImageLoader(ports, { ...(options.runner ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
+  const images = createImageLoader(ports, { ...(ports.jvm && jvmBridge ? { jvm: ports.jvm, jvmBridge } : {}), ...(options.runner || ports.jvm ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
   const sources = {
     ...createSourceInstaller(ports, { ...options, onDeactivate: (id) => calls.abort(id) }),
     ...createUpdateChecker(ports, repos),
     ...invoker,
+    ...createSourcePreferences(ports, { invoke: invoker.invoke }),
   };
   const library = createLibraryService(ports, { settings, images });
   const tracked = trackRefreshes(createMangaService(ports, { sources: invoker }));

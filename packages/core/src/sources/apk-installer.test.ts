@@ -55,6 +55,8 @@ describe('APK installer: plan and install (ITT-98 J5.2)', () => {
     expect(await ports.files.list(`sources/${APK_SIGNER}/com.example.one/1`)).toEqual(['package.apk']);
     expect(await ports.files.list('staging')).toEqual([]);
     expect([...jvm.installed.keys()]).toEqual(['com.example.one']);
+    // the jar cannot work out the package id itself, so core says which package this is
+    expect(jvm.installs).toEqual([{ path: `sources/${APK_SIGNER}/com.example.one/1/package.apk`, sha256: apkShaOf(ONE), pkg: 'com.example.one' }]);
     const sources = await core.sources.listSources();
     expect(sources.map((s) => [s.key, s.lang, s.backend])).toEqual([['42', 'en', 'jvm'], ['-7', 'ja', 'jvm']]);
   });

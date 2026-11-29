@@ -141,7 +141,7 @@ export function createApkInstaller(ctx: ApkInstallerContext) {
       if (!dirExisted) await files.removeRecursive(dir).catch(() => undefined);
     };
     try {
-      await jvm.installApk({ path: finalPath, sha256: h.sha });
+      await jvm.installApk({ path: finalPath, sha256: h.sha, pkg: entry.pkg });
     } catch (e) {
       await undoFiles();
       throw e;

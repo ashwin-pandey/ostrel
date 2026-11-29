@@ -22,11 +22,12 @@ describe('J1 interface: JvmPort and the core API additions (ITT-98)', () => {
       inspectApk: async () => ({ pkg: call.pkg, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] }),
       installApk: async () => ({ pkg: call.pkg, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] }),
       uninstallApk: async () => undefined,
+      fetchImage: async () => ({ path: 'jvm-io/x', mime: 'image/png' }),
       call: async () => null,
       setNetworkHandler: () => undefined,
       onWebViewEvent: () => () => undefined,
     };
-    expect(Object.keys(port).sort()).toEqual(['call', 'inspectApk', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
+    expect(Object.keys(port).sort()).toEqual(['call', 'fetchImage', 'inspectApk', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
     expect(typeof handler).toBe('function');
   });
 
