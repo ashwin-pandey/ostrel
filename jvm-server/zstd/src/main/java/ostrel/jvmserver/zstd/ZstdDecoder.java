@@ -16,6 +16,11 @@ public final class ZstdDecoder {
 
     private ZstdDecoder() {}
 
+    /** Streaming decode with the same cap and error rules as {@link #decode(byte[], long)}. */
+    public static InputStream wrap(InputStream compressed, long maxOutput) {
+        throw new UnsupportedOperationException("not implemented");
+    }
+
     public static byte[] decode(byte[] compressed) throws IOException {
         return decode(compressed, DEFAULT_MAX_OUTPUT);
     }

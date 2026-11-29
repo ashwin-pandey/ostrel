@@ -18,6 +18,7 @@ public final class ZstdDecoderTest {
         rejects("truncated");
         rejects("noise.raw");                 // not a zstd frame at all (bad magic)
         limit();
+        streaming();
         if (failures > 0) { System.err.println(failures + " failed"); System.exit(1); }
         System.out.println("all passed");
     }
@@ -51,6 +52,27 @@ public final class ZstdDecoderTest {
         try {
             check("allows output within the cap", ZstdDecoder.decode(read("zeros20m.zst"), 20 << 20).length == 20 << 20);
         } catch (Throwable t) { fail("allows output within the cap", t); }
+    }
+
+    /** wrap() decodes as a stream, in small reads, with the same cap and error rules as decode(). */
+    private static void streaming() throws Exception {
+        try (InputStream in = ZstdDecoder.wrap(new java.io.ByteArrayInputStream(read("multiframe.zst")), 1 << 20)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[7];
+            int n;
+            while ((n = in.read(b)) != -1) out.write(b, 0, n);
+            check("streams multi-frame data", Arrays.equals(out.toByteArray(), read("multiframe.raw")));
+        } catch (Throwable t) { fail("streams multi-frame data", t); }
+        try (InputStream in = ZstdDecoder.wrap(new java.io.ByteArrayInputStream(read("zeros20m.zst")), 1 << 20)) {
+            in.readAllBytes();
+            fail("stream cap", new AssertionError("expected IOException"));
+        } catch (IOException expected) { check("stream cap", true); }
+        catch (Throwable t) { fail("stream cap", t); }
+        try (InputStream in = ZstdDecoder.wrap(new java.io.ByteArrayInputStream(read("truncated.zst")), 1 << 20)) {
+            in.readAllBytes();
+            fail("stream truncated", new AssertionError("expected IOException"));
+        } catch (IOException expected) { check("stream truncated", true); }
+        catch (Throwable t) { fail("stream truncated", t); }
     }
 
     private static byte[] read(String f) throws IOException {
