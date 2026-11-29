@@ -4,6 +4,14 @@ import UIKit
 import os
 import MachO
 
+private let jvmLogger = Logger(subsystem: "ostrel", category: "JvmServer")
+
+/// One line in the unified log, readable in Console on a phone: the text is marked public (a plain `NSLog` argument is shown as
+/// `<private>` there). Callers only pass what is safe to publish: frame types, ids, codes, sizes and times.
+func jvmLog(_ line: String) {
+    jvmLogger.notice("\(line, privacy: .public)")
+}
+
 /// Owns the on-device JVM, the loopback port and the per-launch token. JavaScript never sees the port, the token or a
 /// URL: it gets typed JSON calls only (docs/JVM_LOOPBACK_PROTOCOL.md). **Needs device**: not yet built or run.
 ///
@@ -77,6 +85,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var launchId: String?
     /// Why the last start failed; shown in the status and on the error of `start`. Cleared by the next launch and by `ready`.
     private var startFailure: String?
+    private var launchStartedAt = Date()
     private var startDeadline: DispatchSourceTimer?
     private static let startDeadlineSeconds = 25
     private var heapMB = JvmLaunchOptions.resolveHeap(stored: UserDefaults.standard.object(forKey: "ostrel.jvm.heapMB") as? Int)
@@ -157,7 +166,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let key = call.getString("key") { self.calls[key] = id }
             // The host's own deadline, in case the jar never answers (jar timeout + 5 s).
             self.queue.asyncAfter(deadline: .now() + .milliseconds(HostFrameHandler.hostDeadlineMs(forJarTimeoutMs: timeout))) {
-                if !done { handler.cancel(id: id); finish(.failure(RpcError(code: "timeout", message: "host deadline"))) }
+                if !done { jvmLog("[JvmServer] waiter timed out id=\(id) type=rpc.call"); handler.cancel(id: id); finish(.failure(RpcError(code: "timeout", message: "host deadline"))) }
             }
         }
     }
@@ -209,8 +218,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
                 }
             }
-            guard handler.loadApk(pkg: pkg, file: name, sha256: sha, completion: finish) != nil else { return }
+            guard let id = handler.loadApk(pkg: pkg, file: name, sha256: sha, completion: finish) else { return }
             self.queue.asyncAfter(deadline: .now() + .milliseconds(HostFrameHandler.hostDeadlineMs(forJarTimeoutMs: HostFrameHandler.maxTimeoutMs))) {
+                if !done { jvmLog("[JvmServer] waiter timed out id=\(id) type=apk.load") }
                 finish(.failure(RpcError(code: "timeout", message: "host deadline")))
             }
         }
@@ -239,8 +249,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
                 }
             }
-            guard handler.inspectApk(file: name, completion: finish) != nil else { return }
+            guard let id = handler.inspectApk(file: name, completion: finish) else { return }
             self.queue.asyncAfter(deadline: .now() + .milliseconds(HostFrameHandler.hostDeadlineMs(forJarTimeoutMs: HostFrameHandler.maxTimeoutMs))) {
+                if !done { jvmLog("[JvmServer] waiter timed out id=\(id) type=apk.inspect") }
                 finish(.failure(RpcError(code: "timeout", message: "host deadline")))
             }
         }
@@ -461,7 +472,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Records why a start failed (status detail, error of `start`, log) and moves the lifecycle on. `vmCreated` is true once
     /// the VM exists: it cannot be created again in this process, so the lifecycle asks for a relaunch of the app instead.
     private func failStart(_ reason: JvmStartReason, vmCreated: Bool = false) {
-        NSLog("[JvmServer] start failed: %@", reason.message)
+        jvmLog("[JvmServer] start failed: \(reason.message)")
         startFailure = reason.message
         startDeadline?.cancel()
         startDeadline = nil
@@ -484,7 +495,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         startFailure = nil
         launchId = UUID().uuidString
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        NSLog("[JvmServer] launching: launcher registered %@, runtime embedded %@", JvmLauncherRegistry.launcher == nil ? "no" : "yes", Surface.runtimeEmbedded() ? "yes" : "no")
+        launchStartedAt = Date()
+        jvmLog("[JvmServer] launching: launcher registered \(JvmLauncherRegistry.launcher == nil ? "no" : "yes"), runtime embedded \(Surface.runtimeEmbedded() ? "yes" : "no"), heap \(heapMB) MB")
         let prepared: JvmPreparedLaunch
         switch JvmStarter.prepare(launcher: JvmLauncherRegistry.launcher, runtimeEmbedded: Surface.runtimeEmbedded(), library: library, resourcePath: Bundle.main.resourcePath, heapMB: heapMB) {
         case .failure(let reason): return failStart(reason)
@@ -528,7 +540,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 self?.netWaiting[id] = nil
                 self?.notifyListeners("netAbort", data: ["id": id])
             },
-            web: makeWebHooks())
+            web: makeWebHooks(),
+            log: { jvmLog($0) })
         self.handler = handler
         socket.resume()
         handler.start()
@@ -552,7 +565,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                         if self.lifecycle.state == .starting, self.startFailure == nil { self.startFailure = JvmStartReason.connectionLost.message }
                         self.apply(.connectionLost)
                     }
-                    if handler.isReady, self.lifecycle.state == .starting { self.startDeadline?.cancel(); self.startDeadline = nil; self.startFailure = nil; self.apply(.ready); self.finishWaiters(nil) }
+                    if handler.isReady, self.lifecycle.state == .starting { self.startDeadline?.cancel(); self.startDeadline = nil; self.startFailure = nil; jvmLog("[JvmServer] ready after \(Int(Date().timeIntervalSince(self.launchStartedAt) * 1000)) ms"); self.apply(.ready); self.finishWaiters(nil) }
                     if handler.overloadedSeen { handler.clearOverloaded(); self.apply(.overloaded) }
                     self.receiveLoop(socket: socket, handler: handler)
                 }
