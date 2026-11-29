@@ -32,7 +32,7 @@ class BridgeSocketTest {
     @AfterTest
     fun stop() {
         EmbeddedBridge.stop()
-        appDir.deleteRecursively()
+        runCatching { appDir.deleteRecursively() } // cleanup only: a background thread may still be writing
     }
 
     // ---- raw upgrade request, so Host and Origin are exactly what the test says

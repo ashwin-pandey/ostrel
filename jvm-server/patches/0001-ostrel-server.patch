@@ -604,10 +604,10 @@ index 5e01814..0000000
 -    val label: String,
 -)
 diff --git a/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt b/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
-index 70fe740..cc63739 100644
+index 70fe740..1520778 100644
 --- a/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
 +++ b/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
-@@ -1,46 +1,39 @@
+@@ -1,52 +1,58 @@
  package mextensionserver
  
 -import java.net.HttpURLConnection
@@ -666,10 +666,12 @@ index 70fe740..cc63739 100644
              assertTrue(EmbeddedBridge.isRunning())
  
              EmbeddedBridge.stop()
-@@ -49,4 +42,17 @@ class EmbeddedBridgeTest {
-             appDir.deleteRecursively()
-         }
-     }
+             assertFalse(EmbeddedBridge.isRunning())
+         } finally {
+-            appDir.deleteRecursively()
++            runCatching { appDir.deleteRecursively() } // cleanup only: a background thread may still be writing
++        }
++    }
 +
 +    @Test
 +    fun `a token that is not 64 lower-case hex characters is refused, and a running bridge refuses another token`() {
@@ -680,9 +682,9 @@ index 70fe740..cc63739 100644
 +            EmbeddedBridge.start(0, appDir.toString(), TOKEN)
 +            assertFailsWith<IllegalStateException> { EmbeddedBridge.start(0, appDir.toString(), "f".repeat(64)) }
 +        } finally {
-+            appDir.deleteRecursively()
-+        }
-+    }
++            runCatching { appDir.deleteRecursively() } // cleanup only: a background thread may still be writing
+         }
+     }
  }
 diff --git a/server/src/test/kotlin/mextensionserver/controller/YouTubeHandlerTest.kt b/server/src/test/kotlin/mextensionserver/controller/YouTubeHandlerTest.kt
 deleted file mode 100644

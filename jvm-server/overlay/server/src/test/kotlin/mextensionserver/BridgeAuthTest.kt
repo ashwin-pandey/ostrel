@@ -22,7 +22,7 @@ class BridgeAuthTest {
     @AfterTest
     fun stop() {
         EmbeddedBridge.stop()
-        appDir.deleteRecursively()
+        runCatching { appDir.deleteRecursively() } // cleanup only: a background thread may still be writing
     }
 
     private fun status(method: String, path: String, vararg headers: String): Int {

@@ -118,7 +118,7 @@ class BridgeNetTest {
     fun stop() {
         EmbeddedBridge.stop()
         EmbeddedBridge.servicesFactory = null
-        appDir.deleteRecursively()
+        runCatching { appDir.deleteRecursively() } // cleanup only: a background thread may still be writing
     }
 
     private fun send(json: String) = ws.sendText(json, true).get(5, TimeUnit.SECONDS)

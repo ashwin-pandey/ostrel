@@ -23,7 +23,7 @@ class ImageFetcherTest {
     fun reset() {
         LoopbackNet.transport = null
         LoopbackNet.loopbackOnly = false
-        dir.deleteRecursively()
+        runCatching { dir.deleteRecursively() } // cleanup only: a background thread may still be writing
     }
 
     private fun client(

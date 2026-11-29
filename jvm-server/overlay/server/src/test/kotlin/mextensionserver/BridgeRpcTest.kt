@@ -142,7 +142,7 @@ class BridgeRpcTest {
     fun stop() {
         EmbeddedBridge.stop()
         EmbeddedBridge.servicesFactory = null
-        appDir.deleteRecursively()
+        runCatching { appDir.deleteRecursively() } // cleanup only: a background thread may still be writing
     }
 
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

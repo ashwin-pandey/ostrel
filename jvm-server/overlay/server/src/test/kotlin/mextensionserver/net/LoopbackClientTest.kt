@@ -54,7 +54,7 @@ class LoopbackClientTest {
         LoopbackNet.transport = null
         LoopbackNet.loopbackOnly = false
         CallContext.clearActive()
-        ioDir.deleteRecursively()
+        runCatching { ioDir.deleteRecursively() } // cleanup only: a background thread may still be writing
     }
 
     private fun client(dispatcher: Dispatcher? = null): OkHttpClient {
