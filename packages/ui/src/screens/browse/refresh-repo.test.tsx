@@ -63,7 +63,7 @@ describe('RepoSources: Refresh', () => {
     await screen.findByText('Old Source');
     await userEvent.click(screen.getByRole('button', { name: 'Refresh repository' }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('could not be reached');
+    expect(alert).toHaveTextContent('Could not reach the repository');
     expect(document.body.textContent).not.toContain('secret.example.invalid');
     expect(screen.getByText('Old Source')).toBeInTheDocument(); // the old catalog stays
   });

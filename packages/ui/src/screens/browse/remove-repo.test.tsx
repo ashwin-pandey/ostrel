@@ -101,7 +101,7 @@ describe('removing a repository from its page', () => {
     repoPage(s);
     await userEvent.click(await screen.findByRole('button', { name: 'Remove repository' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
-    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('could not be reached');
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Could not reach the repository');
     expect(document.body.textContent).not.toContain('secret.example.invalid');
     expect(screen.queryByText('repositories screen')).toBeNull();
   });
