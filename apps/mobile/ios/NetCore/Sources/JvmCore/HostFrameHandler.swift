@@ -6,7 +6,7 @@ public struct RpcError: Error, Equatable {
     public init(code: String, message: String) { self.code = code; self.message = message }
 }
 
-public struct NetRequest: Equatable {
+public struct JvmNetRequest: Equatable {
     public let id: String
     public let callId: String
     public let method: String
@@ -31,7 +31,7 @@ public final class HostFrameHandler {
 
     private let send: (Data) -> Void
     private let close: (Int) -> Void
-    private let net: (NetRequest, @escaping (NetOutcome) -> Void) -> Void
+    private let net: (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void
     private var pending: [String: (Result<Data, RpcError>) -> Void] = [:]
     private var nextId = 0
 
@@ -43,7 +43,7 @@ public final class HostFrameHandler {
     public private(set) var lastStatus: [String: Any]?
 
     public init(send: @escaping (Data) -> Void, close: @escaping (Int) -> Void,
-                net: @escaping (NetRequest, @escaping (NetOutcome) -> Void) -> Void) {
+                net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void) {
         self.send = send
         self.close = close
         self.net = net
@@ -133,7 +133,7 @@ public final class HostFrameHandler {
         let file = body?["file"] as? String
         if let file, !FrameEnvelope.isSafeFileName(file) { return netErr(id, "blocked", "bad body file name") }
         let headers = (obj["headers"] as? [[String]]) ?? []
-        let request = NetRequest(id: id, callId: callId, method: method, url: url, headers: headers, bodyFile: file,
+        let request = JvmNetRequest(id: id, callId: callId, method: method, url: url, headers: headers, bodyFile: file,
                                  bodyBase64: body?["b64"] as? String, timeoutMs: min((obj["timeoutMs"] as? Int) ?? Self.maxTimeoutMs, Self.maxTimeoutMs))
         var answered = false
         net(request) { [weak self] outcome in

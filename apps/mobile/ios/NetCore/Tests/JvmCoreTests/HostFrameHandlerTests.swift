@@ -16,7 +16,7 @@ final class FakeJvmBridge: JvmBridge {
 final class HostFrameHandlerTests: XCTestCase {
     var sent: [[String: Any]] = []
     var closed: [Int] = []
-    var netRequests: [NetRequest] = []
+    var netRequests: [JvmNetRequest] = []
     var netReply: ((NetOutcome) -> Void)?
     var handler: HostFrameHandler!
 

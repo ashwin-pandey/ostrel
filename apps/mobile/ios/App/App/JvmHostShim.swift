@@ -14,14 +14,12 @@ struct OstrelJvmHostLauncher: JvmHostLauncher {
     func createVM(options: JvmLaunchOptions) throws -> JvmBridge {
         guard OstrelJvmShimIsReal() else { throw JvmBridgeError.startFailed("built without the JVM runtime") }
         guard let binary = Self.runtimeBinaryPath() else { throw JvmBridgeError.startFailed("runtime framework not embedded") }
-        var cStrings = options.jvmArguments.map { strdup($0) }
+        let cStrings: [UnsafeMutablePointer<CChar>] = options.jvmArguments.map { strdup($0)! }
         defer { cStrings.forEach { free($0) } }
+        let ptrs: [UnsafePointer<CChar>] = cStrings.map { UnsafePointer($0) }
         var err = [CChar](repeating: 0, count: 256)
-        let rc: Int32 = cStrings.withUnsafeMutableBufferPointer { buf in
-            let ptrs: [UnsafePointer<CChar>?] = buf.map { UnsafePointer($0) }
-            return ptrs.withUnsafeBufferPointer { p in
-                binary.withCString { OstrelJvmCreate($0, p.baseAddress!, Int32(p.count), &err, Int32(err.count)) }
-            }
+        let rc: Int32 = ptrs.withUnsafeBufferPointer { p in
+            binary.withCString { OstrelJvmCreate($0, p.baseAddress!, Int32(p.count), &err, Int32(err.count)) }
         }
         guard rc == 0 else { throw JvmBridgeError.startFailed(String(cString: err)) }
         return OstrelJvmBridge()
