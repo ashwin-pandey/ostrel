@@ -188,7 +188,7 @@ object RpcMapping {
         val out = f.objectNode()
         out.put("key", cut(url, 512))
         out.put("title", cut(m.path("title").asText("").ifEmpty { url }, 500).ifEmpty { "?" })
-        text(m, "thumbnail_url")?.let { out.put("coverUrl", cut(it, 2048)) }
+        text(m, "thumbnail_url")?.let { out.put("coverUrl", cut(checked(it), 2048)) }
         text(m, "author")?.let { out.put("author", cut(it, 200)) }
         text(m, "artist")?.let { out.put("artist", cut(it, 200)) }
         text(m, "description")?.let { out.put("description", cut(it, 10_000)) }
@@ -227,6 +227,8 @@ object RpcMapping {
         for (p in result) {
             val image = text(p, "imageUrl")
             val url = text(p, "url")?.takeIf { it.isNotEmpty() } ?: image ?: continue
+            checked(url)
+            image?.let { checked(it) }
             val o = f.objectNode()
             o.put("url", cut(url, 2048))
             if (image != null) o.put("imageUrl", cut(image, 2048))
@@ -239,6 +241,15 @@ object RpcMapping {
             out.add(o)
         }
         return out
+    }
+
+    /** The extension server's own image or video proxy: an address on this machine the host could never use. */
+    private val ownProxy =
+        Regex("^https?://(127\\.\\d+\\.\\d+\\.\\d+|localhost|\\[::1\\])(:\\d+)?/(image|video|youtube)/", RegexOption.IGNORE_CASE)
+
+    private fun checked(url: String): String {
+        if (ownProxy.containsMatchIn(url)) throw BadResult("the extension server returned its own proxy address")
+        return url
     }
 
     private fun text(result: JsonNode): JsonNode {

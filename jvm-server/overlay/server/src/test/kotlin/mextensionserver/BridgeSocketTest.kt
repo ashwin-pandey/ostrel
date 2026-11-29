@@ -167,6 +167,16 @@ class BridgeSocketTest {
     }
 
     @Test
+    fun `an idle socket stays open and the server does not time out a quiet connection`() {
+        val c = Client().open(port, token)
+        hello(c)
+        Thread.sleep(7000) // longer than NanoHTTPD's default 5 s read timeout
+        c.send("""{"v":1,"t":"ping","id":"late"}""")
+        val pong = c.next()
+        assertTrue(pong.contains("pong") && pong.contains("late"), pong)
+    }
+
+    @Test
     fun `hello is answered with ready`() {
         val c = Client().open(port, token)
         val ready = hello(c)

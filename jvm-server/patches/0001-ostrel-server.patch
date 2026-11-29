@@ -63,9 +63,18 @@ index c8749a5..2af4679 100644
      implementation(libs.appdirs)
      if (iosRuntime) {
 diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
-index 8364aa0..c0a6799 100644
+index 8364aa0..fdbb748 100644
 --- a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
 +++ b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+@@ -32,7 +32,7 @@ class NetworkHelper(
+                 .Builder()
+                 .cookieJar(cookieJar)
+                 .addInterceptor(UncaughtExceptionInterceptor())
+-                .addInterceptor(UserAgentInterceptor(::userAgentFor))
++                .addInterceptor(UserAgentInterceptor({ url -> solvedUserAgents[url.host] }, { _ -> hostOrDefaultUserAgent() }))
+                 .addInterceptor(
+                     CloudflareInterceptor(
+                         ::cloudflareProxyUrlProvider,
 @@ -50,6 +50,7 @@ class NetworkHelper(
                          maxSize = 5L * 1024 * 1024, // 5 MiB
                      ),
@@ -74,15 +83,71 @@ index 8364aa0..c0a6799 100644
          builder.build()
      }
  
-@@ -82,7 +83,7 @@ class NetworkHelper(
+@@ -82,7 +83,9 @@ class NetworkHelper(
          solvedUserAgents[host] = ua
      }
  
 -    fun userAgentFor(url: HttpUrl) = solvedUserAgents[url.host] ?: defaultUserAgent
++    private fun hostOrDefaultUserAgent() = mextensionserver.net.LoopbackNet.userAgent ?: defaultUserAgent
++
 +    fun userAgentFor(url: HttpUrl) = solvedUserAgents[url.host] ?: mextensionserver.net.LoopbackNet.userAgent ?: defaultUserAgent
  
      fun hasSolvedClearance(host: String): Boolean = solvedUserAgents.containsKey(host)
  
+diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt
+index e3bdf6f..d52fb8f 100644
+--- a/server/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt
++++ b/server/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt
+@@ -4,33 +4,26 @@ import okhttp3.HttpUrl
+ import okhttp3.Interceptor
+ import okhttp3.Response
+ 
++/**
++ * The default User-Agent applies only when the request has none, so one the extension set wins (as in Mihon and
++ * Komikku). [forced] is for a host whose challenge was solved: its clearance cookie only works with the User-Agent
++ * that solved it, so that one is used whatever the extension set.
++ */
+ class UserAgentInterceptor(
++    private val forced: (HttpUrl) -> String?,
+     private val userAgentProvider: (HttpUrl) -> String,
+ ) : Interceptor {
+-    constructor(userAgentProvider: () -> String) : this({ _ -> userAgentProvider() })
++    constructor(userAgentProvider: (HttpUrl) -> String) : this({ _ -> null }, userAgentProvider)
+ 
+-    override fun intercept(chain: Interceptor.Chain): Response {
+-        val originalRequest = chain.request()
+-        val customUa = userAgentProvider(originalRequest.url).trim()
+-
+-        if (customUa.isNotEmpty()) {
+-            val newRequest =
+-                originalRequest
+-                    .newBuilder()
+-                    .header("User-Agent", customUa)
+-                    .build()
+-            return chain.proceed(newRequest)
+-        }
++    constructor(userAgentProvider: () -> String) : this({ _ -> null }, { _ -> userAgentProvider() })
+ 
+-        if (originalRequest.header("User-Agent").isNullOrEmpty()) {
+-            val newRequest =
+-                originalRequest
+-                    .newBuilder()
+-                    .header("User-Agent", customUa)
+-                    .build()
+-            return chain.proceed(newRequest)
+-        }
+-
+-        return chain.proceed(originalRequest)
++    override fun intercept(chain: Interceptor.Chain): Response {
++        val request = chain.request()
++        val solved = forced(request.url)?.trim().orEmpty()
++        if (solved.isNotEmpty()) return chain.proceed(request.newBuilder().header("User-Agent", solved).build())
++        if (!request.header("User-Agent").isNullOrBlank()) return chain.proceed(request)
++        val default = userAgentProvider(request.url).trim()
++        if (default.isEmpty()) return chain.proceed(request)
++        return chain.proceed(request.newBuilder().header("User-Agent", default).build())
+     }
+ }
 diff --git a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
 index 4ffd257..d8c8a1c 100644
 --- a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
@@ -185,10 +250,10 @@ index 6a77e1a..5a28abe 100644
                      when (error) {
                          is MExtensionServerLoader.ExtensionNotLoadedException -> 409
 diff --git a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
-index e59c6c9..e00cc55 100644
+index e59c6c9..6425980 100644
 --- a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
 +++ b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
-@@ -1,18 +1,30 @@
+@@ -1,25 +1,43 @@
  package mextensionserver.controller
  
  import fi.iki.elonen.NanoHTTPD
@@ -219,7 +284,23 @@ index e59c6c9..e00cc55 100644
      fun start(port: Int) {
          try {
              server = WebServer(port)
-@@ -40,6 +52,7 @@ class MExtensionServerController(
+-            server?.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
++            // The loopback socket is quiet between calls: no read timeout (the default 5 s would close it).
++            server?.start(if (services != null) 0 else NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+             val actualPort = server?.listeningPort ?: 0
+-            MihonImageProxy.configure(actualPort)
+-            MihonVideoProxy.configure(actualPort)
++            if (services != null) {
++                // Results carry the extension's own addresses; the host fetches images with fetchImage.
++                MihonImageProxy.disable()
++            } else {
++                MihonImageProxy.configure(actualPort)
++                MihonVideoProxy.configure(actualPort)
++            }
+             logger.info { "mextensionserver server started on port $actualPort" }
+         } catch (e: IOException) {
+             logger.error(e) { "Failed to start mextensionserver server" }
+@@ -40,6 +58,7 @@ class MExtensionServerController(
      fun pause() {
          server?.stop()
          server = null
@@ -227,7 +308,7 @@ index e59c6c9..e00cc55 100644
          logger.info { "mextensionserver server stopped" }
      }
  
-@@ -49,17 +62,77 @@ class MExtensionServerController(
+@@ -49,17 +68,77 @@ class MExtensionServerController(
  
      private inner class WebServer(
          port: Int,
@@ -308,7 +389,7 @@ index e59c6c9..e00cc55 100644
                      )
                  "/stop" -> {
                      newFixedLengthResponse("Server stopping").also {
-@@ -79,4 +152,14 @@ class MExtensionServerController(
+@@ -79,4 +158,14 @@ class MExtensionServerController(
                      }
              }
      }
@@ -375,6 +456,52 @@ index c499b61..0000000
 -            objectMapper.writeValueAsString(mapOf("error" to message)),
 -        )
 -}
+diff --git a/server/src/main/kotlin/mextensionserver/impl/MihonImageProxy.kt b/server/src/main/kotlin/mextensionserver/impl/MihonImageProxy.kt
+index dcd92f1..50429ca 100644
+--- a/server/src/main/kotlin/mextensionserver/impl/MihonImageProxy.kt
++++ b/server/src/main/kotlin/mextensionserver/impl/MihonImageProxy.kt
+@@ -264,6 +264,9 @@ internal object MihonImageProxy {
+         token: String,
+     ): String = "http://127.0.0.1:$currentPort/image/$token"
+ 
++    /** Turns the proxy off: nothing is registered and callers keep the extension's own addresses. */
++    fun disable() = clear()
++
+     fun clear() {
+         synchronized(lock) {
+             entriesByToken.clear()
+diff --git a/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt b/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt
+index 4a1c6dc..618b108 100644
+--- a/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt
++++ b/server/src/main/kotlin/mextensionserver/impl/MihonInvoker.kt
+@@ -578,20 +578,14 @@ object MihonInvoker {
+                             !isStandardHttpUrl ||
+                             hasSolvedClearanceForImage(httpSource, rawImageUrl)
+ 
+-                    if (useProxy) {
+-                        JPage(
+-                            index = page.index,
+-                            url = page.url,
+-                            imageUrl =
+-                                MihonImageProxy.register(source, page)
+-                                    ?: run {
+-                                        if (page.imageUrl == null) {
+-                                            page.imageUrl = source.getImageUrl(page)
+-                                        }
+-                                        source.imageRequest(page).url.toString()
+-                                    },
+-                        )
++                    val proxied = if (useProxy) MihonImageProxy.register(source, page) else null
++                    if (proxied != null) {
++                        JPage(index = page.index, url = page.url, imageUrl = proxied)
+                     } else {
++                        // The extension's own address and headers (a two-step source is resolved first).
++                        if (page.imageUrl == null) {
++                            page.imageUrl = source.getImageUrl(page)
++                        }
+                         val request = httpSource.imageRequest(page)
+                         val directUrl = request.url.toString()
+                         val reqHeaders = request.headers
 diff --git a/server/src/main/kotlin/mextensionserver/impl/YouTubeResolver.kt b/server/src/main/kotlin/mextensionserver/impl/YouTubeResolver.kt
 deleted file mode 100644
 index 12d7bfe..0000000
@@ -761,3 +888,54 @@ index c300108..0000000
 -        assertEquals(NanoHTTPD.Response.Status.BAD_REQUEST, handler.serveUrl(" ").status)
 -    }
 -}
+diff --git a/server/src/test/kotlin/mextensionserver/impl/MihonInvokerTest.kt b/server/src/test/kotlin/mextensionserver/impl/MihonInvokerTest.kt
+index 861d934..3386f08 100644
+--- a/server/src/test/kotlin/mextensionserver/impl/MihonInvokerTest.kt
++++ b/server/src/test/kotlin/mextensionserver/impl/MihonInvokerTest.kt
+@@ -373,6 +373,46 @@ class MihonInvokerTest {
+         MihonImageProxy.clear()
+     }
+ 
++    @Test
++    fun `with the image proxy off, pages keep the extension's own address and headers even with custom interceptors`() {
++        MihonImageProxy.disable()
++        val jar = createTempFile(prefix = "mextensionserver-test-", suffix = ".jar").toFile()
++        val packageInfo =
++            PackageInfo().apply {
++                packageName = "eu.kanade.tachiyomi.extension.en.noproxytest"
++                versionName = "1.0.0"
++                versionCode = 1
++                applicationInfo = ApplicationInfo()
++            }
++        val extension =
++            MExtensionServerLoader.LoadedExtension(
++                initialSources = listOf(InterceptorHttpSource()),
++                packageInfo = packageInfo,
++                jarFile = jar,
++                classLoader = URLClassLoader(emptyArray()),
++            )
++
++        @Suppress("UNCHECKED_CAST")
++        val result =
++            MihonInvoker.invokeMethod(
++                extension,
++                DataBody(method = "getPageList", chapterData = ChapterData(url = "/ch1")),
++            ) as List<JPage>
++
++        assertEquals("https://cdn.example.test/ch1/01.jpg", result[0].imageUrl)
++        assertEquals("https://example.test/", result[0].headers?.get("Referer"))
++        assertTrue(result.none { it.imageUrl?.contains("127.0.0.1") == true || it.imageUrl?.contains("/image/") == true })
++        extension.close()
++    }
++
++    @Test
++    fun `a disabled image proxy registers nothing for pages or covers`() {
++        MihonImageProxy.disable()
++        val source = DirectHttpSource()
++        assertEquals(null, MihonImageProxy.register(source, Page(0, "/p", "https://cdn.example.test/1.jpg")))
++        assertEquals(null, MihonImageProxy.registerPoster(source, "T", "https://cdn.example.test/c.jpg"))
++    }
++
+     private open class DirectHttpSource : HttpSource() {
+         override val id = 100L
+         override val name = "Direct source"

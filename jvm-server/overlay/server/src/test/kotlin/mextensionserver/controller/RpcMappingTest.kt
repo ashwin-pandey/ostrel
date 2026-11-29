@@ -163,6 +163,37 @@ class RpcMappingTest {
     }
 
     @Test
+    fun `an address of the server's own image proxy is never passed on`() {
+        val proxy = "http://127.0.0.1:41234/image/abcdef"
+        assertFailsWith<RpcMapping.BadResult> {
+            call(
+                "getPopular",
+                "[1]",
+            ).convert(json("""{"mangas":[{"url":"/m","title":"T","thumbnail_url":"$proxy"}],"hasNextPage":false}"""))
+        }
+        assertFailsWith<RpcMapping.BadResult> {
+            call("getPages", """[{"key":"/c","name":"C"}]""").convert(json("""[{"index":0,"url":"/p","imageUrl":"$proxy"}]"""))
+        }
+        assertFailsWith<RpcMapping.BadResult> {
+            call(
+                "getPages",
+                """[{"key":"/c","name":"C"}]""",
+            ).convert(json("""[{"index":0,"url":"http://localhost:9/image/x","imageUrl":null}]"""))
+        }
+        // an ordinary address that merely contains the word is fine
+        val ok =
+            call(
+                "getPopular",
+                "[1]",
+            ).convert(
+                json(
+                    """{"mangas":[{"url":"/m","title":"T","thumbnail_url":"https://cdn.example.invalid/image/cover.jpg"}],"hasNextPage":false}""",
+                ),
+            )
+        assertEquals("https://cdn.example.invalid/image/cover.jpg", ok["items"][0]["coverUrl"].asText())
+    }
+
+    @Test
     fun `methods this version does not map are unsupported`() {
         for (m in listOf("getImageUrl", "settings", "getNovelChapter", "frobnicate")) {
             assertFailsWith<RpcMapping.UnsupportedMethod>(m) { RpcMapping.plan(m, json("[]")) }
