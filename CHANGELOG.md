@@ -11,6 +11,17 @@ set of user-visible features, a new **patch** number for fixes only. The iOS bui
 set by `scripts/ios-install.sh`.
 
 
+
+## 0.4.0 (2026-11-29) - Android extensions
+
+- iOS: Android extension packages can be added as a second kind of source, next to the JavaScript sources. Add an "Android extensions" repository, review the signer, APK hash and permissions on the install sheet, and install a package (all of the sources it contains come with it).
+- iOS: Android extensions run in an on-device Java runtime (interpreter only, no server, nothing leaves the phone except the sources' own requests). The app starts it on demand and stops it under memory pressure.
+- iOS: the extension's code is checked before it loads: the APK signature (scheme v1, v2 and v3, one signer) must verify, the signer must match the repository, a signer change is a hard stop, and nothing updates by itself.
+- iOS: all network traffic of an Android extension goes through the app's own network layer (public hosts on 443 and 80, private addresses blocked), with a log of the hosts each extension contacts and an optional strict mode that allows only each extension's own site plus hosts you approve.
+- iOS: sources behind a bot-protection challenge can be solved in a built-in web view; the clearance cookie is kept for that source.
+- iOS: extension settings screens, specific error messages when adding a repository, and a JVM status and memory limit.
+- iOS: Android extensions are not sandboxed like JavaScript sources: a second consent notice says so, and the build is for sideloading only.
+
 ## 0.3.0 (2026-11-29) - offline and updates
 
 - iOS: download chapters for offline reading (queue, Wi-Fi only, pause and resume, storage cap, recovery after the app is killed or the disk fills).
