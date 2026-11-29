@@ -10,6 +10,7 @@ import { InlineError } from '../../components/InlineError';
 import { PullToRefresh } from '../../components/PullToRefresh';
 import { browseRoutes, moreRoutes } from '../../routes';
 import { describeError } from '../browse/errors';
+import { SearchField } from '../../components/SearchField';
 import { useHideNsfw, usePkgRows, useSourceEntries } from '../browse/queries';
 import { EmptyLibrary } from './EmptyLibrary';
 import { LibraryFilterSheet } from './LibraryFilterSheet';
@@ -77,7 +78,7 @@ export function Library() {
           </button>
         </div>
       </div>
-      {searchOpen ? <input type="search" className="search" aria-label="Search library" autoFocus value={search} onChange={(e) => setSearch(e.target.value)} /> : null}
+      {searchOpen ? <SearchField label="Search library" autoFocus value={search} onChange={setSearch} /> : null}
 
       <div className="chips chips--scroll">
         <div role="group" aria-label="Categories" className="chips__group">

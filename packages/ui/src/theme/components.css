@@ -117,7 +117,6 @@ a.row {
   color: var(--fg-1);
   box-shadow: var(--shadow-sm);
 }
-.search,
 .field {
   display: block;
   width: calc(100% - 32px);
@@ -128,12 +127,6 @@ a.row {
   color: var(--fg-1);
   font: inherit;
   font-size: 16px; /* under 16px iOS zooms the page in when the control gets focus and leaves it zoomed */
-}
-.search {
-  height: 40px;
-  padding: 0 12px;
-  background: var(--ink-100);
-  border-color: transparent;
 }
 .field {
   height: 48px;
@@ -1053,4 +1046,52 @@ h2.sh,
   line-height: var(--leading-normal);
   text-align: left;
   overflow-wrap: anywhere;
+}
+
+/* ---------- Search field ---------- */
+.search-field {
+  position: relative;
+  display: block;
+  width: calc(100% - 32px);
+  margin: 0 16px 12px;
+}
+.search {
+  display: block;
+  width: 100%;
+  height: 44px;
+  padding: 0 44px 0 40px;
+  border: 1px solid var(--border-1);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--fg-1);
+  font: inherit;
+  font-size: 16px; /* under 16px iOS zooms the page in on focus */
+  -webkit-appearance: none;
+  appearance: none;
+}
+.search::placeholder {
+  color: var(--fg-3);
+}
+.search::-webkit-search-cancel-button {
+  display: none; /* the field has its own clear button */
+}
+.search-field__icon {
+  position: absolute;
+  left: 13px;
+  top: 13px;
+  color: var(--fg-3);
+  pointer-events: none;
+}
+.search-field__clear {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--fg-3);
+  cursor: pointer;
 }

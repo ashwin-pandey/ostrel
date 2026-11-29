@@ -126,6 +126,13 @@ describe('Library', () => {
     await waitFor(() => expect(lastQuery(o.library.list as never).search).toBe('orb'));
   });
 
+  it('the search box says what it searches', async () => {
+    renderWithCore(<Library />, { overrides: base() as never });
+    await screen.findByRole('link', { name: /Orbit Garden/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Search library' }));
+    expect(screen.getByPlaceholderText('Search library')).toBeInTheDocument();
+  });
+
   it('first run with no sources installed shows the first-run empty state', async () => {
     const o = base([], { sources: { list: async () => [] } });
     renderWithCore(<Library />, { overrides: o as never });
