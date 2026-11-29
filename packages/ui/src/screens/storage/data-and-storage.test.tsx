@@ -48,35 +48,48 @@ describe('Data and storage', () => {
 });
 
 describe('the caps', () => {
-  it('the download cap shows the setting and offers 1, 2, 5, 10 and 20 GB', async () => {
+  const radios = (group: HTMLElement) => within(group).getAllByRole('radio');
+
+  it('the download cap is a labelled group that shows the current value and offers 1, 2, 5, 10 and 20 GB', async () => {
     renderOffline(<DataAndStorage />, createFakeOffline());
-    const select = await screen.findByRole('combobox', { name: 'Download cap' });
-    await waitFor(() => expect(select).toHaveValue(String(5 * GB)));
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['1 GB', '2 GB', '5 GB', '10 GB', '20 GB']);
+    const group = await screen.findByRole('radiogroup', { name: 'Download cap' });
+    await waitFor(() => expect(within(group).getByRole('radio', { name: '5 GB' })).toBeChecked());
+    expect(radios(group).map((r) => r.textContent)).toEqual(['1 GB', '2 GB', '5 GB', '10 GB', '20 GB']);
+    const section = group.closest('section')!;
+    expect(within(section).getByText('5 GB', { selector: '.cap__value' })).toBeInTheDocument();
   });
 
-  it('choosing a download cap writes downloadCapBytes', async () => {
+  it('choosing a download cap writes downloadCapBytes and the shown value follows', async () => {
     const fake = createFakeOffline();
     renderOffline(<DataAndStorage />, fake);
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Download cap' }), '10 GB');
+    const group = await screen.findByRole('radiogroup', { name: 'Download cap' });
+    await userEvent.click(within(group).getByRole('radio', { name: '10 GB' }));
     await waitFor(() => expect(fake.settings.set).toHaveBeenCalledWith('downloadCapBytes', 10 * GB));
+    await waitFor(() => expect(within(group.closest('section')!).getByText('10 GB', { selector: '.cap__value' })).toBeInTheDocument());
+    expect(within(group).getByRole('radio', { name: '10 GB' })).toBeChecked();
   });
 
   it('the image cache cap offers 100, 250, 500 and 1000 MB and writes imageCacheCapBytes', async () => {
     const fake = createFakeOffline();
     renderOffline(<DataAndStorage />, fake);
-    const select = await screen.findByRole('combobox', { name: 'Image cache cap' });
-    await waitFor(() => expect(select).toHaveValue(String(500 * MB)));
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['100 MB', '250 MB', '500 MB', '1000 MB']);
-    await userEvent.selectOptions(select, '250 MB');
+    const group = await screen.findByRole('radiogroup', { name: 'Image cache cap' });
+    await waitFor(() => expect(within(group).getByRole('radio', { name: '500 MB' })).toBeChecked());
+    expect(radios(group).map((r) => r.textContent)).toEqual(['100 MB', '250 MB', '500 MB', '1000 MB']);
+    await userEvent.click(within(group).getByRole('radio', { name: '250 MB' }));
     await waitFor(() => expect(fake.settings.set).toHaveBeenCalledWith('imageCacheCapBytes', 250 * MB));
   });
 
-  it('a stored cap that is not on the list is still shown, not silently replaced', async () => {
+  it('a stored cap that is not on the list is still shown and selected, not silently replaced', async () => {
     renderOffline(<DataAndStorage />, createFakeOffline({ settings: { downloadCapBytes: 3 * GB } }));
-    const select = await screen.findByRole('combobox', { name: 'Download cap' });
-    await waitFor(() => expect(select).toHaveValue(String(3 * GB)));
-    expect(within(select).getByRole('option', { name: '3 GB' })).toBeInTheDocument();
+    const group = await screen.findByRole('radiogroup', { name: 'Download cap' });
+    await waitFor(() => expect(within(group).getByRole('radio', { name: '3 GB' })).toBeChecked());
+    expect(radios(group).map((r) => r.textContent)).toEqual(['1 GB', '2 GB', '3 GB', '5 GB', '10 GB', '20 GB']);
+  });
+
+  it('says what each cap does, in a line under it', async () => {
+    renderOffline(<DataAndStorage />, createFakeOffline());
+    expect(await screen.findByText(/Downloads pause when they reach this size/)).toBeInTheDocument();
+    expect(screen.getByText(/Older images are removed to stay under this size/)).toBeInTheDocument();
   });
 
   it('the delete-read switch shows the setting and writes deleteReadDownloads', async () => {

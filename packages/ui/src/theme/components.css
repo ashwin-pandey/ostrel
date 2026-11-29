@@ -849,13 +849,21 @@ h2.sh,
   font-size: 13px;
   font-weight: 600;
   color: var(--fg-3);
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dq-state--err {
+.dq-reason {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
   color: var(--rust-600);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dq-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* ---------- Data and storage ---------- */
@@ -868,9 +876,10 @@ h2.sh,
 }
 .usage-card__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
 }
 .usage-card__total {
   margin: 0;
@@ -910,9 +919,63 @@ h2.sh,
   margin-right: 6px;
   border-radius: 50%;
 }
-.field--select {
-  height: 40px;
-  min-width: 96px;
+/* Caps: name and current value on one line, then the choices as a segmented control that fits a phone. */
+.cap {
+  margin: 0 16px 8px;
+}
+.cap__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cap__title {
+  margin: 0;
+  min-width: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.cap__value {
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--brand-text);
+}
+.cap__seg {
+  margin: 8px 0 4px;
+}
+.cap__seg button {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 2px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.cap__seg button[aria-checked='true'] {
+  background: #fff;
+  color: var(--fg-1);
+  box-shadow: var(--shadow-sm);
+}
+.cap__seg button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.cap .help {
+  padding: 0 2px;
+}
+.clean-item {
+  margin: 0 16px 20px;
+}
+.clean-item .help {
+  padding: 6px 4px 0;
+}
+.row .switch {
+  flex: none;
+}
+.row .t,
+.row .s {
+  overflow-wrap: anywhere;
 }
 
 /* ---------- Updates ---------- */
