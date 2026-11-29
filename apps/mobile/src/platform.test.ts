@@ -56,3 +56,16 @@ describe('createIosPlatform preferred languages', () => {
     expect(p.preferredLanguages.every((l) => typeof l === 'string' && l.length > 0)).toBe(true);
   });
 });
+
+describe('createIosPlatform diagnostics log', () => {
+  it('reads the newest lines from the plugin, scrubbed', async () => {
+    const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u, jvmPlugin: { readLog: async () => ({ text: 'a line\nat https://leak.example.invalid/x' }) } as never });
+    const text = await p.diagnosticsLog!();
+    expect(text).toContain('a line');
+    expect(text).not.toMatch(/leak\.example|https?:/);
+  });
+  it('is null when the plugin cannot say', async () => {
+    const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u, jvmPlugin: { readLog: async () => { throw new Error('x'); } } as never });
+    expect(await p.diagnosticsLog!()).toBeNull();
+  });
+});
