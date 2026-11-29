@@ -9,6 +9,7 @@ import { createHistoryService } from './history/history-service';
 import { createLibraryService } from './library/library-service';
 import { createImageLoader } from './images/image-loader';
 import { createDownloadService } from './downloads/download-service';
+import { recoverDownloads } from './downloads/recover';
 import { createSourceLookup } from './downloads/source-lookup';
 import { createChapterService } from './manga/chapter-service';
 import { createMangaService } from './manga/manga-service';
@@ -39,6 +40,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   await ports.db.exec('PRAGMA foreign_keys = ON');
   await runMigrations(ports.db, ports.clock, options.migrations ?? MIGRATIONS);
   await recoverInstalls(ports);
+  await recoverDownloads({ db: ports.db, files: ports.files });
   // Services not built yet come from the stub and throw NotImplementedError until their task replaces them.
   const settings = createSettingsService(ports);
   const repos = createRepoManager(ports);
@@ -51,8 +53,11 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     ...invoker,
   };
   const library = createLibraryService(ports, { settings, images });
-  const chapters = createChapterService(ports, { settings, invoke: invoker.invoke });
   const tracked = trackRefreshes(createMangaService(ports, { sources: invoker }));
+  // The chapter service tells the download queue which chapters became read; the queue needs the chapter service for page lists.
+  const late: { queue?: ReturnType<typeof createDownloadService> } = {};
+  const chapters = createChapterService(ports, { settings, invoke: invoker.invoke, hooks: { afterRead: (ids) => late.queue?.afterRead(ids) ?? Promise.resolve() } });
+  const downloadQueue = (late.queue = createDownloadService({ ports, db: ports.db, images, chapters, settings, sources: createSourceLookup(ports.db) }));
   return createStubCore({
     repos,
     sources,
@@ -62,7 +67,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     categories: createCategoryService(ports),
     history: createHistoryService(ports, { settings }),
     chapters,
-    downloads: createDownloadService({ ports, db: ports.db, images, chapters, settings, sources: createSourceLookup(ports.db) }),
+    downloads: downloadQueue,
     manga: tracked.manga,
     updates: createUpdateService(ports, { settings, manga: tracked.manga, isRefreshing: tracked.isRefreshing }),
     settings,

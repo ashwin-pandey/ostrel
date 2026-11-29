@@ -1,10 +1,12 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { PageSchema, type Page } from '@ostrel/shared';
 import { NotImplementedError, type ChapterService, type DownloadEvent, type DownloadItem, type DownloadService, type QueueStatus, type SettingsService } from '../core-api';
 import { ImageError } from '../images/errors';
 import type { ImageLoader } from '../images/image-loader';
-import type { DbPort, DbTx, Ports } from '../ports';
+import { StorageFullError, type DbPort, type DbTx, type Ports } from '../ports';
 import { BadPageError, classifyFailure, DownloadFailure } from './errors';
-import { downloadDir, pageBase } from './paths';
+import { DOWNLOADS_ROOT, downloadDir, pageBase } from './paths';
 import { pickNext, type QueuedRow } from './scheduler';
 import type { SourceLookup } from './source-lookup';
 
@@ -24,6 +26,8 @@ const MAX_RETRIES = 3;
 const BACKOFF_MS = [2000, 10_000, 30_000] as const;
 const PAGE_CONCURRENCY = 2;
 const CHUNK = 500;
+/** Downloads block when free space falls under this (plan: 200 MB). */
+export const RESERVE_FREE_BYTES = 200 * 1024 * 1024;
 
 type Stop = 'block' | 'cancel';
 type Running = { chapterId: number; mangaId: number; sourceId: number; controller: AbortController; stop: Stop | null; done: Promise<void> };
@@ -41,7 +45,13 @@ const marks = (n: number) => Array.from({ length: n }, () => '?').join(',');
  * Transactions are used for exactly three things, in this order per chapter: the enqueue (one for the whole batch), one
  * per finished page row, and the completion. Everything else is a single statement.
  */
-export function createDownloadService(deps: DownloadDeps): DownloadService {
+/** The download service plus what core wires internally (not part of the frozen Core API). */
+export type DownloadQueue = DownloadService & {
+  /** Called by the chapter service with the chapters that just became read: with `deleteReadDownloads` on, their downloads are removed unless bookmarked. */
+  afterRead(chapterIds: number[]): Promise<void>;
+};
+
+export function createDownloadService(deps: DownloadDeps): DownloadQueue {
   const { db, images, chapters, settings, sources } = deps;
   const { files, clock } = deps.ports;
 
@@ -50,6 +60,8 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
   let wifiOnly = true;
   let counts = { queued: 0, failed: 0 };
   let lastBlock: Block = null;
+  /** Set when free space or the cap stopped the queue; cleared only by `resume()` after the check passes. */
+  let spaceBlock: 'STORAGE_FULL' | 'CAP_REACHED' | null = null;
   let wake: (() => void) | null = null;
   let pumping = false;
   let pumpAgain = false;
@@ -78,7 +90,30 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
     if (paused) return 'PAUSED';
     if (!network.online) return 'OFFLINE';
     if (wifiOnly && !network.unmetered) return 'WIFI_ONLY';
-    return null;
+    return spaceBlock;
+  }
+
+  /** Free space under the reserve, or the downloaded bytes at the cap: the reason the next page must not be fetched, if any. */
+  async function checkSpace(): Promise<'STORAGE_FULL' | 'CAP_REACHED' | null> {
+    if ((await files.freeBytes()) < RESERVE_FREE_BYTES) return 'STORAGE_FULL';
+    const cap = await settings.get('downloadCapBytes');
+    const [row] = await db.query<{ used: number }>('SELECT COALESCE(SUM(bytes), 0) AS used FROM download_page');
+    return (row?.used ?? 0) >= cap ? 'CAP_REACHED' : null;
+  }
+
+  /** Blocks the queue for space: in-flight fetches are aborted (their chapters go back to queued), finished chapters are not touched. */
+  function blockForSpace(reason: 'STORAGE_FULL' | 'CAP_REACHED'): void {
+    spaceBlock = reason;
+    applyBlock();
+  }
+
+  /** `resume()` after a space block: the block clears only when the check passes now. */
+  async function recheckSpace(): Promise<void> {
+    if (!spaceBlock) return;
+    const now = await checkSpace();
+    if (now === spaceBlock) return;
+    spaceBlock = now;
+    applyBlock();
   }
 
   /** Called whenever an input of the block changes: tells listeners, aborts in-flight work on a block, resumes on a lift. */
@@ -110,10 +145,21 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
 
   // ---- running one chapter ---------------------------------------------------------------------------------------
 
+  /** Before every page fetch (and before a chapter starts): stops the queue instead of fetching when space or the cap forbids it. */
+  async function guardSpace(signal: AbortSignal): Promise<void> {
+    const reason = await checkSpace();
+    if (reason) {
+      blockForSpace(reason);
+      throw abortError();
+    }
+    if (signal.aborted) throw abortError();
+  }
+
   async function downloadOnce(r: Running): Promise<void> {
     const signal = r.controller.signal;
     if (signal.aborted) throw abortError();
     if (!(await sources.isUsable(r.sourceId))) throw new DownloadFailure('source disabled');
+    await guardSpace(signal);
 
     const raw = await chapters.pages(r.chapterId);
     if (signal.aborted) throw abortError();
@@ -122,15 +168,17 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
     if (!parsed.success) throw new DownloadFailure('invalid pages');
     const pages: Page[] = parsed.data;
 
-    const [d] = await db.query<{ id: number; page_count: number | null }>('SELECT id, page_count FROM download WHERE chapter_id = ?', [r.chapterId]);
+    const [d] = await db.query<{ id: number; page_count: number | null; pages_key: string | null }>('SELECT id, page_count, pages_key FROM download WHERE chapter_id = ?', [r.chapterId]);
     if (!d) throw abortError(); // cancelled underneath us
     const dir = downloadDir(r.mangaId, r.chapterId);
-    if (d.page_count !== null && d.page_count !== pages.length) {
-      // The source now lists a different number of pages: never mix the two lists. Rows first, then files.
+    // A hash of the ordered address list (page url and image url): it tells a changed list from an unchanged one.
+    const pagesKey = bytesToHex(sha256(utf8ToBytes(pages.map((p) => `${p.url}\n${p.imageUrl ?? ''}`).join('\n\n'))));
+    if ((d.page_count !== null && d.page_count !== pages.length) || (d.pages_key !== null && d.pages_key !== pagesKey)) {
+      // The source now lists different pages: never mix the two lists. Rows first, then files.
       await db.exec('DELETE FROM download_page WHERE download_id = ?', [d.id]);
       await files.removeRecursive(dir);
     }
-    await db.exec('UPDATE download SET page_count = ? WHERE id = ?', [pages.length, d.id]);
+    await db.exec('UPDATE download SET page_count = ?, pages_key = ? WHERE id = ?', [pages.length, pagesKey, d.id]);
     await files.mkdir(dir);
 
     const have = new Set((await db.query<{ idx: number }>('SELECT idx FROM download_page WHERE download_id = ?', [d.id])).map((x) => x.idx));
@@ -144,6 +192,7 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
 
     async function fetchPage(index: number): Promise<void> {
       const page = pages[index - 1] as Page;
+      await guardSpace(inner.signal);
       try {
         const out = await images.fetchInto(
           { sourceId: r.sourceId, url: page.url, ...(page.imageUrl ? { imageUrl: page.imageUrl } : {}), ...(page.headers ? { headers: page.headers } : {}) },
@@ -152,6 +201,10 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
         );
         await db.transaction((tx: DbTx) => tx.exec('INSERT INTO download_page(download_id, idx, file, mime, bytes) VALUES (?, ?, ?, ?, ?)', [d?.id, index, out.path.slice(dir.length + 1), out.mime, out.size]));
       } catch (e) {
+        if (e instanceof StorageFullError) {
+          blockForSpace('STORAGE_FULL'); // the image loader already removed the temp file; the chapter stays queued
+          throw abortError();
+        }
         if (e instanceof ImageError && e.code !== 'BAD_STATUS') throw new BadPageError(index);
         throw e;
       }
@@ -289,6 +342,23 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
     for (const dir of dirs) await files.removeRecursive(dir);
   }
 
+  /** Stops the chapters among `ids` that are downloading, then removes their rows and files (rows first). */
+  async function stopAndRemove(ids: readonly number[]): Promise<void> {
+    await ready;
+    const waits: Promise<void>[] = [];
+    for (const id of ids) {
+      const r = running.get(id);
+      if (!r) continue;
+      r.stop = 'cancel';
+      r.controller.abort();
+      waits.push(r.done);
+    }
+    await Promise.all(waits);
+    await removeChapters(ids);
+    await refreshCounts();
+    void pump();
+  }
+
   // ---- the service -------------------------------------------------------------------------------------------------
 
   return {
@@ -360,24 +430,10 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
     resume() {
       paused = false;
       applyBlock();
-      void pump();
+      void recheckSpace().then(() => pump());
     },
 
-    async cancel(chapterIds) {
-      await ready;
-      const waits: Promise<void>[] = [];
-      for (const id of chapterIds) {
-        const r = running.get(id);
-        if (!r) continue;
-        r.stop = 'cancel';
-        r.controller.abort();
-        waits.push(r.done);
-      }
-      await Promise.all(waits);
-      await removeChapters(chapterIds);
-      await refreshCounts();
-      void pump();
-    },
+    cancel: (chapterIds) => stopAndRemove(chapterIds),
 
     async retry(chapterIds) {
       await ready;
@@ -395,16 +451,38 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
       void pump();
     },
 
-    // Filled in by T4.3 (delete*) and T4.5 (estimate); they throw until then so nothing mistakes a gap for a working method.
-    async delete() {
-      throw new NotImplementedError('core.downloads.delete');
+    delete: (chapterIds) => stopAndRemove(chapterIds),
+
+    async deleteForManga(mangaId) {
+      await ready;
+      const rows = await db.query<{ chapter_id: number }>('SELECT d.chapter_id FROM download d JOIN chapter c ON c.id = d.chapter_id WHERE c.manga_id = ?', [mangaId]);
+      await stopAndRemove(rows.map((r) => r.chapter_id));
+      await files.removeRecursive(`${DOWNLOADS_ROOT}/${mangaId}`);
     },
-    async deleteForManga() {
-      throw new NotImplementedError('core.downloads.deleteForManga');
-    },
+
     async deleteAll() {
-      throw new NotImplementedError('core.downloads.deleteAll');
+      await ready;
+      const rows = await db.query<{ chapter_id: number }>('SELECT chapter_id FROM download');
+      await stopAndRemove(rows.map((r) => r.chapter_id));
+      // Rows first (above), then whatever is left on disk, including files nothing refers to; `downloaded` is cleared everywhere.
+      await db.exec('UPDATE chapter SET downloaded = 0 WHERE downloaded = 1');
+      await files.removeRecursive(DOWNLOADS_ROOT);
     },
+
+    async afterRead(chapterIds) {
+      await ready;
+      if (chapterIds.length === 0 || !(await settings.get('deleteReadDownloads'))) return;
+      const doomed: number[] = [];
+      for (const part of chunks(chapterIds)) {
+        const rows = await db.query<{ id: number }>(
+          `SELECT c.id FROM chapter c JOIN download d ON d.chapter_id = c.id WHERE d.state = 'done' AND c.bookmark = 0 AND c.id IN (${marks(part.length)})`,
+          part,
+        );
+        doomed.push(...rows.map((r) => r.id));
+      }
+      if (doomed.length > 0) await stopAndRemove(doomed);
+    },
+
     async estimate() {
       throw new NotImplementedError('core.downloads.estimate');
     },
@@ -412,6 +490,7 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
     setNetwork(state) {
       network = { online: state.online, unmetered: state.unmetered };
       applyBlock();
+      void pump(); // the first call after launch is also what lets queued work from the last session start
     },
 
     subscribe(fn) {

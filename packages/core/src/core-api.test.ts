@@ -26,10 +26,11 @@ describe('frozen Core API surface', () => {
   it('core-api.ts compiles with the Phase 4 types and the stubs for them throw', () => {
     const ref: PageRef[] = [
       { kind: 'remote', sourceId: 1, url: 'https://x.example.invalid/1.jpg' },
+      { kind: 'remote', sourceId: 1, url: 'https://x.example.invalid/p/1', imageUrl: 'https://x.example.invalid/1.jpg', headers: { referer: 'https://x.example.invalid/' } },
       { kind: 'local', path: 'downloads/1/2/0001.jpg', mime: 'image/jpeg' },
     ];
     const status: QueueStatus = { running: 0, queued: 0, failed: 0, blockedBy: null };
-    expect(ref).toHaveLength(2);
+    expect(ref).toHaveLength(3);
     expect(status.blockedBy).toBeNull();
     const core = createStubCore();
     expect(() => core.downloads.status()).toThrow('core.downloads.status');
