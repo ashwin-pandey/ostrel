@@ -5,6 +5,7 @@ import { App } from './app';
 import { BootstrapGate } from './BootstrapGate';
 import { createBootstrap } from './bootstrap';
 import { openIosPorts } from './ios-ports';
+import { resolveRootUri } from './adapters/files';
 import { createIosPlatform } from './platform';
 import { createWorkerFactory } from './worker/worker-factory';
 import { createRunner } from '@ostrel/source-runtime';
@@ -22,7 +23,15 @@ if (import.meta.env.MODE === 'selftest') {
   // Self-test builds only (vite build --mode selftest). The import is dropped from every other build.
   void import('./devtools/mount-selftest').then((m) => m.mountSelfTest(root));
 } else {
-  const platform = createIosPlatform();
+  void resolveRootUri().then(
+    (rootUri) => start(root, createIosPlatform({ rootUri })),
+    () => {
+      root.textContent = 'Ostrel could not find its storage folder. Restart the app.';
+    },
+  );
+}
+
+function start(root: HTMLElement, platform: ReturnType<typeof createIosPlatform>): void {
   const app = createBootstrap({
     openPorts: () => openIosPorts(),
     createRunner: ({ maxWorkers }) => createRunner(createWorkerFactory(), { maxWorkers }),

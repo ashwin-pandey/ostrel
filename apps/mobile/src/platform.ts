@@ -1,5 +1,5 @@
-import { Capacitor } from '@capacitor/core';
 import type { Platform } from '@ostrel/ui';
+import { createFileUrl } from './adapters/files';
 
 declare const __APP_VERSION__: string;
 
@@ -25,7 +25,8 @@ function browserConnectivity(): Platform['connectivity'] {
  * (share sheet, file picker, install status, keep-awake, system browser) are honest placeholders: they say so
  * instead of pretending. They are filled in by T2.10 (signing) and T2.12 (backup, share, picker).
  */
-export function createIosPlatform(): Platform {
+export function createIosPlatform(opts: { rootUri: string; convert?: (uri: string) => string }): Platform {
+  const toUrl = createFileUrl(opts.rootUri, opts.convert);
   return {
     appVersion: __APP_VERSION__,
     projectContact: null,
@@ -34,7 +35,8 @@ export function createIosPlatform(): Platform {
       throw new Error('sharing is not available in this build yet');
     },
     pickFile: async () => null,
-    fileUrl: (path) => Capacitor.convertFileSrc(path),
+    // A path from the image service is relative to the storage root; the web view needs the full file address.
+    fileUrl: (path) => toUrl(path).url,
     releaseFileUrl: () => undefined,
     keepAwake: async () => undefined,
     connectivity: browserConnectivity(),
