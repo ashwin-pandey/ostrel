@@ -62,15 +62,41 @@ index c8749a5..2af4679 100644
      implementation(libs.protobuf.javalite)
      implementation(libs.appdirs)
      if (iosRuntime) {
+diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+index 8364aa0..870cbec 100644
+--- a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
++++ b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+@@ -50,6 +50,7 @@ class NetworkHelper(
+                         maxSize = 5L * 1024 * 1024, // 5 MiB
+                     ),
+                 )
++        mextensionserver.net.LoopbackNet.install(builder)
+         builder.build()
+     }
+ 
 diff --git a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
-index 4ffd257..663ba3c 100644
+index 4ffd257..7645355 100644
 --- a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
 +++ b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
-@@ -10,26 +10,36 @@ import mextensionserver.controller.MExtensionServerController
+@@ -1,6 +1,10 @@
+ package mextensionserver
+ 
++import mextensionserver.controller.BridgeServices
++import mextensionserver.controller.LoaderExtensionHost
+ import mextensionserver.controller.MExtensionServerController
++import mextensionserver.net.LoopbackNet
++import java.nio.file.Path
+ 
+ /**
+  * JNI-friendly entry point for applications which embed the bridge in their
+@@ -10,26 +14,46 @@ import mextensionserver.controller.MExtensionServerController
  object EmbeddedBridge {
      private val lock = Any()
      private var controller: MExtensionServerController? = null
 +    private var activeTokenHash: ByteArray? = null
++
++    /** Tests replace the extension side; the folder is the data directory the host passed to `start`. */
++    var servicesFactory: ((Path) -> BridgeServices)? = null
 +    private val tokenPattern = Regex("^[0-9a-f]{64}$")
  
      @JvmStatic
@@ -92,7 +118,8 @@ index 4ffd257..663ba3c 100644
  
              initApplication(appDir)
 -            MExtensionServerController("127.0.0.1")
-+            MExtensionServerController("127.0.0.1", token)
++            LoopbackNet.loopbackOnly = true // every request goes to the host; nothing opens its own connection
++            MExtensionServerController("127.0.0.1", token, newServices(appDir))
                  .also {
                      it.start(port)
                      controller = it
@@ -100,13 +127,19 @@ index 4ffd257..663ba3c 100644
                  }.getPort()
          }
  
++    /** The io folder the host shares with the jar is `jvm-io` inside the data directory. */
++    private fun newServices(appDir: String?): BridgeServices {
++        val dir = Path.of(appDir ?: System.getProperty("java.io.tmpdir"))
++        return servicesFactory?.invoke(dir) ?: BridgeServices(LoaderExtensionHost(), dir.resolve("jvm-io").toFile())
++    }
++
 +    /** Only a hash is kept, so a restart can be recognised without holding the token itself. */
 +    private fun hash(token: String): ByteArray = java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
 +
      @JvmStatic
      fun pause() {
          synchronized(lock) {
-@@ -38,6 +48,7 @@ object EmbeddedBridge {
+@@ -38,6 +62,7 @@ object EmbeddedBridge {
              // hook still performs full cleanup when the process exits.
              controller?.pause()
              controller = null
@@ -114,7 +147,7 @@ index 4ffd257..663ba3c 100644
          }
      }
  
-@@ -46,6 +57,7 @@ object EmbeddedBridge {
+@@ -46,6 +71,7 @@ object EmbeddedBridge {
          synchronized(lock) {
              controller?.stop()
              controller = null
@@ -140,10 +173,10 @@ index 6a77e1a..5a28abe 100644
                      when (error) {
                          is MExtensionServerLoader.ExtensionNotLoadedException -> 409
 diff --git a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
-index e59c6c9..91ad792 100644
+index e59c6c9..916641b 100644
 --- a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
 +++ b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
-@@ -1,18 +1,29 @@
+@@ -1,18 +1,30 @@
  package mextensionserver.controller
  
  import fi.iki.elonen.NanoHTTPD
@@ -160,6 +193,7 @@ index e59c6c9..91ad792 100644
      private val bindHost: String? = null,
 +    /** When set, every request must carry `Authorization: Bearer <token>`; see [authorize]. */
 +    private val token: String? = null,
++    private val services: BridgeServices? = null,
  ) {
      private val logger = KotlinLogging.logger {}
      private var server: WebServer? = null
@@ -173,13 +207,21 @@ index e59c6c9..91ad792 100644
      fun start(port: Int) {
          try {
              server = WebServer(port)
-@@ -49,17 +60,72 @@ class MExtensionServerController(
+@@ -40,6 +52,7 @@ class MExtensionServerController(
+     fun pause() {
+         server?.stop()
+         server = null
++        services?.close() // a restart builds a new controller with new services
+         logger.info { "mextensionserver server stopped" }
+     }
+ 
+@@ -49,17 +62,72 @@ class MExtensionServerController(
  
      private inner class WebServer(
          port: Int,
 -    ) : NanoHTTPD(bindHost, port) {
 +    ) : NanoWSD(bindHost, port) {
-+        override fun openWebSocket(handshake: IHTTPSession): WebSocket = BridgeSocket(handshake)
++        override fun openWebSocket(handshake: IHTTPSession): WebSocket = BridgeSocket(handshake, requireNotNull(services))
 +
          override fun serve(session: IHTTPSession): Response =
 +            if (session.uri == HOST_PATH) hostEndpoint(session) else authorize(session) ?: route(session)
@@ -190,7 +232,7 @@ index e59c6c9..91ad792 100644
 +         * launch; the token copy is wiped when it is.
 +         */
 +        private fun hostEndpoint(session: IHTTPSession): Response {
-+            if (!authRequired) return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
++            if (!authRequired || services == null) return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
 +            if (!isWebsocketRequested(session)) return plain(UPGRADE_REQUIRED, "Upgrade Required")
 +            if (wrongPlace(session)) return plain(Response.Status.FORBIDDEN, "Forbidden")
 +            if (upgraded.get()) return plain(Response.Status.CONFLICT, "Conflict")
@@ -249,7 +291,7 @@ index e59c6c9..91ad792 100644
                      )
                  "/stop" -> {
                      newFixedLengthResponse("Server stopping").also {
-@@ -79,4 +145,14 @@ class MExtensionServerController(
+@@ -79,4 +147,14 @@ class MExtensionServerController(
                      }
              }
      }

@@ -47,6 +47,13 @@ class ErrorKindsTest {
     }
 
     @Test
+    fun `a network failure is a net error`() {
+        assertEquals("net_error", ErrorKinds.classify(java.net.SocketTimeoutException("timeout")).kind)
+        assertEquals("net_error", ErrorKinds.classify(java.net.UnknownHostException("host")).kind)
+        assertEquals("net_error", ErrorKinds.classify(java.io.IOException("blocked by the host: policy")).kind)
+    }
+
+    @Test
     fun `a missing extension and an http failure have their own kinds`() {
         assertEquals(
             "net_error",
