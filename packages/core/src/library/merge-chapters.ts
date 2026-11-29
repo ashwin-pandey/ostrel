@@ -15,6 +15,8 @@ export type NewChapter = {
   number: number | null;
   scanlator: string | null;
   uploadedAt: number;
+  /** When the Updates feed first saw it; null for the first fetch of a series, which never reaches the feed. */
+  foundAt: number | null;
   /** 0 is the newest chapter as returned by the source. */
   position: number;
 };
@@ -66,7 +68,7 @@ export function mergeChapters(existing: readonly Chapter[], fetched: readonly SC
     const old = byKey.get(f.key);
 
     if (!old) {
-      result.insert.push({ remoteKey: f.key, name: f.name, number, scanlator: f.scanlator ?? null, uploadedAt: f.uploadedAt ?? now, position: pos });
+      result.insert.push({ remoteKey: f.key, name: f.name, number, scanlator: f.scanlator ?? null, uploadedAt: f.uploadedAt ?? now, foundAt: existing.length === 0 ? null : now, position: pos });
       continue;
     }
 

@@ -10,6 +10,8 @@ import { createLibraryService } from './library/library-service';
 import { createImageLoader } from './images/image-loader';
 import { createChapterService } from './manga/chapter-service';
 import { createMangaService } from './manga/manga-service';
+import { trackRefreshes } from './updates/refresh-tracker';
+import { createUpdateService } from './updates/update-service';
 import type { Ports } from './ports';
 import { createSettingsService } from './settings/settings-service';
 import { createRepoManager } from './sources/repo-manager';
@@ -47,6 +49,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     ...invoker,
   };
   const library = createLibraryService(ports, { settings, images });
+  const tracked = trackRefreshes(createMangaService(ports, { sources: invoker }));
   return createStubCore({
     repos,
     sources,
@@ -56,7 +59,8 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     categories: createCategoryService(ports),
     history: createHistoryService(ports, { settings }),
     chapters: createChapterService(ports, { settings, invoke: invoker.invoke }),
-    manga: createMangaService(ports, { sources: invoker }),
+    manga: tracked.manga,
+    updates: createUpdateService(ports, { settings, manga: tracked.manga, isRefreshing: tracked.isRefreshing }),
     settings,
     backup: createBackupService(ports),
   });

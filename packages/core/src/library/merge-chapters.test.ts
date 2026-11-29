@@ -135,6 +135,23 @@ describe('mergeChapters', () => {
     expect(r.insert.map((c) => c.uploadedAt)).toEqual([NOW, 77]);
   });
 
+  describe('found_at for the Updates feed', () => {
+    it('chapters inserted into an empty series get found_at NULL (the first fetch never reaches the feed)', () => {
+      const r = mergeChapters([], [sc('b'), sc('a')], NOW);
+      expect(r.insert.map((c) => c.foundAt)).toEqual([null, null]);
+    });
+
+    it('later new chapters get found_at now', () => {
+      const r = mergeChapters([ch({ id: 1, remoteKey: 'a', position: 1 })], [sc('c'), sc('b'), sc('a')], NOW);
+      expect(r.insert.map((c) => [c.remoteKey, c.foundAt])).toEqual([['c', NOW], ['b', NOW]]);
+    });
+
+    it('a series whose only stored chapters are flagged missing still counts as having chapters', () => {
+      const r = mergeChapters([ch({ id: 1, remoteKey: 'old', missing: true, read: true })], [sc('new')], NOW);
+      expect(r.insert[0]?.foundAt).toBe(NOW);
+    });
+  });
+
   describe('chapter number recognition', () => {
     it('reads the number from the name when the source gives none', () => {
       const r = mergeChapters([], [sc('a', { name: 'Ch.12.5: Title' }), sc('b', { name: 'Chapter 3' })], NOW, { mangaTitle: 'Example Series' });

@@ -47,6 +47,45 @@ async function setup(opts: { chapters?: number } = {}) {
   return { ports, db, fake, manga, sources, chapterRows };
 }
 
+describe('MangaService.refresh and the Updates feed columns', () => {
+  const chapters = (...keys: string[]) => keys.map((k) => ({ key: k, name: `Chapter ${k}` }));
+  const found = async (db: Awaited<ReturnType<typeof setup>>['db']) => db.query<{ remote_key: string; found_at: number | null }>('SELECT remote_key, found_at FROM chapter WHERE manga_id = 1 ORDER BY remote_key');
+  const lastNew = async (db: Awaited<ReturnType<typeof setup>>['db']) => (await db.query<{ last_new_chapter_at: number | null }>('SELECT last_new_chapter_at FROM manga WHERE id = 1'))[0]?.last_new_chapter_at;
+
+  it('new chapters of a series that had chapters get found_at now and set last_new_chapter_at', async () => {
+    const { manga, fake, db } = await setup();
+    fake.update = { manga: { key: 'a', title: 'Old Title' }, chapters: chapters('c3', 'c2', 'c1') };
+    const r = await manga.refresh(1);
+    expect(r.newCount).toBe(1);
+    expect(await found(db)).toEqual([{ remote_key: 'c1', found_at: null }, { remote_key: 'c2', found_at: null }, { remote_key: 'c3', found_at: NOW }]);
+    expect(await lastNew(db)).toBe(NOW);
+  });
+
+  it('the first fetch of an empty series sets neither found_at nor last_new_chapter_at', async () => {
+    const { manga, fake, db } = await setup({ chapters: 0 });
+    fake.update = { manga: { key: 'a', title: 'Old Title' }, chapters: chapters('c2', 'c1') };
+    const r = await manga.refresh(1);
+    expect(r.newCount).toBe(2);
+    expect((await found(db)).every((c) => c.found_at === null)).toBe(true);
+    expect(await lastNew(db)).toBeNull();
+  });
+
+  it('a refresh with nothing new leaves last_new_chapter_at alone', async () => {
+    const { manga, fake, db } = await setup();
+    await db.exec('UPDATE manga SET last_new_chapter_at = 123 WHERE id = 1');
+    fake.update = { manga: { key: 'a', title: 'Old Title' }, chapters: chapters('c2', 'c1') };
+    expect((await manga.refresh(1)).newCount).toBe(0);
+    expect(await lastNew(db)).toBe(123);
+  });
+
+  it('a details-only refresh changes neither column', async () => {
+    const { manga, fake, db } = await setup();
+    fake.update = { manga: { key: 'a', title: 'Renamed' }, chapters: [] };
+    await manga.refresh(1, { details: true, chapters: false });
+    expect(await lastNew(db)).toBeNull();
+  });
+});
+
 describe('MangaService.get', () => {
   it('returns the series and its chapters, newest (position 0) first', async () => {
     const { manga } = await setup();

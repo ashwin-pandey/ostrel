@@ -36,4 +36,11 @@ describe('createCore wires the implemented services', () => {
     expect(await core.backup.export()).toBeInstanceOf(Uint8Array);
     expect(await core.images.usage()).toEqual({ bytes: 0, count: 0 }); // built in T3.4
   });
+
+  it('updates is built: status and feed work instead of throwing NotImplementedError', async () => {
+    const core = await createCore(createFakePorts());
+    expect(core.updates.status()).toEqual({ running: false, total: 0, done: 0, failed: 0 });
+    expect(await core.updates.feed({ limit: 5 })).toEqual([]);
+    expect(await core.updates.run({ trigger: 'manual' })).toMatchObject({ checked: 0, stoppedBy: 'done' });
+  });
 });
