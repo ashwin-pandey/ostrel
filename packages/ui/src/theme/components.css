@@ -743,3 +743,23 @@ h2.sh,
   flex: none;
   margin-right: 8px;
 }
+
+/* ---------- Pull to refresh ---------- */
+.ptr__indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--fg-3);
+  transition: height 180ms ease;
+}
+.ptr__indicator--pulling {
+  transition: none; /* follows the finger */
+}
+@media (prefers-reduced-motion: reduce) {
+  .ptr__indicator {
+    transition: none;
+  }
+}

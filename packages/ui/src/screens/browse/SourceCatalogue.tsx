@@ -9,6 +9,7 @@ import { CoverGrid } from '../../components/CoverGrid';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { InlineError } from '../../components/InlineError';
+import { PullToRefresh } from '../../components/PullToRefresh';
 import { ScreenBar } from '../../components/ScreenBar';
 import { useNearEnd } from '../../lib/use-near-end';
 import { browseRoutes } from '../../routes';
@@ -71,6 +72,7 @@ export function SourceCatalogue() {
 
   return (
     <main className="screen">
+      <PullToRefresh onRefresh={() => list.refetch()}>
       <ScreenBar
         title={name}
         back={{ to: browseRoutes.sources, label: 'Browse' }}
@@ -139,6 +141,7 @@ export function SourceCatalogue() {
           }}
         />
       ) : null}
+    </PullToRefresh>
     </main>
   );
 }

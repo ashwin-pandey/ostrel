@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { Chip } from '../../components/Chip';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
+import { PullToRefresh } from '../../components/PullToRefresh';
 import { formatAgo, hostOf } from '../../lib/format';
 import { browseRoutes } from '../../routes';
 import { describeError } from './errors';
@@ -83,7 +84,7 @@ export function Repositories() {
   const refreshedAt = Math.max(0, ...repos.data.map((r) => r.lastRefreshedAt ?? 0));
   const changed = refresh.data?.filter((r) => r === 'key-changed').length ?? 0;
   return (
-    <>
+    <PullToRefresh onRefresh={() => refresh.mutateAsync(repos.data.map((r) => r.id))}>
       <div className="toolbar">
         <button type="button" className="btn btn--sm" aria-label="Refresh" disabled={refresh.isPending} onClick={() => refresh.mutate(repos.data.map((r) => r.id))}>
           <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -109,6 +110,6 @@ export function Repositories() {
           Add repository
         </Link>
       </div>
-    </>
+    </PullToRefresh>
   );
 }
