@@ -1,6 +1,7 @@
 /* ---------- Series detail, chapters, history ---------- */
 .detail__head {
   display: flex;
+  align-items: flex-start;
   gap: 14px;
   padding: 4px 16px 12px;
 }
@@ -38,9 +39,11 @@
   margin: 4px 0 8px;
 }
 .detail__actions {
-  display: flex;
-  justify-content: space-around;
-  padding: 2px 8px 12px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  justify-items: center;
+  padding: 2px 16px 12px;
 }
 .detail__act {
   display: flex;
@@ -228,14 +231,20 @@
   outline-offset: 2px;
   border-radius: 10px;
 }
+/* Pinned above the floating tab bar whatever the length of the page (sticky would leave it under a short chapter list). */
 .sticky-cta {
-  position: sticky;
+  position: fixed;
+  left: 16px;
+  right: 16px;
   bottom: calc(var(--tabbar-bottom) + 66px + 12px);
   display: flex;
-  margin: 12px 16px 0;
   justify-content: center;
   gap: 8px;
   z-index: 30;
+}
+/* Room for the pinned button under the last chapter. */
+.detail--cta {
+  padding-bottom: calc(var(--tabbar-bottom) + 66px + 12px + 48px + 12px);
 }
 
 .pick-list {

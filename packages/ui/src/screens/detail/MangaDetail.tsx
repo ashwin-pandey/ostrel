@@ -120,7 +120,7 @@ export function MangaDetail() {
     });
 
   return (
-    <main className="screen detail">
+    <main className={`screen detail${!selected && target ? ' detail--cta' : ''}`}>
       {selected ? (
         <ScreenBar
           title={`${selected.size} selected`}
