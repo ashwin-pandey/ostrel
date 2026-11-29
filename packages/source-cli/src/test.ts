@@ -64,6 +64,32 @@ function recordedHost(manifest: Manifest, recordings: Recording[]): HostApi {
   return host;
 }
 
+/** Globals a source might expect from a browser or Node, and what to use in the sandbox instead. */
+const UNAVAILABLE: Record<string, string> = {
+  fetch: 'use http.request (needs the net permission)',
+  XMLHttpRequest: 'use http.request (needs the net permission)',
+  setTimeout: 'there are no timers: await the host calls instead',
+  setInterval: 'there are no timers: await the host calls instead',
+  window: 'there is no browser: parse markup with html.parse',
+  document: 'there is no DOM: parse markup with html.parse',
+  require: 'bundle what you need into index.js; Node modules do not exist',
+  process: 'there is no Node here',
+  Buffer: 'use crypto.base64Encode and crypto.base64Decode for text',
+  localStorage: 'use storage (needs the storage permission)',
+  WebAssembly: 'running other code is not allowed',
+};
+
+/** Turns the sandbox's bare "'x' is not defined" into a message that says what is available and what to do. */
+function explainUnavailable(message: string, permissions: readonly string[]): string | null {
+  const name = /^'?([A-Za-z_$][\w$]*)'? is not defined/.exec(message.replace(/^ReferenceError:\s*/, ''))?.[1];
+  if (!name) return null;
+  if (name === 'http' && !permissions.includes('net')) return `"http" is not available: the manifest needs the net permission (and the domains it may contact)`;
+  if (name === 'storage' && !permissions.includes('storage')) return `"storage" is not available: the manifest needs the storage permission`;
+  const hint = UNAVAILABLE[name];
+  if (hint) return `"${name}" is not available in the sandbox: ${hint}`;
+  return `"${name}" is not defined. The sandbox provides only http (net permission), html, crypto, storage (storage permission), log and the language built-ins`;
+}
+
 function describeIssues(e: unknown): string {
   if (e instanceof z.ZodError) return e.issues.map((i) => `${i.path.join('.') || '(result)'}: ${i.message}`).join('; ');
   return e instanceof Error ? e.message : String(e);
@@ -96,7 +122,7 @@ export async function testSource(srcDir: string, opts: { runner?: Runner } = {})
       return value;
     } catch (e) {
       if (optional && e instanceof Error && NO_METHOD.test(e.message)) results.push({ method, status: 'skipped', detail: 'not implemented' });
-      else results.push({ method, status: 'failed', detail: describeIssues(e) });
+      else results.push({ method, status: 'failed', detail: (e instanceof Error && explainUnavailable(e.message, manifest.permissions)) || describeIssues(e) });
       return undefined;
     }
   }

@@ -1,5 +1,6 @@
 // Entry point of the Node `worker_threads` worker used by the runner tests.
 import { parentPort, workerData } from 'node:worker_threads';
+import { createHtmlHost } from '../html-host';
 import { serveWorker } from '../worker';
 
 if (!parentPort) throw new Error('not a worker');
@@ -13,8 +14,12 @@ if ((workerData as { mode?: string } | null)?.mode === 'hang') {
 } else if ((workerData as { mode?: string } | null)?.mode === 'crash') {
   process.exit(3);
 } else {
-  serveWorker({
-    postMessage: (m) => port.postMessage(m),
-    onMessage: (cb) => port.on('message', cb),
-  });
+  // The `html` namespace is worker-local (cheerio), exactly as in the app's worker.
+  serveWorker(
+    {
+      postMessage: (m) => port.postMessage(m),
+      onMessage: (cb) => port.on('message', cb),
+    },
+    { localHost: createHtmlHost() },
+  );
 }
