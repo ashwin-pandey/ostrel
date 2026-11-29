@@ -32,6 +32,38 @@ public enum ExtWebPolicy {
         return nil
     }
 
+    /// After this many seconds without a clearance cookie a hidden view is shown to the person as a sheet, so an interactive challenge
+    /// can be completed. The host decides that; the jar cannot ask for it.
+    public static let escalationSeconds = 8.0
+
+    /// Navigations of a **sub-frame** (and what a page loads) may also use the schemes that never reach the network: `about:blank`,
+    /// `about:srcdoc`, `data:`, and a `blob:` whose origin is an allowed https address. A challenge page builds its frames and workers
+    /// from those; cancelling them stalls it. The main frame keeps `allowsNavigation` (https only).
+    public static func allowsSubframeNavigation(to string: String) -> Bool {
+        if string == "about:blank" || string == "about:srcdoc" { return true }
+        let lower = string.lowercased()
+        if lower.hasPrefix("data:") { return true }
+        if lower.hasPrefix("blob:") {
+            let rest = String(string.dropFirst(5))
+            return rest.lowercased().hasPrefix("https://") && allowsNavigation(to: rest)
+        }
+        return allowsNavigation(to: string)
+    }
+
+    public static func refusalReason(forSubframe string: String) -> String? {
+        if allowsSubframeNavigation(to: string) { return nil }
+        if string.lowercased().hasPrefix("blob:") { return "blob-origin" }
+        return refusalReason(for: string) ?? "scheme"
+    }
+
+    /// The scheme of an address as one plain word, for the log: `https`, `blob`, `about`, `data`; `other` when it is long or odd,
+    /// `none` when there is none. Never any other part of the address.
+    public static func schemeWord(of string: String) -> String {
+        guard let r = string.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) else { return "none" }
+        let word = String(string[r].dropLast()).lowercased()
+        return word.count <= 16 ? word : "other"
+    }
+
     /// The one User-Agent the host owns: the HTTP path and the extension WebView both send exactly this, because a
     /// clearance cookie is bound to it. A browser-style string (some sources refuse requests without one).
     public static let hostUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
@@ -163,8 +195,17 @@ public enum WebFlowLog {
     public static func view(id: String, visible: Bool) -> String { "[JvmServer] web.view id=\(shortId(id)) visible=\(visible)" }
     public static func navStart(count: Int) -> String { "[JvmServer] web.nav start n=\(count)" }
     public static func navFinish(count: Int) -> String { "[JvmServer] web.nav finish n=\(count)" }
-    public static func navCancel(reason: String) -> String { "[JvmServer] web.nav cancel reason=\(shortId(reason))" }
-    public static let navFail = "[JvmServer] web.nav fail"
+    public static func navCancel(reason: String, scheme: String, mainFrame: Bool) -> String {
+        "[JvmServer] web.nav cancel reason=\(shortId(reason)) scheme=\(shortId(scheme)) frame=\(mainFrame ? "main" : "sub")"
+    }
+    public static func navFail(domain: String, code: Int, mainFrame: Bool) -> String {
+        // An error domain is a plain dotted name (`NSURLErrorDomain`); anything else is not logged as given.
+        let plain = domain.range(of: "^[A-Za-z0-9._]{1,40}$", options: .regularExpression) != nil ? domain : "other"
+        return "[JvmServer] web.nav fail domain=\(plain) code=\(code) frame=\(mainFrame ? "main" : "sub")"
+    }
+    public static func escalate(afterSeconds: Double) -> String { "[JvmServer] web.escalate visible after=\(Int(afterSeconds))s" }
+    public static func result(passed: Bool, ms: Int) -> String { "[JvmServer] web.result \(passed ? "passed" : "failed") ms=\(ms)" }
+    public static func poll(cookies: Int, clearance: Bool) -> String { "[JvmServer] web.poll cookies=\(cookies) clearance=\(yn(clearance))" }
     public static func cookies(total: Int, kept: Int, clearance: Bool) -> String { "[JvmServer] web.cookies total=\(total) kept=\(kept) clearance=\(yn(clearance))" }
     /// What the host takes from the web view after a solve (before the filter and after it).
     public static func handoff(total: Int, kept: Int, clearance: Bool) -> String { "[JvmServer] web.handoff total=\(total) kept=\(kept) clearance=\(yn(clearance))" }
@@ -204,5 +245,31 @@ public enum ExtWebRules {
         let data = (try? JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys])) ?? Data("[]".utf8)
         return String(decoding: data, as: UTF8.self)
     }()
+}
+
+/// What a challenge page looks like from outside: its title. The challenge pages of the common bot protections set one of a few
+/// well-known titles while they run, and the real page replaces it.
+public enum ChallengePage {
+    private static let markers = ["just a moment", "attention required", "checking your browser", "please wait", "ddos-guard", "verifying you are human", "verify you are human", "one more step", "security check"]
+
+    public static func looksLikeChallenge(title: String) -> Bool {
+        let t = title.lowercased()
+        return markers.contains { t.contains($0) }
+    }
+
+    /// A page is passed when it has a title and it is not a challenge title (no title yet is not an answer).
+    public static func isPassed(title: String?) -> Bool {
+        guard let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return false }
+        return !looksLikeChallenge(title: t)
+    }
+
+    /// Whether `url` is the page the solve started from: same host and path, and every query item of the original still there (a
+    /// challenge adds its own, such as `__cf_chl_tk`).
+    public static func isOriginalPage(_ url: String, original: String) -> Bool {
+        guard let a = URLComponents(string: url), let b = URLComponents(string: original), let ha = a.host?.lowercased(), let hb = b.host?.lowercased(),
+              ha == hb, a.path == b.path else { return false }
+        let have = Set((a.queryItems ?? []).map { "\($0.name)=\($0.value ?? "")" })
+        return (b.queryItems ?? []).allSatisfy { have.contains("\($0.name)=\($0.value ?? "")") }
+    }
 }
 

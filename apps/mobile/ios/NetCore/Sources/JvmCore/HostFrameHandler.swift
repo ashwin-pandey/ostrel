@@ -34,10 +34,15 @@ public struct WebOpenRequest: Equatable {
     public let userAgent: String
     public let visible: Bool
     public let timeoutMs: Int
+    /// Seconds after which a hidden view is shown to the person (the host's decision; nil for a view that is already visible).
+    public let escalateAfter: Double?
 }
 
 public enum WebSolveResult {
+    /// A clearance cookie appeared.
     case solved(url: String, cookies: [ExtCookie])
+    /// The page the solve started from loaded with no challenge in front of it (the site did not ask after all).
+    case passed(url: String, cookies: [ExtCookie])
     case failed(code: String)
 }
 
@@ -319,7 +324,7 @@ public final class HostFrameHandler {
         guard let callId = obj["callId"] as? String, let method = obj["method"] as? String, let url = obj["url"] as? String else { return close(4400) }
         guard Self.allowedMethods.contains(method) else { return netErr(id, "unsupported_method", "only GET, POST and HEAD") }
         // The jar says which package a request belongs to; it has to be the package of the call the host knows under that id.
-        if let claimed = obj["package"] {
+        if let claimed = obj["pkg"] {
             guard let pkg = claimed as? String, Self.isSafePkg(pkg), callPackage[callId] == pkg else { return netErr(id, "blocked", "the request does not belong to that call's package") }
         }
         let body = obj["body"] as? [String: Any]
@@ -391,6 +396,11 @@ public final class HostFrameHandler {
             flow(WebFlowLog.policyBlocked(reason: "no-web-view"))
             return webErr(id, "unsupported", "no extension web view on this build")
         }
+        // The jar names the package of the call too (`pkg`); it has to be the package of the call the host knows under that id.
+        if let claimed = obj["pkg"], !((claimed as? String).map { Self.isSafePkg($0) && callPackage[callId] == $0 } ?? false) {
+            flow(WebFlowLog.policyBlocked(reason: "package"))
+            return webErr(id, "blocked", "web.open does not belong to that call's package")
+        }
         // A web view belongs to a call the host itself has in flight: its ids are random, so the jar's code cannot name another one.
         guard pending[callId] != nil else {
             flow(WebFlowLog.policyBlocked(reason: "unknown-call"))
@@ -420,7 +430,7 @@ public final class HostFrameHandler {
         views[viewId] = (callId, host)
         webOpenedAt[viewId] = now()
         let request = WebOpenRequest(viewId: viewId, callId: callId, sourceKey: obj["sourceKey"] as? String, url: url, userAgent: ua,
-                                     visible: visible, timeoutMs: timeout)
+                                     visible: visible, timeoutMs: timeout, escalateAfter: visible ? nil : ExtWebPolicy.escalationSeconds)
         flow(WebFlowLog.view(id: viewId, visible: visible))
         emit(["v": 1, "t": "web.opened", "id": id, "viewId": viewId])
         web.open(request) { [weak self] result in self?.webFinished(viewId, request, host, result) }
@@ -442,12 +452,21 @@ public final class HostFrameHandler {
             views[viewId] = nil
             _ = coordinator.event(code == "timeout" ? .timedOut : (code == "aborted" ? .closedByUser : .navigationFailed), forCall: v.callId)
             done(false, code)
-        case .solved(let url, let cookies):
-            flow(WebFlowLog.result(solved: true, code: nil, ms: msSince(started)))
+        case .solved(let url, let cookies), .passed(let url, let cookies):
+            var passed = false
+            if case .passed = result { passed = true }
+            flow(passed ? WebFlowLog.result(passed: true, ms: msSince(started)) : WebFlowLog.result(solved: true, code: nil, ms: msSince(started)))
             let kept = ExtCookieFilter.filter(cookies, forHost: host)
             let clearance = ExtCookieFilter.hasClearance(kept, forHost: host)
             flow(WebFlowLog.handoff(total: cookies.count, kept: kept.count, clearance: clearance))
-            guard clearance, let web else {
+            // A solve needs the clearance cookie. A page that simply loaded (nothing was asked of it) needs nothing: with no cookies
+            // to hand over the jar's retry can go ahead; with cookies they go to core like any others.
+            if passed && kept.isEmpty {
+                views[viewId] = nil
+                _ = coordinator.event(.loaded(hasClearance: false), forCall: v.callId)
+                return done(true, nil)
+            }
+            guard clearance || passed, let web else {
                 views[viewId] = nil
                 _ = coordinator.event(.navigationFailed, forCall: v.callId)
                 return done(false, "internal")
@@ -465,7 +484,7 @@ public final class HostFrameHandler {
                 guard let self, self.views[viewId] != nil else { return }
                 self.flow(WebFlowLog.ackOk(ms: self.msSince(ackStarted)))
                 self.views[viewId] = nil
-                _ = self.coordinator.event(.loaded(hasClearance: true), forCall: v.callId)
+                _ = self.coordinator.event(.loaded(hasClearance: clearance), forCall: v.callId)
                 done(true, nil)
             }
         }
