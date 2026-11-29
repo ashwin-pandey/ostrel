@@ -12,7 +12,7 @@ async function setup() {
   const ports = createFakePorts();
   const jvm = createFakeJvm('running');
   ports.jvm = jvm;
-  const core = await createCore(ports);
+  const core = await createCore(ports, { reloadPackages: false });
   await ports.db.exec("INSERT INTO source_pkg(id,pkg_id,version,sdk,sha256,content_warning,domains_json,perms_json,signing_key,trusted_at,backend) VALUES (1,'com.example.ext',1,15,'x','safe','[]','[]','k',5,'jvm')");
   await ports.db.exec("INSERT INTO source(id,source_pkg_id,key,name,lang) VALUES (1,1,'42','S','en')");
   const seen: HttpRequest[] = [];

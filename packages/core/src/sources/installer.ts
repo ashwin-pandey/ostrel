@@ -37,6 +37,8 @@ export type InstallerOptions = {
    * calls can be cancelled. `createCore` wires it to the invoker's call registry.
    */
   onDeactivate?: (pkgRowId?: number) => void;
+  /** Called after an Android package was unloaded from the JVM by an uninstall, so whatever is remembered about it can go. */
+  onJvmUnload?: (pkg: string) => void;
 };
 
 type Extracted = { manifest: Uint8Array; code: Uint8Array; icon?: Uint8Array };
@@ -436,7 +438,10 @@ export function createSourceInstaller(
           });
         }
         options.onDeactivate?.(pkgRowId);
-        if (row.backend === 'jvm') await ports.jvm?.uninstallApk(row.pkg_id).catch(() => undefined);
+        if (row.backend === 'jvm') {
+          await ports.jvm?.uninstallApk(row.pkg_id).catch(() => undefined);
+          options.onJvmUnload?.(row.pkg_id);
+        }
         // The highest-installed-version memory is deliberately kept.
         await files.removeRecursive(`sources/${row.signing_key}/${row.pkg_id}`);
       }),

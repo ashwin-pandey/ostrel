@@ -17,6 +17,15 @@ export type FakeJvm = JvmPort & {
   /** What `inspectApk` and `installApk` report for a path. Default: a package named after the path with a made-up signer. */
   inspect: (path: string) => JvmInstalled | Promise<JvmInstalled>;
   inspected: string[];
+  /**
+   * Behave like the real jar: a package is known only after `installApk`, `stop` forgets all of them, and a call for an unknown
+   * package fails with code `not_loaded`. Off by default so older tests need no install step.
+   */
+  strictLoaded: boolean;
+  /** Milliseconds `installApk` takes (a first conversion is slow). */
+  installDelayMs: number;
+  /** When set, `installApk` rejects with it. */
+  installError: Error | null;
   /** Every `fetchImage` request, in order. */
   imageCalls: JvmImageRequest[];
   /** Answers `fetchImage`. Default: unsupported. */
@@ -40,6 +49,9 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
     running: null,
     installed: new Map(),
     inspected: [],
+    strictLoaded: false,
+    installDelayMs: 0,
+    installError: null,
     imageCalls: [],
     onFetchImage: async () => {
       throw Object.assign(new Error('fetchImage is not supported'), { code: 'unsupported' });
@@ -63,6 +75,7 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
     },
     async stop() {
       status = { state: 'stopped' };
+      if (fake.strictLoaded) fake.installed.clear(); // a new JVM has nothing loaded
     },
     async inspectApk(req) {
       fake.inspected.push(req.path);
@@ -70,18 +83,25 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
     },
     async installApk(req) {
       fake.installs.push(req);
+      if (fake.installDelayMs > 0) await new Promise((r) => setTimeout(r, fake.installDelayMs));
+      if (fake.installError) throw fake.installError;
       const info = await fake.inspect(req.path);
       fake.installed.set(info.pkg, info);
       return info;
     },
     async fetchImage(req) {
       fake.imageCalls.push(req);
+      if (fake.strictLoaded && !fake.installed.has(req.pkg)) throw Object.assign(new Error(`package ${req.pkg} is not loaded`), { code: 'not_loaded' });
       return fake.onFetchImage(req);
     },
     async uninstallApk(pkg) {
       fake.installed.delete(pkg);
     },
     async call(req, opts) {
+      if (fake.strictLoaded && !fake.installed.has(req.pkg)) {
+        fake.calls.push({ ...req });
+        throw Object.assign(new Error(`package ${req.pkg} is not loaded`), { code: 'not_loaded' });
+      }
       const entry: FakeJvmCall = opts?.signal ? { ...req, signal: opts.signal } : { ...req };
       fake.calls.push(entry);
       return fake.onCall(entry);

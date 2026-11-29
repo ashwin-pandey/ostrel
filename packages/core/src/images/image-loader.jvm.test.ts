@@ -12,7 +12,7 @@ async function setup() {
   const ports = createFakePorts();
   const jvm = createFakeJvm('running');
   ports.jvm = jvm;
-  const core = await createCore(ports);
+  const core = await createCore(ports, { reloadPackages: false });
   await ports.db.exec("INSERT INTO source_pkg(id,pkg_id,version,sdk,sha256,content_warning,domains_json,perms_json,signing_key,trusted_at,backend) VALUES (1,'com.example.ext',1,15,'x','safe','[]','[]','k',5,'jvm')");
   await ports.db.exec("INSERT INTO source(id,source_pkg_id,key,name,lang,home_url) VALUES (1,1,'42','S','en','http://site.example.invalid/')");
   let n = 0;
@@ -128,7 +128,7 @@ describe('large response bodies reach the JVM as a file (J2.3 hand-off)', () => 
     const ports = createFakePorts();
     ports.jvm = createFakeJvm('running');
     await ports.files.write('jvm-net/old.bin', new Uint8Array([1]));
-    await createCore(ports);
+    await createCore(ports, { reloadPackages: false });
     expect(await ports.files.list('jvm-net')).toEqual([]);
   });
 });
