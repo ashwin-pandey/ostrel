@@ -23,9 +23,10 @@ import { createSourceInstaller, recoverInstalls, type InstallerOptions } from '.
 import { createCallRegistry } from './sources/call-registry';
 import { createGateway } from './net/gateway';
 import { createInvoker } from './sources/invoker';
+import { createHostPolicy } from './sources/host-policy';
 import { createJvmBridge } from './sources/jvm-bridge';
 import { createJvmRunner } from './sources/jvm-runner';
-import { createSourcePreferences } from './sources/preferences';
+import { createSourcePreferences, createStoredPreferences } from './sources/preferences';
 import { createUpdateChecker } from './sources/update-checker';
 
 export type { Core } from './core-api';
@@ -52,15 +53,23 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   const calls = createCallRegistry();
   // Android extensions: only on a device with a JVM adapter. The bridge answers the JVM's network requests through the same gateway.
   const gateway = createGateway(ports);
-  const jvmBridge = ports.jvm ? createJvmBridge(ports, { gateway }) : undefined;
+  const hostPolicy = createHostPolicy(ports);
+  const jvmBridge = ports.jvm ? createJvmBridge(ports, { gateway, policy: hostPolicy }) : undefined;
   jvmBridge?.attach();
-  const invoker = createInvoker(ports, { calls, gateway, ...(ports.jvm && jvmBridge ? { jvmRunner: createJvmRunner(ports.jvm), jvmBridge } : {}), ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
+  const invoker = createInvoker(ports, { calls, gateway, ...(ports.jvm && jvmBridge ? { jvmRunner: createJvmRunner(ports.jvm, { heapLimitMb: hostPolicy.jvmHeapLimitMb }), jvmBridge, jvmPrefs: { launchKey: async () => (await (ports.jvm as NonNullable<typeof ports.jvm>).status()).launchId ?? 'app-run', values: createStoredPreferences(ports) } } : {}), ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
   const images = createImageLoader(ports, { ...(ports.jvm && jvmBridge ? { jvm: ports.jvm, jvmBridge } : {}), ...(options.runner || ports.jvm ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
   const sources = {
     ...createSourceInstaller(ports, { ...options, onDeactivate: (id) => calls.abort(id) }),
     ...createUpdateChecker(ports, repos),
     ...invoker,
     ...createSourcePreferences(ports, { invoke: invoker.invoke }),
+    contactedDomains: hostPolicy.contactedDomains,
+    approveHost: hostPolicy.approveHost,
+    revokeHost: hostPolicy.revokeHost,
+    jvmStrictMode: hostPolicy.jvmStrictMode,
+    setJvmStrictMode: hostPolicy.setJvmStrictMode,
+    jvmHeapLimitMb: hostPolicy.jvmHeapLimitMb,
+    setJvmHeapLimitMb: hostPolicy.setJvmHeapLimitMb,
   };
   const library = createLibraryService(ports, { settings, images });
   const tracked = trackRefreshes(createMangaService(ports, { sources: invoker }));

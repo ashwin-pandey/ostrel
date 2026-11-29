@@ -10,6 +10,7 @@ import { NoRunnerError, RepoKeyChangedError, SourceDisabledError, SourceError, S
 import type { CallRegistry } from './call-registry';
 import { createHostApi, type LogLine } from './host-api';
 import type { JvmBridge } from './jvm-bridge';
+import type { SettingValue } from '../core-api';
 import { toSourcePkg } from './rows';
 
 export type InvokerOptions = {
@@ -18,6 +19,11 @@ export type InvokerOptions = {
   jvmRunner?: Runner;
   /** Lets the JVM's network requests find the call (budget, abort) they belong to. Needed with `jvmRunner`. */
   jvmBridge?: JvmBridge;
+  /**
+   * Android extensions only: the stored preferences of a source and an identifier that changes with every JVM launch. The first
+   * call of a launch sends the stored values to the extension (it may not keep them itself); a failing push never fails the call.
+   */
+  jvmPrefs?: { launchKey(): Promise<string>; values(sourceId: number): Promise<[string, SettingValue][]> };
   /** Source calls running at once across all sources (default 4). The runner has its own worker limit; the lower one wins. */
   maxConcurrentCalls?: number;
   gateway?: Gateway;
@@ -138,6 +144,8 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
   const { db, files, clock } = ports;
   const gateway = options.gateway ?? createGateway(ports);
   const slots = createSemaphore(Math.max(1, options.maxConcurrentCalls ?? 4));
+  /** Sources whose preferences were sent in the current launch (value: the launch key). */
+  const pushedIn = new Map<number, string>();
 
   /** Counts one failure: restarts the 24 h period when it is stale or lies in the future (clock moved back). */
   async function recordError(pkgRowId: number, message: string): Promise<void> {
@@ -246,6 +254,15 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
         const callId = globalThis.crypto.randomUUID();
         const unregister = options.jvmBridge?.register(callId, { sourceId, budget, signal: controller.signal });
         try {
+          if (method !== 'setPreference' && options.jvmPrefs) {
+            const launch = await options.jvmPrefs.launchKey().catch(() => 'unknown');
+            if (pushedIn.get(sourceId) !== launch) {
+              pushedIn.set(sourceId, launch);
+              for (const [key, value] of await options.jvmPrefs.values(sourceId).catch(() => [])) {
+                await runner.call({ kind: 'jvm', pkg: pkg.pkgId, callId, sourceKey: source.key, method: 'setPreference', args: [key, value], signal: controller.signal }).catch(() => undefined);
+              }
+            }
+          }
           raw = await runner.call({ kind: 'jvm', pkg: pkg.pkgId, callId, sourceKey: source.key, method, args, signal: controller.signal });
         } finally {
           unregister?.();

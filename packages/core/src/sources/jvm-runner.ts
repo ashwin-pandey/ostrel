@@ -4,6 +4,8 @@ import type { JvmPort } from '../ports';
 export type JvmRunnerOptions = {
   /** Wall-clock budget per call in ms (default 45 000, like the JS runner). A stuck JVM thread cannot be killed, so the budget is enforced here too. */
   watchdogMs?: number;
+  /** The heap limit to start a stopped JVM with (the user's setting). */
+  heapLimitMb?: () => Promise<number>;
 };
 
 /** No call may ask for more than this, whatever `budgetMs` says (the host's own deadline is the call timeout plus 5 s). */
@@ -22,7 +24,10 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
     const status = await jvm.status();
     if (status.state === 'running') return;
     if (status.state === 'unavailable') throw new SandboxError(`the Android extension runtime is not available${status.detail ? `: ${status.detail}` : ''}`, { fatal: true });
-    starting ??= jvm.start().finally(() => {
+    starting ??= (async () => {
+      const heap = await opts.heapLimitMb?.();
+      await jvm.start(heap === undefined ? undefined : { heapLimitMb: heap });
+    })().finally(() => {
       starting = undefined;
     });
     await starting;

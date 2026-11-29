@@ -4,6 +4,7 @@ import type { Ports } from '../ports';
 import { SourceError, SourceResultError } from './errors';
 
 const PREFIX = 'pref:';
+const SECRET_MARK = 'pref-secret:';
 const MAX_LIST = 200;
 
 const secretKey = (sourceId: number, key: string) => `source-pref:${sourceId}:${key}`;
@@ -75,8 +76,11 @@ export function createSourcePreferences(ports: Ports, deps: { invoke: SourceServ
       const def = (await defsOf(sourceId)).find((d) => d.key === key);
       if (!def) throw new Error(`the source has no setting named "${key}"`);
       if (!fits(def, value)) throw new Error(`"${String(value).slice(0, 40)}" is not a valid value for "${key}"`);
-      if (def.type === 'text' && def.secret) await secrets.set(secretKey(sourceId, key), value as string);
-      else {
+      if (def.type === 'text' && def.secret) {
+        await secrets.set(secretKey(sourceId, key), value as string);
+        // The secret store cannot list its keys, so a marker remembers which secret preferences exist (for the push after a restart).
+        await db.exec("INSERT INTO source_storage(source_id, key, value) VALUES (?,?, 'secret') ON CONFLICT(source_id, key) DO NOTHING", [sourceId, SECRET_MARK + key]);
+      } else {
         await db.exec('INSERT INTO source_storage(source_id, key, value) VALUES (?,?,?) ON CONFLICT(source_id, key) DO UPDATE SET value = excluded.value', [sourceId, PREFIX + key, JSON.stringify(value)]);
       }
       try {
@@ -85,5 +89,27 @@ export function createSourcePreferences(ports: Ports, deps: { invoke: SourceServ
         if (!(e instanceof SourceError && e.code === 'NO_METHOD')) throw e; // the value is kept either way
       }
     },
+  };
+}
+
+/** Every stored preference of a source as `[key, value]`, secret texts included: what the extension is sent after a JVM launch. */
+export function createStoredPreferences(ports: Ports): (sourceId: number) => Promise<[string, SettingValue][]> {
+  return async (sourceId) => {
+    const rows = await ports.db.query<{ key: string; value: string }>("SELECT key, value FROM source_storage WHERE source_id = ? AND (key LIKE 'pref:%' OR key LIKE 'pref-secret:%') ORDER BY key", [sourceId]);
+    const out: [string, SettingValue][] = [];
+    for (const r of rows) {
+      if (r.key.startsWith(SECRET_MARK)) {
+        const key = r.key.slice(SECRET_MARK.length);
+        const v = await ports.secrets.get(secretKey(sourceId, key));
+        if (v !== null) out.push([key, v]);
+      } else if (r.key.startsWith(PREFIX)) {
+        try {
+          out.push([r.key.slice(PREFIX.length), JSON.parse(r.value) as SettingValue]);
+        } catch {
+          /* an unreadable value is skipped */
+        }
+      }
+    }
+    return out;
   };
 }

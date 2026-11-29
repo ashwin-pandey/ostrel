@@ -3,9 +3,8 @@ import type { CallBudget } from '../net/budget';
 import { createCookieJar } from '../net/cookie-jar';
 import type { Gateway } from '../net/gateway';
 import { parsePublicUrl } from '../net/url';
+import type { HostPolicy } from './host-policy';
 
-/** Most distinct hosts remembered per source; further new hosts are still allowed, just not listed. */
-export const MAX_CONTACTED_DOMAINS = 500;
 const METHODS = ['GET', 'POST', 'HEAD'];
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -26,8 +25,8 @@ export interface JvmBridge {
   register(callId: string, ctx: JvmCallContext): () => void;
   /** Installs the handlers on the port; returns the function that removes them. */
   attach(): () => void;
-  /** The contacted-domain recorder for a source, for callers that go through the gateway themselves. */
-  contact(sourceId: number): (host: string) => Promise<void>;
+  /** The strict-mode check and the contacted-domain recorder for a source, for callers that go through the gateway themselves. */
+  hooks(sourceId: number): { admit: (host: string) => Promise<boolean>; onContact: (host: string) => Promise<void> };
 }
 
 /**
@@ -35,22 +34,9 @@ export interface JvmBridge {
  * through the gateway under the public policy, so the private-address block, redirect rules, cookie jar, rate limit and
  * the per-call budgets apply to Android extensions as they do to JavaScript sources. Nothing here opens a connection.
  */
-export function createJvmBridge(ports: Ports, deps: { gateway: Gateway }): JvmBridge {
-  const { db, clock } = ports;
+export function createJvmBridge(ports: Ports, deps: { gateway: Gateway; policy: HostPolicy }): JvmBridge {
+  const { db } = ports;
   const running = new Map<string, JvmCallContext>();
-
-  async function logContact(sourceId: number, host: string): Promise<void> {
-    const now = clock.now().getTime();
-    await db.transaction(async (tx) => {
-      const known = (await tx.query<{ n: number }>('SELECT COUNT(*) AS n FROM source_contacted_domain WHERE source_id = ? AND domain != ?', [sourceId, host]))[0]?.n ?? 0;
-      const exists = (await tx.query('SELECT 1 FROM source_contacted_domain WHERE source_id = ? AND domain = ?', [sourceId, host])).length > 0;
-      if (!exists && known >= MAX_CONTACTED_DOMAINS) return;
-      await tx.exec(
-        'INSERT INTO source_contacted_domain(source_id, domain, first_at, last_at) VALUES (?,?,?,?) ON CONFLICT(source_id, domain) DO UPDATE SET count = count + 1, last_at = excluded.last_at',
-        [sourceId, host, now, now],
-      );
-    });
-  }
 
   async function handleNet(req: JvmNetRequest, opts: { signal: AbortSignal }): Promise<JvmNetResponse> {
     const call = req.callId === undefined ? undefined : running.get(req.callId);
@@ -61,7 +47,7 @@ export function createJvmBridge(ports: Ports, deps: { gateway: Gateway }): JvmBr
     const res = await (call.gateway ?? deps.gateway).request(
       call.sourceId,
       { url: req.url, method: req.method as 'GET' | 'POST' | 'HEAD', headers: req.headers, ...(req.body ? { body: req.body } : {}) },
-      { domains: [], permissions: [], budget: call.budget, signal, policy: 'public', onContact: (host) => logContact(call.sourceId, host) },
+      { domains: [], permissions: [], budget: call.budget, signal, policy: 'public', ...deps.policy.hooks(call.sourceId) },
     );
     if (res.body.length <= INLINE_BODY_MAX) return { status: res.status, headers: res.headers, body: res.body };
     // A large body goes to a file so it does not cross the channel; the adapter hands it over and deletes it.
@@ -85,6 +71,7 @@ export function createJvmBridge(ports: Ports, deps: { gateway: Gateway }): JvmBr
       const sourceId = await sourceFor(event.pkg, event.sourceKey);
       if (sourceId === null) return;
       const url = parsePublicUrl(event.url ?? '');
+      if (!(await deps.policy.hooks(sourceId).admit(url.host))) return; // strict mode: not an allowed host
       await createCookieJar(ports, sourceId, [], { anyDomain: true }).storeFromWebView(url, event.cookies);
     } catch {
       // A bad event is dropped; the host's retry then simply fails again and the call reports it.
@@ -98,7 +85,7 @@ export function createJvmBridge(ports: Ports, deps: { gateway: Gateway }): JvmBr
         running.delete(callId);
       };
     },
-    contact: (sourceId) => (host) => logContact(sourceId, host),
+    hooks: (sourceId) => deps.policy.hooks(sourceId),
     attach() {
       const jvm = ports.jvm;
       if (!jvm) return () => undefined;
