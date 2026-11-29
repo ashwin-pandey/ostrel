@@ -1,0 +1,26 @@
+diff --git a/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt b/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt
+index 132a46f..6a12512 100644
+--- a/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt
++++ b/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt
+@@ -184,6 +184,7 @@ object MExtensionServerLoader {
+                 Extension.extractAssetsFromApk(tempApkFile, target)
+             }
+ 
++            mextensionserver.controller.LoadProgress.step("starting")
+             // Load extension sources
+             val loadedSource = loadExtensionSources(jarFile, className, tempApkFile)
+             val extensionMainClassInstance = loadedSource.instance
+diff --git a/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt b/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt
+index cb8a7c2..e2f7114 100644
+--- a/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt
++++ b/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt
+@@ -1034,6 +1034,9 @@ object BytecodeEditor {
+             owner: String,
+             method: MethodNode,
+         ): Array<Frame<SourceValue>?>? {
++            // A conversion that is being given up on (the call's time ran out) stops here instead of using the CPU
++            // for minutes: this analysis is where almost all of its time goes.
++            if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException("conversion cancelled")
+             repeat(MAX_STACK_RETRIES + 1) { attempt ->
+                 try {
+                     return Analyzer(sourceInterpreter()).analyze(owner, method)

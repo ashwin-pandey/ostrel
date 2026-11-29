@@ -244,13 +244,21 @@ internal class BridgeSocket(
         val file = ioFile(name) ?: return resultError(id, "bad_request", "bad file name")
         if (!file.isFile) return resultError(id, "bad_request", "no such file")
         if (file.length() > MAX_APK_BYTES) return resultError(id, "bad_request", "file too large")
-        runAsync(id, MAX_TIMEOUT_MS) {
+        val budget = frame.path("timeoutMs")
+        if (!budget.isMissingNode && (!budget.isIntegralNumber || budget.asLong() !in 1..MAX_LOAD_TIMEOUT_MS)) {
+            return resultError(id, "bad_request", "timeoutMs must be 1 to $MAX_LOAD_TIMEOUT_MS")
+        }
+        val progress = LoadProgress()
+        runAsync(id, if (budget.isMissingNode) DEFAULT_LOAD_TIMEOUT_MS else budget.asLong(), progress) {
+            progress.move("reading")
             val bytes = Files.readAllBytes(file.toPath())
             val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             if (!actual.equals(sha, ignoreCase = true)) throw BadRequest("sha256 does not match the file")
             // Verify before anything is loaded: loading runs the extension's code.
+            progress.move("checking")
             val facts = services.host.inspect(file)
             if (facts.path("pkg").asText() != pkg) throw BadRequest("the package inside the APK is not the package asked for")
+            progress.move("converting")
             val loaded = services.host.load(pkg, bytes)
             val out = facts.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
             loaded.path("name").takeIf { it.isTextual }?.let { out.put("name", it.asText()) }
@@ -296,6 +304,7 @@ internal class BridgeSocket(
     private fun runAsync(
         id: String,
         timeoutMs: Long,
+        progress: LoadProgress? = null,
         work: () -> JsonNode,
     ) {
         if (!inFlight.add(id)) return resultError(id, "bad_request", "id already in flight")
@@ -303,12 +312,39 @@ internal class BridgeSocket(
         try {
             services.pool.execute {
                 CallContext.register(ctx)
+                // A slow load tells the host where it is every 5 s, so the host can show a line instead of a blind wait.
+                val progressEvery =
+                    System.getProperty("ostrel.progressIntervalMs")?.toLongOrNull()?.coerceAtLeast(20) ?: PROGRESS_EVERY_MS
+                val ticker =
+                    progress?.let {
+                        services.scheduler.scheduleWithFixedDelay(
+                            {
+                                runCatching {
+                                    reply("load.progress", id) {
+                                        put("step", if (it.name == "starting") "starting" else "converting")
+                                        put("elapsedMs", it.elapsedMs())
+                                    }
+                                }
+                            },
+                            progressEvery,
+                            progressEvery,
+                            TimeUnit.MILLISECONDS,
+                        )
+                    }
                 try {
-                    resultOk(id, services.runner.run(id, timeoutMs) { CallContext.with(ctx, work) })
+                    resultOk(
+                        id,
+                        services.runner.run(id, timeoutMs) {
+                            CallContext.with(ctx) { if (progress == null) work() else LoadProgress.with(progress, work) }
+                        },
+                    )
+                } catch (e: TimeoutException) {
+                    resultError(id, "timeout", progress?.timeoutMessage() ?: "the call timed out")
                 } catch (e: Throwable) {
                     val (code, message) = describe(e)
                     resultError(id, code, message)
                 } finally {
+                    ticker?.cancel(false)
                     CallContext.unregister(id)
                     perCall.remove(id)
                     inFlight.remove(id)
@@ -419,6 +455,9 @@ internal class BridgeSocket(
         const val VERSION = 1
         const val MAX_FRAME = 1 shl 20
         const val MAX_TIMEOUT_MS = 120_000L
+        const val DEFAULT_LOAD_TIMEOUT_MS = 30_000L
+        const val MAX_LOAD_TIMEOUT_MS = 600_000L
+        const val PROGRESS_EVERY_MS = 5_000L
         const val NET_GRACE_MS = 5_000L
         const val STATUS_EVERY_MS = 30_000L
         const val MAX_NET_PER_CALL = 8
