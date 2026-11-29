@@ -1,5 +1,5 @@
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index 3856019..c93cbc7 100644
+index 3856019..74bb5c7 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -8,7 +8,6 @@ dex2jar = "2.4.33"
@@ -18,7 +18,15 @@ index 3856019..c93cbc7 100644
  
  # Javalin api
  jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
-@@ -117,7 +115,6 @@ injekt-core = { module = "com.github.null2264.injekt:injekt-core", version = "41
+@@ -103,6 +101,7 @@ kcef = "dev.datlag:kcef:2024.04.20.4"
+ 
+ # NanoHTTPD
+ nanohttpd = "org.nanohttpd:nanohttpd:2.3.1"
++nanohttpd-websocket = "org.nanohttpd:nanohttpd-websocket:2.3.1" # BSD-3-Clause; loopback channel
+ 
+ # Dependency Injection
+ kodein = "org.kodein.di:kodein-di-conf-jvm:7.11.0"
+@@ -117,7 +116,6 @@ injekt-core = { module = "com.github.null2264.injekt:injekt-core", version = "41
  quickjs4j = "io.roastedroot:quickjs4j:0.0.13"
  quickjs4j-annotations = "io.roastedroot:quickjs4j-annotations:0.0.13"
  quickjs4j-processor = "io.roastedroot:quickjs4j-processor:0.0.13"
@@ -26,7 +34,15 @@ index 3856019..c93cbc7 100644
  protobuf-javalite = { module = "com.google.protobuf:protobuf-javalite", version.ref = "protobuf-javalite" }
  
  [plugins]
-@@ -205,7 +202,6 @@ okhttp = [
+@@ -187,6 +185,7 @@ common = [
+     "dex2jar-tools",
+     "apk-parser",
+     "nanohttpd",
++    "nanohttpd-websocket",
+     "jackson-databind",
+     "jackson-kotlin",
+     "injekt-core",
+@@ -205,7 +204,6 @@ okhttp = [
      "okhttp-logging",
      "okhttp-dnsoverhttps",
      "okhttp-brotli",
@@ -47,14 +63,14 @@ index c8749a5..2af4679 100644
      implementation(libs.appdirs)
      if (iosRuntime) {
 diff --git a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
-index 4ffd257..4a0a1d2 100644
+index 4ffd257..663ba3c 100644
 --- a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
 +++ b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
-@@ -10,23 +10,30 @@ import mextensionserver.controller.MExtensionServerController
+@@ -10,26 +10,36 @@ import mextensionserver.controller.MExtensionServerController
  object EmbeddedBridge {
      private val lock = Any()
      private var controller: MExtensionServerController? = null
-+    private var activeToken: String? = null
++    private var activeTokenHash: ByteArray? = null
 +    private val tokenPattern = Regex("^[0-9a-f]{64}$")
  
      @JvmStatic
@@ -70,7 +86,7 @@ index 4ffd257..4a0a1d2 100644
 -                ?.getPort()
 -                ?.let { return@synchronized it }
 +                ?.let {
-+                    check(activeToken == token) { "the bridge is already running with another token" }
++                    check(java.security.MessageDigest.isEqual(activeTokenHash, hash(token))) { "the bridge is already running" }
 +                    return@synchronized it.getPort()
 +                }
  
@@ -80,23 +96,29 @@ index 4ffd257..4a0a1d2 100644
                  .also {
                      it.start(port)
                      controller = it
-+                    activeToken = token
++                    activeTokenHash = hash(token)
                  }.getPort()
          }
  
-@@ -38,6 +45,7 @@ object EmbeddedBridge {
++    /** Only a hash is kept, so a restart can be recognised without holding the token itself. */
++    private fun hash(token: String): ByteArray = java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
++
+     @JvmStatic
+     fun pause() {
+         synchronized(lock) {
+@@ -38,6 +48,7 @@ object EmbeddedBridge {
              // hook still performs full cleanup when the process exits.
              controller?.pause()
              controller = null
-+            activeToken = null
++            activeTokenHash = null
          }
      }
  
-@@ -46,6 +54,7 @@ object EmbeddedBridge {
+@@ -46,6 +57,7 @@ object EmbeddedBridge {
          synchronized(lock) {
              controller?.stop()
              controller = null
-+            activeToken = null
++            activeTokenHash = null
          }
      }
  
@@ -118,14 +140,21 @@ index 6a77e1a..5a28abe 100644
                      when (error) {
                          is MExtensionServerLoader.ExtensionNotLoadedException -> 409
 diff --git a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
-index e59c6c9..e40eef4 100644
+index e59c6c9..91ad792 100644
 --- a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
 +++ b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
-@@ -6,9 +6,12 @@ import mextensionserver.impl.MExtensionServerLoader
+@@ -1,18 +1,29 @@
+ package mextensionserver.controller
+ 
+ import fi.iki.elonen.NanoHTTPD
++import fi.iki.elonen.NanoWSD
+ import io.github.oshai.kotlinlogging.KotlinLogging
+ import mextensionserver.impl.MExtensionServerLoader
  import mextensionserver.impl.MihonImageProxy
  import mextensionserver.impl.MihonVideoProxy
  import java.io.IOException
 +import java.security.MessageDigest
++import java.util.concurrent.atomic.AtomicBoolean
  
  class MExtensionServerController(
      private val bindHost: String? = null,
@@ -134,27 +163,75 @@ index e59c6c9..e40eef4 100644
  ) {
      private val logger = KotlinLogging.logger {}
      private var server: WebServer? = null
-@@ -50,16 +53,34 @@ class MExtensionServerController(
+ 
++    /** `Bearer <token>` as bytes; wiped after the first accepted upgrade. Null while no token is required. */
++    @Volatile
++    private var expectedHeader: ByteArray? = token?.let { "Bearer $it".toByteArray(Charsets.UTF_8) }
++    private val authRequired = token != null
++    private val upgraded = AtomicBoolean(false)
++
+     fun start(port: Int) {
+         try {
+             server = WebServer(port)
+@@ -49,17 +60,72 @@ class MExtensionServerController(
+ 
      private inner class WebServer(
          port: Int,
-     ) : NanoHTTPD(bindHost, port) {
--        override fun serve(session: IHTTPSession): Response =
-+        override fun serve(session: IHTTPSession): Response = authorize(session) ?: route(session)
+-    ) : NanoHTTPD(bindHost, port) {
++    ) : NanoWSD(bindHost, port) {
++        override fun openWebSocket(handshake: IHTTPSession): WebSocket = BridgeSocket(handshake)
++
+         override fun serve(session: IHTTPSession): Response =
++            if (session.uri == HOST_PATH) hostEndpoint(session) else authorize(session) ?: route(session)
++
++        /**
++         * The loopback channel (J3.2). Refusals come before the upgrade, in this order: path, not an upgrade (426),
++         * Host or Origin (403), a second upgrade (409), the token (401). Only one upgrade is ever accepted per
++         * launch; the token copy is wiped when it is.
++         */
++        private fun hostEndpoint(session: IHTTPSession): Response {
++            if (!authRequired) return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
++            if (!isWebsocketRequested(session)) return plain(UPGRADE_REQUIRED, "Upgrade Required")
++            if (wrongPlace(session)) return plain(Response.Status.FORBIDDEN, "Forbidden")
++            if (upgraded.get()) return plain(Response.Status.CONFLICT, "Conflict")
++            if (!tokenMatches(session)) return plain(Response.Status.UNAUTHORIZED, "Unauthorized")
++            if (!upgraded.compareAndSet(false, true)) return plain(Response.Status.CONFLICT, "Conflict")
++            val response = super.serve(session)
++            if (response.status == Response.Status.SWITCH_PROTOCOL) {
++                wipeToken()
++            } else {
++                upgraded.set(false) // the handshake itself was malformed: nothing was accepted
++            }
++            return response
++        }
++
++        private fun wrongPlace(session: IHTTPSession): Boolean =
++            session.headers.containsKey("origin") || session.headers["host"] != "127.0.0.1:$listeningPort"
++
++        private fun tokenMatches(session: IHTTPSession): Boolean {
++            val expected = expectedHeader ?: return false
++            val given = (session.headers["authorization"] ?: "").toByteArray(Charsets.UTF_8)
++            return MessageDigest.isEqual(given, expected)
++        }
++
++        private fun wipeToken() {
++            expectedHeader?.fill(0)
++            expectedHeader = null
++        }
++
++        private fun plain(
++            status: Response.IStatus,
++            text: String,
++        ): Response = newFixedLengthResponse(status, MIME_PLAINTEXT, text)
 +
 +        /**
 +         * Host and Origin are checked before the token so a caller from the wrong place learns nothing about it.
 +         * Returns null when the request may proceed.
 +         */
 +        private fun authorize(session: IHTTPSession): Response? {
-+            val expected = token ?: return null
-+            val headers = session.headers // NanoHTTPD lower-cases names
-+            if (headers.containsKey("origin") || headers["host"] != "127.0.0.1:$listeningPort") {
-+                return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Forbidden")
-+            }
-+            val given = (headers["authorization"] ?: "").toByteArray(Charsets.UTF_8)
-+            if (!MessageDigest.isEqual(given, "Bearer $expected".toByteArray(Charsets.UTF_8))) {
-+                return newFixedLengthResponse(Response.Status.UNAUTHORIZED, MIME_PLAINTEXT, "Unauthorized")
-+            }
++            if (!authRequired) return null
++            if (wrongPlace(session)) return plain(Response.Status.FORBIDDEN, "Forbidden")
++            if (!tokenMatches(session)) return plain(Response.Status.UNAUTHORIZED, "Unauthorized")
 +            return null
 +        }
 +
@@ -172,6 +249,21 @@ index e59c6c9..e40eef4 100644
                      )
                  "/stop" -> {
                      newFixedLengthResponse("Server stopping").also {
+@@ -79,4 +145,14 @@ class MExtensionServerController(
+                     }
+             }
+     }
++
++    private companion object {
++        const val HOST_PATH = "/host"
++        val UPGRADE_REQUIRED =
++            object : NanoHTTPD.Response.IStatus {
++                override fun getRequestStatus() = 426
++
++                override fun getDescription() = "426 Upgrade Required"
++            }
++    }
+ }
 diff --git a/server/src/main/kotlin/mextensionserver/controller/YouTubeHandler.kt b/server/src/main/kotlin/mextensionserver/controller/YouTubeHandler.kt
 deleted file mode 100644
 index c499b61..0000000
