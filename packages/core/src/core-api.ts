@@ -176,7 +176,7 @@ export interface SourceService {
   getMangaUpdate(sourceId: number, manga: SManga, opts: { details: boolean; chapters: boolean }): Promise<{ manga: SManga; chapters: SChapter[] }>;
 }
 
-export type SourceMethod = 'getPopular' | 'getLatest' | 'search' | 'getFilters' | 'getMangaDetails' | 'getChapters' | 'getPages' | 'getNovelChapter' | 'getImageUrl' | 'getMangaUrl' | 'getChapterUrl' | 'settings';
+export type SourceMethod = 'getPopular' | 'getLatest' | 'search' | 'getFilters' | 'getMangaDetails' | 'getChapters' | 'getPages' | 'getNovelChapter' | 'getImageUrl' | 'getMangaUrl' | 'getChapterUrl' | 'settings' | 'setPreference';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Library, browsing and reading (Phase 3)
