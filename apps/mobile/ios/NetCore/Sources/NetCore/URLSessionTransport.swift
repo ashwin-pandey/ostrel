@@ -63,6 +63,7 @@ private final class Collector: NSObject, URLSessionDataDelegate, @unchecked Send
     private var remoteAddress: String?
     private var tooLarge = false
     private var aborted = false
+    private var writeError: Error?
     private let lock = NSLock()
 
     init(sink: TransportSink) throws {
@@ -116,7 +117,11 @@ private final class Collector: NSObject, URLSessionDataDelegate, @unchecked Send
             return
         }
         if let handle {
-            try? handle.write(contentsOf: data)
+            // A failed write (typically a full disk) must fail the request, never leave a silently short file.
+            do { try handle.write(contentsOf: data) } catch {
+                lock.withLock { writeError = error }
+                dataTask.cancel()
+            }
         } else {
             buffer.append(data)
         }
@@ -136,6 +141,7 @@ private final class Collector: NSObject, URLSessionDataDelegate, @unchecked Send
             if case .file(let url, _) = sink { try? FileManager.default.removeItem(at: url) }
             onFinish?(.failure(e))
         }
+        if let writeError = lock.withLock({ self.writeError }) { return fail(TransportFailureMapper.failure(forWriteError: writeError)) }
         if tooLarge { return fail(NetError(.bodyTooLarge, "the response is larger than \(limit) bytes")) }
         if let error {
             if wasAborted { return fail(NetError(.aborted, "the request was aborted")) }

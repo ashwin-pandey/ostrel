@@ -83,6 +83,7 @@ public class DevicePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             call.resolve()
         } catch {
+            if StorageError.isOutOfSpace(error) { return call.reject("the device storage is full", "STORAGE_FULL") }
             call.reject("replace failed: \(error.localizedDescription)")
         }
     }

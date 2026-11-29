@@ -8,6 +8,7 @@ enum NetErrorCode: String {
     case network = "NETWORK"
     case aborted = "ABORTED"
     case pathEscape = "PATH_ESCAPE"
+    case storageFull = "STORAGE_FULL"
 }
 
 /// An error the web layer understands: `code` is one of the plugin error codes in the Phase 2 plan (task 2.6).

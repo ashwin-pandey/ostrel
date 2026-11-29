@@ -11,7 +11,12 @@ export type BootstrapDeps = {
   openPorts(): Promise<Ports>;
   /** Builds the sandbox runner (the app passes the Web Worker factory). */
   createRunner(opts: { maxWorkers: number }): Runner;
+  /** Marks a storage-root-relative folder as excluded from iCloud and device backups (downloads and the image cache can be fetched again; the database cannot). */
+  excludeFromBackup?(path: string): Promise<void>;
 };
+
+/** Folders that are never backed up. */
+export const BACKUP_EXCLUDED = ['downloads', 'cache/images'] as const;
 
 export type Bootstrap = {
   /** One Core per page load; a failed start is forgotten so the next call (Retry) tries again. */
@@ -27,6 +32,16 @@ export function createBootstrap(deps: BootstrapDeps): Bootstrap {
     bootstrap() {
       started ??= (async () => {
         const ports = await deps.openPorts();
+        if (deps.excludeFromBackup) {
+          for (const dir of BACKUP_EXCLUDED) {
+            try {
+              await ports.files.mkdir(dir);
+              await deps.excludeFromBackup(dir);
+            } catch {
+              // a backup setting must never stop the app from starting
+            }
+          }
+        }
         const r = createResilientRunner(() => deps.createRunner({ maxWorkers: IOS_MAX_WORKERS }));
         try {
           const core = await createCore(ports, { runner: r, maxConcurrentCalls: IOS_MAX_WORKERS });
