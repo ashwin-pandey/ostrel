@@ -21,7 +21,7 @@ const columns = async (db: Awaited<ReturnType<typeof setup>>['db'], table: strin
 describe('phase 4 migrations', () => {
   it('fresh core has the download and download_page tables', async () => {
     const { db } = await setup();
-    expect(await columns(db, 'download')).toEqual(['id', 'chapter_id', 'state', 'page_count', 'bytes', 'error', 'attempts', 'priority', 'queued_at', 'started_at', 'finished_at']);
+    expect(await columns(db, 'download')).toEqual(['id', 'chapter_id', 'state', 'page_count', 'bytes', 'error', 'attempts', 'priority', 'queued_at', 'started_at', 'finished_at', 'pages_key']);
     expect(await columns(db, 'download_page')).toEqual(['download_id', 'idx', 'file', 'mime', 'bytes']);
     const idx = await db.query<{ name: string }>("SELECT name FROM pragma_index_list('download')");
     expect(idx.length).toBeGreaterThanOrEqual(2); // the UNIQUE(chapter_id) index and the queue index
@@ -68,7 +68,7 @@ describe('phase 4 migrations', () => {
     const ports = createFakePorts();
     await ports.db.exec('PRAGMA foreign_keys = ON');
     const upTo0012 = MIGRATIONS.filter((m) => m.id <= '0012');
-    expect(MIGRATIONS.map((m) => m.id)).toEqual(expect.arrayContaining(['0020_downloads', '0021_updates']));
+    expect(MIGRATIONS.map((m) => m.id)).toEqual(expect.arrayContaining(['0020_downloads', '0021_updates', '0022_download_pages_key']));
     await runMigrations(ports.db, ports.clock, upTo0012);
     await ports.db.exec("INSERT INTO source_pkg(id,pkg_id,version,sdk,sha256,content_warning,domains_json,perms_json,signing_key) VALUES (1,'com.example.s',1,1,?,'safe','[]','[]',?)", ['c'.repeat(64), 'a'.repeat(64)]);
     await ports.db.exec("INSERT INTO source(id,source_pkg_id,key,name,lang) VALUES (1,1,'en','S','en')");
@@ -80,6 +80,27 @@ describe('phase 4 migrations', () => {
     expect(applied).toEqual(MIGRATIONS.map((m) => m.id));
     expect(await ports.db.query('SELECT title, in_library, last_new_chapter_at FROM manga')).toEqual([{ title: 'Kept', in_library: 1, last_new_chapter_at: null }]);
     expect(await ports.db.query('SELECT name, found_at FROM chapter')).toEqual([{ name: 'Ch', found_at: null }]);
+  });
+});
+
+describe('0022_download_pages_key', () => {
+  it('download.pages_key exists and is NULL until the page list is first fetched', async () => {
+    const { db } = await setup();
+    await db.exec("INSERT INTO download(chapter_id,state,queued_at) VALUES (1,'queued',5)");
+    expect(await db.query('SELECT pages_key FROM download')).toEqual([{ pages_key: null }]);
+  });
+
+  it('applies on a database that already has 0020 and 0021 with rows in download, keeping them', async () => {
+    const ports = createFakePorts();
+    await ports.db.exec('PRAGMA foreign_keys = ON');
+    await runMigrations(ports.db, ports.clock, MIGRATIONS.filter((m) => m.id <= '0021_updates'));
+    await ports.db.exec("INSERT INTO source_pkg(id,pkg_id,version,sdk,sha256,content_warning,domains_json,perms_json,signing_key) VALUES (1,'com.example.s',1,1,?,'safe','[]','[]',?)", ['c'.repeat(64), 'a'.repeat(64)]);
+    await ports.db.exec("INSERT INTO source(id,source_pkg_id,key,name,lang) VALUES (1,1,'en','S','en')");
+    await ports.db.exec("INSERT INTO manga(id,source_id,remote_key,title) VALUES (1,1,'m1','T')");
+    await ports.db.exec("INSERT INTO chapter(id,manga_id,remote_key,name,position) VALUES (1,1,'c1','Ch',0)");
+    await ports.db.exec("INSERT INTO download(chapter_id,state,queued_at,page_count) VALUES (1,'running',5,12)");
+    await runMigrations(ports.db, ports.clock, MIGRATIONS);
+    expect(await ports.db.query('SELECT state, page_count, pages_key FROM download')).toEqual([{ state: 'running', page_count: 12, pages_key: null }]);
   });
 });
 
