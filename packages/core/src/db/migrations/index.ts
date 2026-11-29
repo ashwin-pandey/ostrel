@@ -6,6 +6,8 @@ import { sourceState } from './0004_source_state';
 import { library } from './0010_library';
 import { categoriesAndHistory } from './0011_categories_history';
 import { imageCache } from './0012_image_cache';
+import { downloads } from './0020_downloads';
+import { updates } from './0021_updates';
 
 /** All migrations in ascending id order. */
-export const MIGRATIONS: readonly Migration[] = [init, repoKeyAndContentType, repoServedKey, sourceState, library, categoriesAndHistory, imageCache];
+export const MIGRATIONS: readonly Migration[] = [init, repoKeyAndContentType, repoServedKey, sourceState, library, categoriesAndHistory, imageCache, downloads, updates];

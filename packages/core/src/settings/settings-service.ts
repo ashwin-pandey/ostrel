@@ -17,6 +17,13 @@ export const SETTING_DEFAULTS: SettingsMap = {
   readerDefaults: { mode: 'paged-ltr', showPageNumber: true, keepAwake: true, cropBorders: false, doubleTapZoom: true },
   novelReaderDefaults: { fontSize: 18, lineHeight: 1.6, fontFamily: 'serif', theme: 'light', margin: 16, align: 'left' },
   installStatusVisible: false,
+  downloadWifiOnly: true,
+  downloadCapBytes: 5_368_709_120,
+  imageCacheCapBytes: 524_288_000,
+  deleteReadDownloads: false,
+  updateSkipCompleted: true,
+  updateExcludedCategoryIds: [],
+  lastUpdateRunAt: null,
 };
 
 // ---- validators: each returns the clean value or throws a string reason ------------------------------------------
@@ -37,6 +44,24 @@ const num =
   (min: number, max: number): Check<number> =>
   (v) =>
     typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : fail(`expected a number from ${min} to ${max}`);
+
+const list =
+  <T>(item: Check<T>): Check<T[]> =>
+  (v) => {
+    if (!Array.isArray(v)) return fail('expected a list');
+    return v.map((x) => {
+      try {
+        return item(x);
+      } catch (e) {
+        return fail(`item: ${String(e)}`);
+      }
+    });
+  };
+
+const nullable =
+  <T>(item: Check<T>): Check<T | null> =>
+  (v) =>
+    v === null ? null : item(v);
 
 const oneOf =
   <T extends string>(options: readonly T[]): Check<T> =>
@@ -79,6 +104,13 @@ const CHECKS: { [K in SettingKey]: Check<SettingsMap[K]> } = {
     align: oneOf(['left', 'justify'] as const),
   }),
   installStatusVisible: bool,
+  downloadWifiOnly: bool,
+  downloadCapBytes: int(1, 1e12),
+  imageCacheCapBytes: int(1, 1e12),
+  deleteReadDownloads: bool,
+  updateSkipCompleted: bool,
+  updateExcludedCategoryIds: list(int(1, Number.MAX_SAFE_INTEGER)),
+  lastUpdateRunAt: nullable(int(0, Number.MAX_SAFE_INTEGER)),
 };
 
 const KEYS = Object.keys(CHECKS) as SettingKey[];

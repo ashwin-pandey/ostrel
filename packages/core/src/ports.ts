@@ -117,6 +117,13 @@ export class FileNotFoundError extends Error {
     this.name = 'FileNotFoundError';
   }
 }
+/** Adapters throw this when a write fails for lack of disk space (POSIX ENOSPC, NSFileWriteOutOfSpaceError). */
+export class StorageFullError extends Error {
+  constructor(message = 'the device storage is full') {
+    super(message);
+    this.name = 'StorageFullError';
+  }
+}
 export class PathEscapeError extends Error {
   constructor(path: string) {
     super(`path escapes the storage root: ${path}`);

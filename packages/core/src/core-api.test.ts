@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCore } from './core';
-import { CORE_API_SURFACE, NotImplementedError, createStubCore, type Core, type LibraryQuery, type Manga, type SettingsMap } from './core-api';
+import { CORE_API_SURFACE, NotImplementedError, createStubCore, type Core, type LibraryQuery, type Manga, type PageRef, type QueueStatus, type SettingsMap } from './core-api';
 import { createFakePorts } from './testing/fakes';
 
 describe('frozen Core API surface', () => {
@@ -12,12 +12,30 @@ describe('frozen Core API surface', () => {
       library: ['upsertFromSource', 'setInLibrary', 'list'],
       categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
       manga: ['get', 'refresh', 'setReadingMode', 'url'],
-      chapters: ['pages', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
+      chapters: ['pages', 'pageRefs', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
       history: ['record', 'list', 'remove', 'clear'],
       images: ['load', 'prefetch', 'pin', 'clear', 'usage'],
       settings: ['get', 'set', 'subscribe'],
       backup: ['export', 'restore'],
+      downloads: ['enqueue', 'list', 'status', 'pause', 'resume', 'cancel', 'retry', 'delete', 'deleteForManga', 'deleteAll', 'setNetwork', 'estimate', 'subscribe'],
+      updates: ['run', 'cancel', 'status', 'subscribe', 'feed'],
+      storage: ['usage', 'clearImageCache', 'deleteAllDownloads', 'reconcile'],
     });
+  });
+
+  it('core-api.ts compiles with the Phase 4 types and the stubs for them throw', () => {
+    const ref: PageRef[] = [
+      { kind: 'remote', sourceId: 1, url: 'https://x.example.invalid/1.jpg' },
+      { kind: 'local', path: 'downloads/1/2/0001.jpg', mime: 'image/jpeg' },
+    ];
+    const status: QueueStatus = { running: 0, queued: 0, failed: 0, blockedBy: null };
+    expect(ref).toHaveLength(2);
+    expect(status.blockedBy).toBeNull();
+    const core = createStubCore();
+    expect(() => core.downloads.status()).toThrow('core.downloads.status');
+    expect(() => core.updates.run()).toThrow('core.updates.run');
+    expect(() => core.storage.usage()).toThrow('core.storage.usage');
+    expect(() => core.chapters.pageRefs(1)).toThrow('core.chapters.pageRefs');
   });
 });
 
