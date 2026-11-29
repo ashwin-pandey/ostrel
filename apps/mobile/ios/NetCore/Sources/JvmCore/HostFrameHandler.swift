@@ -91,6 +91,11 @@ public final class HostFrameHandler {
     private var nextView = 0
     private var pending: [String: (Result<Data, RpcError>) -> Void] = [:]
     private var nextId = 0
+    private let log: ((String) -> Void)?
+    private let now: () -> Double
+    /// When a request was first seen (sent or received), by id, until its answer passes. For the elapsed time in the log.
+    private var marks: [String: Double] = [:]
+    private static let requestTypes: Set<String> = ["hello", "rpc.call", "apk.load", "apk.unload", "apk.inspect", "status.get", "net.request", "web.open", "web.close", "web.eval", "cookie.get", "cookie.set", "ping"]
 
     public private(set) var isReady = false
     public private(set) var maxCalls = 4
@@ -100,7 +105,10 @@ public final class HostFrameHandler {
     public private(set) var lastStatus: [String: Any]?
 
     public init(send: @escaping (Data) -> Void, close: @escaping (Int) -> Void,
-                net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void, netAbort: ((String) -> Void)? = nil, web: WebHooks? = nil) {
+                net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void, netAbort: ((String) -> Void)? = nil, web: WebHooks? = nil,
+                log: ((String) -> Void)? = nil, now: @escaping () -> Double = { Date().timeIntervalSince1970 }) {
+        self.log = log
+        self.now = now
         self.web = web
         self.netAbort = netAbort
         self.send = send
@@ -203,6 +211,7 @@ public final class HostFrameHandler {
 
     private func handle(_ frame: FrameEnvelope) {
         guard let obj = (try? JSONSerialization.jsonObject(with: frame.data)) as? [String: Any] else { return close(4400) }
+        logReceived(frame, obj)
         if !isReady {
             guard frame.type == "ready" else { return close(4400) }
             isReady = true
@@ -352,6 +361,33 @@ public final class HostFrameHandler {
     }
 
     private func emit(_ obj: [String: Any]) {
-        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) { send(data) }
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return }
+        if log != nil {
+            let type = (obj["t"] as? String) ?? "?", id = (obj["id"] as? String) ?? "?"
+            var line = "[JvmServer] -> \(type) id=\(id) bytes=\(data.count)"
+            if let ms = elapsedMs(id: id, isRequest: Self.requestTypes.contains(type)) { line += " ms=\(ms)" }
+            log?(line)
+        }
+        send(data)
+    }
+
+    /// Milliseconds since the matching request, or nil when this frame is itself a request (it starts the clock) or has none.
+    private func elapsedMs(id: String, isRequest: Bool) -> Int? {
+        if isRequest {
+            if marks.count > 512 { marks.removeAll() }
+            marks[id] = now()
+            return nil
+        }
+        guard let start = marks.removeValue(forKey: id) else { return nil }
+        return Int(((now() - start) * 1000).rounded())
+    }
+
+    /// One line per frame received: type, id, outcome, code and elapsed time. Never a url, header, body, path or file name.
+    private func logReceived(_ frame: FrameEnvelope, _ obj: [String: Any]) {
+        guard log != nil else { return }
+        let ok = (obj["ok"] as? Bool).map { $0 ? "true" : "false" } ?? "-"
+        let code = ((obj["error"] as? [String: Any])?["code"] as? String) ?? (obj["code"] as? String) ?? "-"
+        let ms = elapsedMs(id: frame.id, isRequest: Self.requestTypes.contains(frame.type)).map(String.init) ?? "-"
+        log?("[JvmServer] <- \(frame.type) id=\(frame.id) ok=\(ok) code=\(code) ms=\(ms)")
     }
 }
