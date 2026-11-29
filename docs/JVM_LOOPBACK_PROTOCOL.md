@@ -8,7 +8,9 @@ Status: **draft for the lead to settle** (J2.2, ITT-99). Governs the one channel
 - The jar binds `127.0.0.1` only, on an ephemeral port. `EmbeddedBridge.start(int port, String dataDir, String token)` is called through JNI after the VM is up with `port = 0` and returns the bound port. The token never goes on the command line or in the environment.
 - Token: 256 random bits, lower-case hex (64 chars), generated per launch by the host (`LaunchToken`), kept in Swift memory only.
 - URL: `ws://127.0.0.1:<port>/host`. The upgrade request must carry `Authorization: Bearer <token>`. The token is never in the URL or query.
-- The jar must reject, **before** upgrading, with `401` (no or wrong token; constant-time compare), `403` (any `Origin` header present; `Host` not exactly `127.0.0.1:<port>`), `404` (any other path), `426` (not an upgrade). It serves no other HTTP at all. A second concurrent connection is refused with `409`; a new launch means a new token and port.
+- The jar must reject, **before** upgrading, in this order: `404` (any path but `/host`), `426` (not an upgrade), `403` (any `Origin` header present, or `Host` not exactly `127.0.0.1:<port>`), then `401` (no or wrong token; constant-time compare). The order means a caller with the wrong `Host` never learns whether a token is valid. It serves no other HTTP at all. **Unverified:** that the jar's server library can reject before the upgrade completes; reader-9a checks this and the doc is updated with the result.
+- One upgrade per launch. After the **first accepted** upgrade the jar wipes its copy of the token and refuses every later upgrade with `409`. A new launch means a new token and port.
+- **Residual risk (known limit, not solved):** extensions run in the same JVM and share its heap, so before that first upgrade an extension could read the token by reflection. The token protects against other processes and other apps on loopback, not against extension code in the JVM.
 - After the upgrade a bad frame closes the socket with code `4400` (protocol), `4413` (too large). Code `4401` means unauthenticated.
 - The host must not log the token, the full upgrade request or frame bodies containing request headers.
 
@@ -32,9 +34,13 @@ Status: **draft for the lead to settle** (J2.2, ITT-99). Governs the one channel
 
 The host sends nothing but `hello` until `ready` arrives.
 
+The jar's bridge I/O (socket reads and writes, `ping`/`pong`, `status`) runs on threads separate from the extension call threads, so a stuck extension cannot block `pong`. Ping and hung-socket detection are independent of call timeouts (section 6).
+
 ## 4. Requests
 
 ### 4.1 Host to jar (RPC)
+
+**Pending:** method names and `args` shapes below are provisional and will be aligned with the ITT-98 J1 types once they merge.
 
 | t | fields | reply |
 |---|---|---|
@@ -43,9 +49,11 @@ The host sends nothing but `hello` until `ready` arrives.
 | `apk.load` | `pkg`, `file` (file name in the io folder, section 5), `sha256` | `rpc.result` with `sources[]` metadata; jar must verify `sha256` before loading |
 | `apk.unload` | `pkg` | `rpc.result` |
 
-`rpc.result`: `{"t":"rpc.result","id":..,"ok":true,"value":<json>}` or `{"ok":false,"error":{"code":..,"message":..}}`. `value` is **untrusted**; the host validates it with zod before use. The jar enforces `timeoutMs` itself (a stuck thread cannot be killed like a worker): on expiry it interrupts, replies `timeout`, and marks the call abandoned.
+`rpc.result`: `{"t":"rpc.result","id":..,"ok":true,"value":<json>}` or `{"ok":false,"error":{"code":..,"message":..}}`. `value` is **untrusted**; the host validates it with zod before use. `timeoutMs` is at most **120000** (120 s); larger values are rejected with `bad_request`. The jar enforces it itself (a stuck thread cannot be killed like a worker): on expiry it interrupts, replies `timeout`, and marks the call abandoned. The host's own deadline is the jar's `timeoutMs` **plus 5 s**, so the jar's `timeout` reply normally arrives first; the host deadline only fires if the jar is unresponsive. `rpc.call` is run by the jar's `CallRunner`: its timeout becomes `timeout` and its concurrency limit becomes `busy`.
 
-Error codes: `aborted`, `timeout`, `bad_request`, `not_loaded`, `source_error` (extension threw; `message` is truncated to 512 chars), `net_error`, `unsupported`, `busy`, `internal`.
+Error codes: `aborted`, `timeout`, `bad_request`, `not_loaded`, `source_error` (extension threw; `message` is truncated to 512 chars), `net_error`, `unsupported`, `busy` (concurrency limit; retry later), `overloaded`, `internal`.
+
+`overloaded` means too many abandoned (timed-out, still running) extension threads. It is **not** ordinary `busy`: the host treats it as "restart the JVM on demand" (subject to the restart limit in section 7).
 
 ### 4.2 Jar to host (network)
 
@@ -53,13 +61,17 @@ All extension traffic leaves through here; the jar's HTTP client has no other te
 
 | t | fields |
 |---|---|
-| `net.request` | `callId` (the `rpc.call` it belongs to), `method` (`GET`, `HEAD`, `POST`, plus `PUT`, `PATCH`, `DELETE` if the lead widens `HttpMethod`), `url`, `headers` (array of `[name,value]`, order kept), `body` (`{"file":"<name>"}` or `{"b64":".."}` under 64 KiB, or absent), `timeoutMs`, `redirect` (always `manual`) |
+| `net.request` | `callId` (the `rpc.call` it belongs to), `method` (`GET`, `HEAD`, `POST` only; any other method is answered with `net.err` code `unsupported_method` until a real need shows up; the core owner (B) decides any later widening), `url`, `headers` (array of `[name,value]`, order kept), `body` (`{"file":"<name>"}` or `{"b64":".."}` under 64 KiB, or absent), `timeoutMs` (at most the time remaining in the owning call, and at most 120000), `redirect` (always `manual`) |
 | `net.abort` | `target` (id of the net request); no reply needed |
+
+Request bodies are buffered by the jar into a file in the io folder (always a `file` body for anything with a body over 64 KiB; the folder cap in section 5 applies) and the jar deletes that file when the request ends. The jar also deletes every response file after reading it, including on timeout and abort; the host reaps leftovers only as a backstop.
+
+Compression: the host controls `Accept-Encoding`. The jar's client advertises no `zstd`, and the host overrides any `Accept-Encoding` an extension sets with what URLSession decodes. `net.response` carries the body **as delivered, already decoded** by the host, and the host removes `Content-Encoding` and `Content-Length` from `headers`. The jar's Zstandard decoder is a fallback, not the hot path.
 
 Host reply, one of:
 
 - `net.response`: `{"id":..,"status":int,"headers":[[n,v],..],"finalUrl":"..","body":{"file":"<name>","bytes":int}|{"b64":..}|null}`.
-- `net.err`: `{"id":..,"code":..,"message":..}` with codes `blocked` (policy), `timeout`, `aborted`, `too_large`, `tls`, `dns`, `network`.
+- `net.err`: `{"id":..,"code":..,"message":..}` with codes `blocked` (policy), `unsupported_method`, `timeout`, `aborted`, `too_large`, `tls`, `dns`, `network`.
 
 Redirects are never followed by the jar's client; the host returns the 3xx response and the jar decides. The cookie jar is **the core's**: `Set-Cookie` values arrive in `headers`; the jar's `CookieJar` asks via `cookie.get`/`cookie.set` (4.3), never storing its own copy.
 
@@ -74,6 +86,8 @@ Redirects are never followed by the jar's client; the host returns the 3xx respo
 | `web.event` | host to jar | `viewId`, `kind` (`loaded`, `navigated`, `failed`, `challenge`, `closed`, `message`), `url`, `data?` |
 | `web.close` | jar to host | `viewId` |
 
+Like `net.*`, every `cookie.*` and `web.*` request carries a `timeoutMs` (bounded by the remaining call time, at most 120000) and its failure reply is `{"t":"<same family>.err","id":..,"code":..,"message":..}` with codes `timeout`, `aborted`, `blocked` (policy), `not_found` (unknown `viewId`), `too_large`, `unsupported`, `internal`. A view still open when its call ends is closed by the host.
+
 The extension WebView is a third kind of WKWebView: separate from the app's own, non-persistent, no access to Capacitor plugins, navigation limited by hostname only (known residual risk; see J7.3). Cookies from it are copied into the core jar on `loaded`/`navigated` for the domains the user is solving a challenge for.
 
 ## 5. Bodies and files
@@ -86,7 +100,7 @@ The extension WebView is a third kind of WKWebView: separate from the app's own,
 
 - Frame 1 MiB; in-flight host-to-jar calls at most `maxCalls` from `ready` (default 4), further calls get `busy`.
 - Jar-to-host `net.request`: at most 8 in flight per call; the host also applies the gateway's per-source rate limit and request budget (counted per `callId`).
-- A socket that sends nothing for 60 s with calls in flight is treated as hung.
+- A socket that sends nothing for 60 s with calls in flight, or a missed `pong` (5 s), is treated as hung. This is separate from call timeouts.
 
 ## 7. Failure and lifecycle
 
@@ -101,8 +115,8 @@ The extension WebView is a third kind of WKWebView: separate from the app's own,
 3. Upgrade without token, with a wrong token, with an `Origin`, with a wrong `Host`, on another path: refused, nothing upgraded.
 4. A fake bridge implementing `EmbeddedBridge.start(int, String, String)` and this protocol drives the host's frame handling in unit tests.
 
-## 9. Open questions for the lead
+## 9. Decisions and pending items
 
-1. Widen `HttpMethod` to PUT/PATCH/DELETE now or later (affects `net.request`).
-2. `rpc.call` method names and `args` shapes are listed only by name; the exact shapes should come from the J1 `JvmPort` and `core-api` types once ITT-98 merges.
-3. Where this document lives: the repository has no `docs/` folder (project docs are outside it, per START_HERE). This draft is at `ostrel/docs/` on the branch only so it has a commit id; move it to `reader/docs/` when settled.
+1. Decided (lead): `HttpMethod` stays GET, POST, HEAD (section 4.2).
+2. Pending: `rpc.call` argument shapes wait for the ITT-98 J1 types (section 4.1).
+3. Decided (lead): this document stays on the branch until settled; the lead moves it to `reader/docs/`.
