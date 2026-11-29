@@ -106,6 +106,13 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         on(UIApplication.didReceiveMemoryWarningNotification, .memoryWarning)
         on(UIApplication.didEnterBackgroundNotification, .enteredBackground)
         on(UIApplication.willEnterForegroundNotification, .enteredForeground)
+        // Loads can take minutes: ask the system for background time, and do not count time the app was frozen.
+        observers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.appWentToBackground() }
+        })
+        observers.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.appCameBack() }
+        })
     }
 
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
@@ -175,6 +182,94 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private var calls: [String: String] = [:]
 
+    // MARK: APK loads in flight (deadline, progress, background time)
+
+    private struct ActiveLoad {
+        let pkg: String
+        var deadline: LoadDeadline
+        let fail: (RpcError) -> Void
+    }
+    private var loads: [String: ActiveLoad] = [:]
+    private var loadTimer: DispatchSourceTimer?
+    /// Set while the app is in the background; the checks wait until it is back (a frozen app made no progress).
+    private var backgroundedAt: Double?
+    /// Only touched on the main queue.
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+
+    /// A clock that does not move while the device sleeps, so a long wait is measured by awake time.
+    private func monotonic() -> Double { ProcessInfo.processInfo.systemUptime }
+
+    private func loadsChanged() {
+        if loads.isEmpty {
+            loadTimer?.cancel(); loadTimer = nil
+            endBackgroundTask()
+            // The last load ended while the app is away: the grace period that was set aside for it is over now.
+            if backgroundedAt != nil, lifecycle.state == .running { apply(.backgroundTimerFired) }
+            return
+        }
+        if backgroundedAt != nil { beginBackgroundTask() }
+        guard loadTimer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 1, repeating: 1)
+        t.setEventHandler { [weak self] in self?.checkLoadDeadlines() }
+        t.resume()
+        loadTimer = t
+    }
+
+    private func checkLoadDeadlines() {
+        guard backgroundedAt == nil else { return } // frozen or about to be: nothing to judge until the app is back
+        let now = monotonic()
+        for (id, load) in loads {
+            let state = load.deadline.state(at: now)
+            guard state != .running else { continue }
+            jvmLog("[JvmServer] waiter timed out id=\(id) type=apk.load reason=\(state == .hardTimeout ? "deadline" : "no-progress")")
+            handler?.cancel(id: id)
+            load.fail(RpcError(code: "timeout", message: state == .hardTimeout ? "host deadline" : "no progress from the extension runtime"))
+        }
+    }
+
+    private func loadProgress(_ p: LoadProgress) {
+        guard var load = loads[p.id] else { return }
+        load.deadline.progress(at: monotonic())
+        loads[p.id] = load
+        notifyListeners("loadProgress", data: ["pkg": load.pkg, "step": p.step, "elapsedMs": p.elapsedMs])
+    }
+
+    private func appWentToBackground() {
+        backgroundedAt = monotonic()
+        if !loads.isEmpty { beginBackgroundTask() }
+    }
+
+    private func appCameBack() {
+        if let since = backgroundedAt {
+            let away = monotonic() - since
+            let now = monotonic()
+            for id in Array(loads.keys) { loads[id]?.deadline.skipSuspended(away, now: now) }
+            backgroundedAt = nil
+        }
+        endBackgroundTask()
+    }
+
+    /// iOS gives a few seconds to finish work after the app leaves the screen. When that time is up the system may freeze
+    /// the app: the load then simply stands still and goes on when the app is back (the time away is not counted by the host).
+    private func beginBackgroundTask() {
+        DispatchQueue.main.async {
+            guard self.backgroundTask == .invalid else { return }
+            self.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "jvm-load") { [weak self] in
+                jvmLog("[JvmServer] background time ran out during a load; the system may freeze the app until it is opened again")
+                self?.endBackgroundTaskNow()
+            }
+        }
+    }
+
+    private func endBackgroundTask() { DispatchQueue.main.async { self.endBackgroundTaskNow() } }
+
+    private func endBackgroundTaskNow() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
     @objc func cancel(_ call: CAPPluginCall) {
         guard let key = call.getString("key") else { return call.reject("key is required", "bad_request") }
         queue.async {
@@ -211,20 +306,24 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 return call.reject("APK not found", "not_found")
             } catch { return call.reject("could not stage the APK", "internal") }
             var done = false
+            var loadId: String?
             let finish: (Result<Data, RpcError>) -> Void = { result in
                 guard !done else { return }
                 done = true
                 JvmIoFolder.remove(name: name, root: root)
+                if let loadId { self.loads[loadId] = nil; self.loadsChanged() }
                 switch result {
                 case .success(let data): call.resolve(["value": (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) ?? NSNull()])
                 case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
                 }
             }
-            guard let id = handler.loadApk(pkg: pkg, file: name, sha256: sha, completion: finish) else { return }
-            self.queue.asyncAfter(deadline: .now() + .milliseconds(HostFrameHandler.hostDeadlineMs(forJarTimeoutMs: HostFrameHandler.maxTimeoutMs))) {
-                if !done { jvmLog("[JvmServer] waiter timed out id=\(id) type=apk.load") }
-                finish(.failure(RpcError(code: "timeout", message: "host deadline")))
-            }
+            // The first load of a big extension converts its code in pure CPU: the load gets its own, longer budget. The jar is
+            // told the budget; the host waits that long plus a few seconds, judged by awake time and by progress reports.
+            let timeoutMs = LoadDeadline.clampedTimeoutMs(call.getInt("timeoutMs") ?? HostFrameHandler.loadTimeoutMs)
+            guard let id = handler.loadApk(pkg: pkg, file: name, sha256: sha, timeoutMs: timeoutMs, completion: finish) else { return }
+            loadId = id
+            self.loads[id] = ActiveLoad(pkg: pkg, deadline: LoadDeadline(startedAt: self.monotonic(), timeoutMs: timeoutMs), fail: { finish(.failure($0)) })
+            self.loadsChanged()
         }
     }
 
@@ -440,7 +539,12 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             backgroundTimer?.cancel()
             let t = DispatchSource.makeTimerSource(queue: queue)
             t.schedule(deadline: .now() + .seconds(seconds))
-            t.setEventHandler { [weak self] in self?.apply(.backgroundTimerFired) }
+            t.setEventHandler { [weak self] in
+                guard let self else { return }
+                // The 30 s grace never stops the VM under a load: that would throw away minutes of work.
+                if !self.loads.isEmpty { jvmLog("[JvmServer] background grace over, keeping the VM for a load in progress"); return }
+                self.apply(.backgroundTimerFired)
+            }
             t.resume()
             backgroundTimer = t
         case .cancelBackgroundTimer: backgroundTimer?.cancel(); backgroundTimer = nil
@@ -544,6 +648,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             },
             web: makeWebHooks(),
             log: { jvmLog($0) })
+        handler.onLoadProgress = { [weak self] in self?.loadProgress($0) }
         self.handler = handler
         socket.resume()
         handler.start()

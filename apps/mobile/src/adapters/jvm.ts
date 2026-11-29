@@ -29,7 +29,8 @@ export type JvmPluginLike = {
   stop(): Promise<{ state: string; heapMB?: number }>;
   call(options: { key: string; pkg: string; sourceKey?: string; method: string; args: unknown[]; timeoutMs: number }): Promise<{ value: unknown }>;
   cancel(options: { key: string }): Promise<void>;
-  installApk(options: { path: string; sha256: string; pkg: string }): Promise<{ value: unknown }>;
+  /** `timeoutMs` is the load budget the host asks the jar for (and waits for, plus its own grace). */
+  installApk(options: { path: string; sha256: string; pkg: string; timeoutMs?: number }): Promise<{ value: unknown }>;
   inspectApk(options: { path: string }): Promise<{ value: unknown }>;
   uninstallApk(options: { pkg: string }): Promise<void>;
   /** Tells the host that core has stored the cookies of a solved challenge; the jar is answered only after this. */
@@ -41,7 +42,22 @@ export type JvmPluginLike = {
   /** Moves a file the jar wrote (a plain name in the shared folder) to an app-relative path, where core's file port reads it. */
   takeFile(options: { file: string; to: string }): Promise<void>;
   netFail(options: { id: string; code: string; message: string }): Promise<void>;
-  addListener(eventName: 'webSolved' | 'netRequest' | 'netAbort', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(eventName: 'webSolved' | 'netRequest' | 'netAbort' | 'loadProgress', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
+};
+
+/**
+ * The load budget for an APK. The first load of a big extension converts its code in pure CPU, which takes minutes on the
+ * phone; the conversion is cached afterwards. The jar caps it at 10 minutes.
+ */
+export const INSTALL_TIMEOUT_MS = 300_000;
+
+/** What the host reports while the jar prepares an APK: which package, what it is doing, and for how long (milliseconds). */
+export type LoadProgressEvent = { pkg: string; step: 'converting' | 'starting'; elapsedMs: number };
+
+/** JvmPort plus what only this adapter offers. */
+export type IosJvm = JvmPort & {
+  /** Calls `listener` for every progress report of an APK being prepared. Returns the function that removes it. */
+  onLoadProgress(listener: (event: LoadProgressEvent) => void): () => void;
 };
 
 /** Largest request body the relay forwards to core (protocol section 4.2). */
@@ -138,6 +154,12 @@ function isSolved(data: unknown): data is SolvedPayload {
   return typeof d.callId === 'string' && typeof d.url === 'string' && Array.isArray(d.cookies);
 }
 
+function isLoadProgress(data: unknown): data is LoadProgressEvent {
+  if (typeof data !== 'object' || data === null) return false;
+  const d = data as Record<string, unknown>;
+  return typeof d.pkg === 'string' && PKG_PATTERN.test(d.pkg) && (d.step === 'converting' || d.step === 'starting') && Number.isInteger(d.elapsedMs) && (d.elapsedMs as number) >= 0;
+}
+
 /** Longest a call may run; the same cap as the loopback protocol. */
 export const MAX_JVM_CALL_MS = 120_000;
 
@@ -204,8 +226,16 @@ function newKey(): string {
 }
 
 /** JvmPort over the native plugin. APK install and the network and web view hooks arrive with J2.3 and J5/J7. */
-export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLike>('JvmServer')): JvmPort {
+export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLike>('JvmServer'), opts: { keepAwake?: (on: boolean) => Promise<void> } = {}): IosJvm {
   const webListeners = new Set<(event: JvmWebViewEvent) => void>();
+  const progressListeners = new Set<(event: LoadProgressEvent) => void>();
+  let progressSub: Promise<{ remove(): Promise<void> }> | null = null;
+  // The screen stays on while a package is prepared (it can take minutes); counted, so overlapping installs share it.
+  let awakeCount = 0;
+  const awake = (on: boolean): void => {
+    awakeCount += on ? 1 : -1;
+    if (on ? awakeCount === 1 : awakeCount === 0) void Promise.resolve(opts.keepAwake?.(on)).catch(() => {});
+  };
   let networkHandler: JvmNetHandler | null = null;
   let subscription: Promise<{ remove(): Promise<void> }> | null = null;
   const activeCalls = new Map<string, { pkg: string; sourceKey?: string }>();
@@ -353,9 +383,14 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     // it as an extra field; without it the install is refused before anything is sent.
     async installApk(req: { path: string; sha256: string; pkg?: string }) {
       if (typeof req.pkg !== 'string' || req.pkg.length === 0) throw coded('installApk needs the package id (pkg)', 'bad_request');
-      await ensureRunning();
-      const res = await plugin.installApk({ path: req.path, sha256: req.sha256, pkg: req.pkg });
-      return toInstalled(res.value, req.pkg);
+      awake(true);
+      try {
+        await ensureRunning();
+        const res = await plugin.installApk({ path: req.path, sha256: req.sha256, pkg: req.pkg, timeoutMs: INSTALL_TIMEOUT_MS });
+        return toInstalled(res.value, req.pkg);
+      } finally {
+        awake(false);
+      }
     },
     async uninstallApk(pkg: string) {
       if (pkg.length === 0) throw coded('uninstallApk needs the package id (pkg)', 'bad_request');
@@ -377,6 +412,27 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
         stopNetRelay();
         void plugin.netHandler({ enabled: false }).catch(() => {});
       }
+    },
+    onLoadProgress(listener) {
+      progressListeners.add(listener);
+      progressSub ??= plugin.addListener('loadProgress', (data) => {
+        if (!isLoadProgress(data)) return;
+        for (const l of [...progressListeners]) {
+          try {
+            l({ pkg: data.pkg, step: data.step, elapsedMs: data.elapsedMs });
+          } catch {
+            // one bad listener must not stop the others
+          }
+        }
+      });
+      return () => {
+        progressListeners.delete(listener);
+        if (progressListeners.size === 0 && progressSub) {
+          const s = progressSub;
+          progressSub = null;
+          void s.then((h) => h.remove()).catch(() => {});
+        }
+      };
     },
     onWebViewEvent(listener) {
       webListeners.add(listener);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BlockedAddressError, HttpTimeoutError } from '@ostrel/core';
-import { createIosJvm, readJvmRuntimeInfo, type JvmPluginLike } from './jvm';
+import { createIosJvm, INSTALL_TIMEOUT_MS, readJvmRuntimeInfo, type JvmPluginLike } from './jvm';
 
 const installedFromJar = { pkg: 'com.example.ext', name: 'X', versionName: '1.0', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'https://s.example.invalid' }] };
 const inspectedFromJar = { pkg: 'com.example.ext', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [] };
@@ -182,7 +182,7 @@ describe('contract: nothing for this channel takes a url, port or token', () => 
 
   it('the JvmPort surface has no method that accepts a connection target', () => {
     const jvm = createIosJvm(plugin().p);
-    expect(Object.keys(jvm).sort()).toEqual(['call', 'fetchImage', 'inspectApk', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
+    expect(Object.keys(jvm).sort()).toEqual(['call', 'fetchImage', 'inspectApk', 'installApk', 'onLoadProgress', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
   });
 });
 
@@ -402,7 +402,7 @@ describe('install and uninstall through the jar (J5 side)', () => {
   it('sends path, sha256 and pkg and maps the jar answer to JvmInstalled', async () => {
     const { p, calls } = plugin();
     const out = await createIosJvm(p).installApk(req);
-    expect(calls.find((c) => c.method === 'installApk')!.arg).toEqual(req);
+    expect(calls.find((c) => c.method === 'installApk')!.arg).toEqual({ ...req, timeoutMs: INSTALL_TIMEOUT_MS });
     expect(out).toEqual({ pkg: 'com.example.ext', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'https://s.example.invalid' }] });
   });
 
@@ -567,5 +567,83 @@ describe('the runtime starts on demand for work that does not come through core 
     await expect(jvm.inspectApk({ path: 'a.apk' })).rejects.toMatchObject({ code: 'START_FAILED' });
     await jvm.inspectApk({ path: 'a.apk' });
     expect(calls.filter((c) => c.method === 'inspectApk')).toHaveLength(1);
+  });
+});
+
+describe('the long first load of an extension', () => {
+  it('asks the host for the five minute load budget', async () => {
+    expect(INSTALL_TIMEOUT_MS).toBe(300_000);
+    const { p, calls } = plugin({ status: async () => ({ state: 'running' }) });
+    await createIosJvm(p).installApk({ path: 'a.apk', sha256: 'x', pkg: 'com.example.ext' });
+    expect(calls.find((c) => c.method === 'installApk')!.arg).toMatchObject({ pkg: 'com.example.ext', timeoutMs: 300_000 });
+  });
+
+  it('keeps the screen awake while the package is prepared, and lets go afterwards, also when it fails', async () => {
+    const events: string[] = [];
+    const keepAwake = async (on: boolean) => void events.push(`awake ${on}`);
+    const { p } = plugin({ status: async () => ({ state: 'running' }) });
+    await createIosJvm(p, { keepAwake }).installApk({ path: 'a.apk', sha256: 'x', pkg: 'com.example.ext' });
+    expect(events).toEqual(['awake true', 'awake false']);
+    events.length = 0;
+    const failing = plugin({ status: async () => ({ state: 'running' }), installApk: async () => { throw Object.assign(new Error('x'), { code: 'timeout' }); } } as never);
+    await expect(createIosJvm(failing.p, { keepAwake }).installApk({ path: 'a.apk', sha256: 'x', pkg: 'com.example.ext' })).rejects.toMatchObject({ code: 'timeout' });
+    expect(events).toEqual(['awake true', 'awake false']);
+  });
+
+  it('two installs at once keep the screen awake until the last one ends', async () => {
+    const events: string[] = [];
+    const releases: (() => void)[] = [];
+    const { p } = plugin({ status: async () => ({ state: 'running' }), installApk: () => new Promise((r) => releases.push(() => r({ value: installedFromJar }))) } as never);
+    const jvm = createIosJvm(p, { keepAwake: async (on: boolean) => void events.push(`awake ${on}`) });
+    const a = jvm.installApk({ path: 'a.apk', sha256: 'x', pkg: 'com.example.ext' });
+    const b = jvm.installApk({ path: 'b.apk', sha256: 'x', pkg: 'com.example.ext' });
+    await tick();
+    releases[0]!();
+    await a;
+    expect(events).toEqual(['awake true']);
+    releases[1]!();
+    await b;
+    expect(events).toEqual(['awake true', 'awake false']);
+  });
+
+  it('a keep-awake that fails never fails the install', async () => {
+    const { p } = plugin({ status: async () => ({ state: 'running' }) });
+    await expect(createIosJvm(p, { keepAwake: async () => { throw new Error('no'); } }).installApk({ path: 'a.apk', sha256: 'x', pkg: 'com.example.ext' })).resolves.toBeDefined();
+  });
+
+  it('passes the host progress reports to listeners, and listens to the plugin only while someone does', async () => {
+    const { p } = plugin();
+    const jvm = createIosJvm(p);
+    expect(listeners.has('loadProgress')).toBe(false);
+    const seen: unknown[] = [];
+    const off = jvm.onLoadProgress((e) => seen.push(e));
+    await tick();
+    listeners.get('loadProgress')!({ pkg: 'com.example.ext', step: 'converting', elapsedMs: 45_000 });
+    expect(seen).toEqual([{ pkg: 'com.example.ext', step: 'converting', elapsedMs: 45_000 }]);
+    off();
+    await tick();
+    expect(listeners.has('loadProgress')).toBe(false);
+  });
+
+  it('ignores a report that is not a package, a known step and a whole non-negative time', async () => {
+    const { p } = plugin();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onLoadProgress((e) => seen.push(e));
+    await tick();
+    const fire = listeners.get('loadProgress')!;
+    for (const bad of [null, 'x', { pkg: 'com.example.ext', step: 'other', elapsedMs: 1 }, { pkg: '../x', step: 'starting', elapsedMs: 1 }, { pkg: 'a.b', step: 'starting', elapsedMs: -1 }, { pkg: 'a.b', step: 'starting', elapsedMs: 1.5 }, { pkg: 'a.b', step: 'starting' }]) fire(bad);
+    expect(seen).toEqual([]);
+  });
+
+  it('a listener that throws does not stop the others', async () => {
+    const { p } = plugin();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onLoadProgress(() => { throw new Error('bad listener'); });
+    jvm.onLoadProgress((e) => seen.push(e));
+    await tick();
+    listeners.get('loadProgress')!({ pkg: 'a.b', step: 'starting', elapsedMs: 5000 });
+    expect(seen).toHaveLength(1);
   });
 });

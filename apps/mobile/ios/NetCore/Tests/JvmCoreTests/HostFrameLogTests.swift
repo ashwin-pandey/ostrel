@@ -55,7 +55,7 @@ final class HostFrameLogTests: XCTestCase {
         ready()
         handler.loadApk(pkg: "com.example.ext", file: "r1.apk", sha256: sha) { _ in }
         let f = try XCTUnwrap(sent.first)
-        XCTAssertEqual(Set(f.keys), ["v", "t", "id", "pkg", "file", "sha256"])
+        XCTAssertEqual(Set(f.keys), ["v", "t", "id", "pkg", "file", "sha256", "timeoutMs"])
         XCTAssertEqual(f["v"] as? Int, 1)
     }
 
