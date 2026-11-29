@@ -20,6 +20,16 @@ public final class CallRunner implements AutoCloseable {
     /** How long an interrupted call gets to exit before it counts as abandoned. */
     private static final long GRACE_MS = 100;
 
+    /** The concurrency limit is reached: retry later. */
+    public static final class BusyException extends RejectedExecutionException {
+        public BusyException(String message) { super(message); }
+    }
+
+    /** Too many timed-out threads are still running: the process should be restarted on demand. */
+    public static final class OverloadedException extends RejectedExecutionException {
+        public OverloadedException(String message) { super(message); }
+    }
+
     private static final class Call {
         final CompletableFuture<Object> result = new CompletableFuture<>();
         final AtomicBoolean abandoned = new AtomicBoolean();
@@ -41,15 +51,15 @@ public final class CallRunner implements AutoCloseable {
     }
 
     /** Runs the task; throws TimeoutException after timeoutMs, CancellationException if cancelled by id,
-     *  RejectedExecutionException when too many calls run or too many threads are abandoned. */
+     *  BusyException when too many calls run, OverloadedException when too many threads are abandoned. */
     @SuppressWarnings("unchecked")
     public <T> T run(String callId, long timeoutMs, Callable<T> task) throws Exception {
         Call call = new Call();
         synchronized (lock) {
             if (closed) throw new RejectedExecutionException("runner closed");
             if (calls.containsKey(callId)) throw new IllegalArgumentException("duplicate call id");
-            if (abandonedThreads >= maxAbandoned) throw new RejectedExecutionException("too many abandoned calls");
-            if (active >= maxConcurrent) throw new RejectedExecutionException("too many concurrent calls");
+            if (abandonedThreads >= maxAbandoned) throw new OverloadedException("too many abandoned calls");
+            if (active >= maxConcurrent) throw new BusyException("too many concurrent calls");
             active++;
             calls.put(callId, call);
         }
@@ -96,6 +106,13 @@ public final class CallRunner implements AutoCloseable {
         }
         if (call == null) return false;
         return call.result.completeExceptionally(new CancellationException("cancelled"));
+    }
+
+    /** Calls currently running (abandoned threads are not counted). */
+    public int activeCount() {
+        synchronized (lock) {
+            return active;
+        }
     }
 
     public int abandonedCount() {
