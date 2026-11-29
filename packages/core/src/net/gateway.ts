@@ -29,7 +29,9 @@ export type GatewayContext = {
    * adapter's private-address block applies either way; a redirect from https to http is still refused.
    */
   policy?: 'allowlist' | 'public';
-  /** Public policy: told the host of every hop before it is requested (the contacted-domain log). */
+  /** Public policy: asked about the host of every hop before it is requested; `false` ends the request with BLOCKED_STRICT (strict mode). */
+  admit?: (host: string) => boolean | Promise<boolean>;
+  /** Public policy: told the host of every admitted hop before it is requested (the contacted-domain log). */
   onContact?: (host: string) => unknown;
 };
 
@@ -113,6 +115,7 @@ export function createGateway(ports: Ports, options: GatewayOptions = {}): Gatew
         if (ctx.signal?.aborted) throw aborted();
         ctx.budget.chargeRequest();
         await rateLimit(sourceId, ctx.signal);
+        if (open && ctx.admit && !(await ctx.admit(url.host))) throw new GatewayError('BLOCKED_STRICT', `${url.host} is not on this extension's allowed list (strict mode)`);
         if (open && ctx.onContact) await Promise.resolve(ctx.onContact(url.host)).catch(() => undefined); // a failing log never stops a request
 
         const sent = { ...headers };

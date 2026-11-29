@@ -94,4 +94,64 @@ describe('source preferences (ITT-98 J8.3 core side)', () => {
     await core.sources.setPreference(1, 'saver', true);
     expect(jvm.calls.at(-1)).toMatchObject({ method: 'setPreference', args: ['saver', true], pkg: 'com.example.ext', sourceKey: '42' });
   });
+
+});
+
+describe('stored preferences are sent again once per JVM launch (ITT-98 L16)', () => {
+  async function jvmSetup() {
+    const ports = createFakePorts();
+    const jvm = createFakeJvm('running');
+    jvm.running = { launchId: 'l1' };
+    ports.jvm = jvm;
+    const core = await createCore(ports);
+    await ports.db.exec("INSERT INTO source_pkg(id,pkg_id,version,sdk,sha256,content_warning,domains_json,perms_json,signing_key,trusted_at,backend) VALUES (1,'com.example.ext',1,15,'x','safe','[]','[]','k',5,'jvm')");
+    await ports.db.exec("INSERT INTO source(id,source_pkg_id,key,name,lang) VALUES (1,1,'42','S','en')");
+    jvm.onCall = (c) => (c.method === 'settings' ? DEFS : c.method === 'getPopular' ? { items: [], hasNext: false } : null);
+    const methods = () => jvm.calls.map((c) => c.method + (c.method === 'setPreference' ? `:${String(c.args[0])}` : ''));
+    return { ports, jvm, core, methods };
+  }
+
+  it('the first call of a launch sends every stored value (secret ones too) before the call itself, once', async () => {
+    const { core, jvm, methods } = await jvmSetup();
+    await core.sources.setPreference(1, 'saver', true);
+    await core.sources.setPreference(1, 'token', 'abc123'); // sent live in launch l1
+    jvm.running = { launchId: 'l2' }; // the JVM restarted: the extension has lost them
+    jvm.calls.length = 0;
+    await core.sources.invoke(1, 'getPopular', [1]);
+    expect(methods().slice(0, -1).sort()).toEqual(['setPreference:saver', 'setPreference:token']);
+    expect(methods().at(-1)).toBe('getPopular');
+    expect(jvm.calls.find((c) => c.args[0] === 'token')?.args[1]).toBe('abc123');
+    jvm.calls.length = 0;
+    await core.sources.invoke(1, 'getPopular', [1]);
+    expect(methods()).toEqual(['getPopular']);
+  });
+
+  it('a new launch sends them again', async () => {
+    const { core, jvm, methods } = await jvmSetup();
+    await core.sources.setPreference(1, 'saver', true);
+    await core.sources.invoke(1, 'getPopular', [1]);
+    jvm.running = { launchId: 'l2' };
+    jvm.calls.length = 0;
+    await core.sources.invoke(1, 'getPopular', [1]);
+    expect(methods()).toEqual(['setPreference:saver', 'getPopular']);
+  });
+
+  it('a failing push never fails the call', async () => {
+    const { core, jvm } = await jvmSetup();
+    await core.sources.setPreference(1, 'saver', true);
+    jvm.onCall = (c) => {
+      if (c.method === 'setPreference') throw new Error('no such method');
+      return { items: [], hasNext: false };
+    };
+    await expect(core.sources.invoke(1, 'getPopular', [1])).resolves.toEqual({ items: [], hasNext: false });
+  });
+
+  it('nothing is sent when nothing is stored, and setting a value does not trigger the bulk push', async () => {
+    const { core, jvm, methods } = await jvmSetup();
+    await core.sources.invoke(1, 'getPopular', [1]);
+    expect(methods()).toEqual(['getPopular']);
+    jvm.calls.length = 0;
+    await core.sources.setPreference(1, 'saver', true);
+    expect(methods()).toEqual(['settings', 'setPreference:saver']);
+  });
 });

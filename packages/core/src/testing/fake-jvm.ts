@@ -6,6 +6,10 @@ export type FakeJvm = JvmPort & {
   /** Every `call` received, in order. */
   calls: FakeJvmCall[];
   starts: number;
+  /** The options of every `start` call. */
+  startOptions: ({ heapLimitMb?: number } | undefined)[];
+  /** Extra fields `status()` reports while the state is `running` (heap limit, launch id). */
+  running: { heapLimitMb?: number; launchId?: string } | null;
   /** Answers calls; default returns null. May hang (never resolve) or throw. */
   onCall: (req: FakeJvmCall) => Promise<unknown> | unknown;
   setState(state: JvmStatus['state'], detail?: string): void;
@@ -32,6 +36,8 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
   const fake: FakeJvm = {
     calls: [],
     starts: 0,
+    startOptions: [],
+    running: null,
     installed: new Map(),
     inspected: [],
     imageCalls: [],
@@ -46,12 +52,14 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
       status = detail === undefined ? { state } : { state, detail };
     },
     async status() {
-      return status;
+      return status.state === 'running' && fake.running ? { ...status, ...fake.running } : status;
     },
-    async start() {
+    async start(opts) {
       fake.starts++;
+      fake.startOptions.push(opts);
       if (status.state === 'unavailable') throw new Error('the JVM is not available');
       status = { state: 'running' };
+      fake.running = { ...fake.running, ...(opts?.heapLimitMb === undefined ? {} : { heapLimitMb: opts.heapLimitMb }) };
     },
     async stop() {
       status = { state: 'stopped' };

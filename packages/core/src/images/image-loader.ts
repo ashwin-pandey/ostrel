@@ -161,7 +161,7 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
           req.sourceId,
           { url: imageUrl, headers, saveTo: tmp },
           isJvm
-            ? { domains: [], permissions: [], policy: 'public', ...(options.jvmBridge ? { onContact: options.jvmBridge.contact(req.sourceId) } : {}), budget: budget(), ...(signal ? { signal } : {}) }
+            ? { domains: [], permissions: [], policy: 'public', ...(options.jvmBridge ? options.jvmBridge.hooks(req.sourceId) : {}), budget: budget(), ...(signal ? { signal } : {}) }
             : { domains: pkg.domains, permissions: pkg.permissions.includes('net') ? pkg.permissions : [...pkg.permissions, 'net'], budget: budget(), ...(signal ? { signal } : {}) },
         );
         if (signal?.aborted) throw abortError();
