@@ -335,12 +335,34 @@ export type HistoryItem = {
   durationS: number;
 };
 
+/** One series in the history, with the chapter that was read last. */
+export type HistorySeries = {
+  mangaId: number;
+  sourceId: number;
+  mangaTitle: string;
+  coverUrl: string | null;
+  /** The chapter read last, and the page the person had reached in it. */
+  chapterId: number;
+  chapterName: string;
+  lastPage: number;
+  /** When that chapter was read last. */
+  readAt: number;
+  /** How many different chapters of the series are in the history. */
+  chaptersRead: number;
+  /** Time spent reading the series, summed over its history. */
+  durationS: number;
+};
+
 export interface HistoryService {
   /** One row per chapter per local day; a no-op in incognito mode. */
   record(chapterId: number, durationS: number): Promise<void>;
   list(opts: { search?: string; before?: number; limit: number }): Promise<HistoryItem[]>;
   remove(historyId: number): Promise<void>;
   clear(): Promise<void>;
+  /** One row per series, newest read first; `before` is the `readAt` of the last row of the previous page. */
+  listBySeries(opts: { search?: string; before?: number; limit: number }): Promise<HistorySeries[]>;
+  /** Removes every history entry of one series. */
+  removeSeries(mangaId: number): Promise<void>;
 }
 
 /**
@@ -538,7 +560,7 @@ export const CORE_API_SURFACE = {
   categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
   manga: ['get', 'refresh', 'setReadingMode', 'url'],
   chapters: ['pages', 'pageRefs', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
-  history: ['record', 'list', 'remove', 'clear'],
+  history: ['record', 'list', 'remove', 'clear', 'listBySeries', 'removeSeries'],
   images: ['load', 'prefetch', 'pin', 'clear', 'usage'],
   settings: ['get', 'set', 'subscribe'],
   backup: ['export', 'restore'],
