@@ -10,8 +10,10 @@ export interface SqliteLike {
 
 export type IosDbOptions = {
   name: string;
+  /** The file is encrypted: the plugin opens it with the key it reads from the Keychain itself. */
+  encrypted?: boolean;
   /** Opens the connection. Defaults to the real plugin; tests pass a mock. */
-  open?: (name: string) => Promise<SqliteLike>;
+  open?: (name: string, encrypted: boolean) => Promise<SqliteLike>;
 };
 
 /** Serialises async work: every call waits for the previous one to finish. */
@@ -27,11 +29,14 @@ class Mutex {
   }
 }
 
-/** Opens the named database, reusing a connection that survived a web view reload. */
-async function openReal(name: string): Promise<SqliteLike> {
-  const sqlite = new SQLiteConnection(CapacitorSQLite);
+/**
+ * Opens the named database, reusing a connection that survived a web view reload. An encrypted file is opened in `secret` mode:
+ * the plugin reads the passphrase from its own Keychain item (written by the native `DbCrypto` plugin), so the key never passes
+ * through JavaScript.
+ */
+export async function openConnection(name: string, encrypted: boolean, sqlite: SQLiteConnection = new SQLiteConnection(CapacitorSQLite)): Promise<SqliteLike> {
   const exists = (await sqlite.isConnection(name, false)).result === true;
-  const conn = exists ? await sqlite.retrieveConnection(name, false) : await sqlite.createConnection(name, false, 'no-encryption', 1, false);
+  const conn = exists ? await sqlite.retrieveConnection(name, false) : await sqlite.createConnection(name, encrypted, encrypted ? 'secret' : 'no-encryption', 1, false);
   await conn.open();
   return conn as unknown as SqliteLike;
 }
@@ -50,7 +55,7 @@ export function createIosDb(opts: IosDbOptions): Promise<DbPort> {
   const existing = cache.get(opts.name);
   if (existing) return existing;
   const created = (async (): Promise<DbPort> => {
-    const conn = await (opts.open ?? openReal)(opts.name);
+    const conn = await (opts.open ?? openConnection)(opts.name, opts.encrypted ?? false);
     const mutex = new Mutex();
     let savepoints = 0;
 
