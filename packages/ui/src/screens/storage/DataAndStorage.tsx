@@ -26,23 +26,28 @@ function useOfflineSetting<K extends keyof OfflineSettings>(key: K) {
   return { value: query.data, set };
 }
 
-function CapPicker({ label, id, value, choices, onChange }: { label: string; id: string; value: number | undefined; choices: number[]; onChange: (bytes: number) => void }) {
+/** One cap: its name with the current value on the right, the choices as a segmented control, and what it does. */
+function Cap({ id, label, help, value, choices, onChange }: { id: string; label: string; help: string; value: number | undefined; choices: number[]; onChange: (bytes: number) => void }) {
   const current = value ?? choices[Math.floor(choices.length / 2)]!;
-  // A stored value that is not on the list (set by an older build) stays visible instead of being replaced.
+  // A stored value that is not on the list (set by an older build) stays visible and selected instead of being replaced.
   const options = choices.includes(current) ? choices : [...choices, current].sort((a, b) => a - b);
   return (
-    <li className="row">
-      <label className="grow t" htmlFor={id}>
-        {label}
-      </label>
-      <select id={id} className="field field--select" value={String(current)} onChange={(e) => onChange(Number(e.target.value))}>
+    <section className="cap" aria-labelledby={`${id}-h`}>
+      <div className="cap__head">
+        <h3 className="cap__title" id={`${id}-h`}>
+          {label}
+        </h3>
+        <span className="cap__value">{formatBytes(current)}</span>
+      </div>
+      <div className="seg cap__seg" role="radiogroup" aria-labelledby={`${id}-h`}>
         {options.map((b) => (
-          <option key={b} value={String(b)}>
+          <button key={b} type="button" role="radio" aria-checked={b === current} onClick={() => onChange(b)}>
             {formatBytes(b)}
-          </option>
+          </button>
         ))}
-      </select>
-    </li>
+      </div>
+      <p className="help">{help}</p>
+    </section>
   );
 }
 
@@ -87,36 +92,50 @@ export function DataAndStorage() {
           </section>
         ) : null}
 
-        <ul className="list">
-          <CapPicker label="Download cap" id="download-cap" value={downloadCap.value} choices={DOWNLOAD_CAPS} onChange={downloadCap.set} />
-          <CapPicker label="Image cache cap" id="image-cap" value={imageCap.value} choices={IMAGE_CAPS} onChange={imageCap.set} />
-          <li className="row">
-            <span className="grow">
-              <label className="t" htmlFor="delete-read">
-                Delete read chapters
-              </label>
-              <span className="s">After finishing a series</span>
-            </span>
-            <input id="delete-read" type="checkbox" role="switch" className="switch" checked={deleteRead.value ?? false} onChange={(e) => deleteRead.set(e.target.checked)} aria-label="Delete read chapters" />
-          </li>
-        </ul>
+        <section aria-labelledby="limits-h">
+          <h2 className="sh" id="limits-h">
+            Limits
+          </h2>
+          <Cap id="download-cap" label="Download cap" help="Downloads pause when they reach this size. Raise it or delete downloads to continue." value={downloadCap.value} choices={DOWNLOAD_CAPS} onChange={downloadCap.set} />
+          <Cap id="image-cap" label="Image cache cap" help="Older images are removed to stay under this size. Downloaded chapters are not part of it." value={imageCap.value} choices={IMAGE_CAPS} onChange={imageCap.set} />
+          <ul className="list">
+            <li className="row">
+              <span className="grow">
+                <label className="t" htmlFor="delete-read">
+                  Delete read chapters
+                </label>
+                <span className="s">After finishing a series</span>
+              </span>
+              <input id="delete-read" type="checkbox" role="switch" className="switch" checked={deleteRead.value ?? false} onChange={(e) => deleteRead.set(e.target.checked)} aria-label="Delete read chapters" />
+            </li>
+          </ul>
+        </section>
 
-        <div className="btns btns--stack">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => open({ title: 'Clear the image cache?', text: 'Covers of your library are kept. Downloaded chapters stay and still read offline. Other images load again when needed.', action: 'Clear', run: () => core.storage.clearImageCache(), danger: false })}
-          >
-            Clear image cache
-          </button>
-          <button
-            type="button"
-            className="btn btn--danger"
-            onClick={() => open({ title: 'Delete all downloads?', text: 'The saved chapter pages are removed from this device. Your library and reading history are kept, and you can download again.', action: 'Delete', run: () => core.storage.deleteAllDownloads(), danger: true })}
-          >
-            Delete all downloads
-          </button>
-        </div>
+        <section aria-labelledby="clean-h">
+          <h2 className="sh" id="clean-h">
+            Clean up
+          </h2>
+          <div className="clean-item">
+            <button
+              type="button"
+              className="btn btn--block"
+              onClick={() => open({ title: 'Clear the image cache?', text: 'Covers of your library are kept. Downloaded chapters stay and still read offline. Other images load again when needed.', action: 'Clear', run: () => core.storage.clearImageCache(), danger: false })}
+            >
+              Clear image cache
+            </button>
+            <p className="help">Frees space. Covers of your library and downloaded chapters stay.</p>
+          </div>
+          <div className="clean-item">
+            <button
+              type="button"
+              className="btn btn--danger btn--block"
+              onClick={() => open({ title: 'Delete all downloads?', text: 'The saved chapter pages are removed from this device. Your library and reading history are kept, and you can download again.', action: 'Delete', run: () => core.storage.deleteAllDownloads(), danger: true })}
+            >
+              Delete all downloads
+            </button>
+            <p className="help">Removes every downloaded chapter from this phone. Your library and reading history are kept.</p>
+          </div>
+        </section>
 
         {confirm ? (
           <Sheet title={confirm.title} {...(run.isPending ? {} : { onClose: () => setConfirm(null) })}>

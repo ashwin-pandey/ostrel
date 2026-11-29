@@ -23,7 +23,7 @@ describe('Phase 4 screens on a Core whose services throw', () => {
     renderWithCore(<DataAndStorage />, { core: stub() });
     expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Download cap' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Download cap' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Retry' })); // retrying fails the same way, calmly
     expect(await screen.findByRole('alert')).toBeInTheDocument();
   });

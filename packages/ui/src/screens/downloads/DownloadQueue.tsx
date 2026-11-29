@@ -99,22 +99,22 @@ export function DownloadQueue() {
                   <span className="grow">
                     <span className="t">{title}</span>
                     <span className="s">{i.sourceName}</span>
+                    {i.state === 'failed' ? <span className="dq-reason">{`Failed: ${(i.error ?? 'unknown error').slice(0, 120)}`}</span> : null}
                   </span>
-                  {i.state === 'running' ? <span className="dq-state">{p === null ? 'Starting…' : `${p}%`}</span> : null}
-                  {i.state === 'queued' ? <span className="dq-state">Queued</span> : null}
-                  {i.state === 'failed' ? (
-                    <>
-                      <span className="dq-state dq-state--err">{`Failed: ${(i.error ?? 'unknown error').slice(0, 120)}`}</span>
+                  <span className="dq-actions">
+                    {i.state === 'running' ? <span className="dq-state">{p === null ? 'Starting…' : `${p}%`}</span> : null}
+                    {i.state === 'queued' ? <span className="dq-state">Queued</span> : null}
+                    {i.state === 'failed' ? (
                       <button type="button" className="btn btn--sm btn--touch" aria-label={`Retry ${title}`} onClick={() => void core.downloads.retry([i.chapterId])}>
                         Retry
                       </button>
-                    </>
-                  ) : null}
-                  {i.state !== 'running' ? (
-                    <button type="button" className="icon-btn" aria-label={`Cancel ${title}`} onClick={() => void core.downloads.cancel([i.chapterId])}>
-                      <X size={18} strokeWidth={1.5} aria-hidden="true" />
-                    </button>
-                  ) : null}
+                    ) : null}
+                    {i.state !== 'running' ? (
+                      <button type="button" className="icon-btn" aria-label={`Cancel ${title}`} onClick={() => void core.downloads.cancel([i.chapterId])}>
+                        <X size={18} strokeWidth={1.5} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </span>
                 </li>
               );
             })}
