@@ -24,6 +24,7 @@ export type JvmPluginLike = {
   call(options: { key: string; pkg: string; sourceKey?: string; method: string; args: unknown[]; timeoutMs: number }): Promise<{ value: unknown }>;
   cancel(options: { key: string }): Promise<void>;
   installApk(options: { path: string; sha256: string; pkg: string }): Promise<{ value: unknown }>;
+  inspectApk(options: { path: string }): Promise<{ value: unknown }>;
   uninstallApk(options: { pkg: string }): Promise<void>;
   /** Tells the host that core has stored the cookies of a solved challenge; the jar is answered only after this. */
   webSolvedAck(options: { callId: string }): Promise<void>;
@@ -251,8 +252,11 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     async stop() {
       await plugin.stop();
     },
-    async inspectApk() {
-      throw new Error('inspecting APKs is not supported by the native side yet');
+    // The jar verifies the signature and reports the facts without loading anything; `sources` is empty on purpose
+    // (core takes them from the repository index). The package comes from the answer, not from the caller.
+    async inspectApk(req: { path: string }) {
+      const res = await plugin.inspectApk({ path: req.path });
+      return toInstalled(res.value);
     },
     // The jar needs the package id to load an APK (apk.load). JvmPort's request does not carry one yet, so a caller passes
     // it as an extra field; without it the install is refused before anything is sent.

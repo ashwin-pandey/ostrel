@@ -31,6 +31,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "webSolvedAck", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "installApk", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "inspectApk", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "uninstallApk", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "netHandler", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "netReply", returnType: CAPPluginReturnPromise),
@@ -212,6 +213,36 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
             guard handler.loadApk(pkg: pkg, file: name, sha256: sha, completion: finish) != nil else { return }
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(HostFrameHandler.hostDeadlineMs(forJarTimeoutMs: HostFrameHandler.maxTimeoutMs))) {
+                finish(.failure(RpcError(code: "timeout", message: "host deadline")))
+            }
+        }
+    }
+
+    /// `{ path (app-relative) }` resolves `{ value }`: the facts the jar verified, without loading the APK. Same staging
+    /// as `installApk`; the copy is deleted whatever the outcome.
+    @objc func inspectApk(_ call: CAPPluginCall) {
+        guard let path = call.getString("path") else { return call.reject("path is required", "bad_request") }
+        guard let source = DevicePlugin.resolve(path) else { return call.reject("path escapes the storage root", "bad_request") }
+        queue.async {
+            guard let handler = self.handler, handler.isReady, let root = self.ioDir else { return call.reject("jar not running", "internal") }
+            let name: String
+            do { name = try JvmIoFolder.copyIn(from: source, root: root, maxBytes: Self.maxApkBytes) } catch JvmIoError.tooLarge {
+                return call.reject("APK too large", "too_large")
+            } catch JvmIoError.notFound {
+                return call.reject("APK not found", "not_found")
+            } catch { return call.reject("could not stage the APK", "internal") }
+            var done = false
+            let finish: (Result<Data, RpcError>) -> Void = { result in
+                guard !done else { return }
+                done = true
+                JvmIoFolder.remove(name: name, root: root)
+                switch result {
+                case .success(let data): call.resolve(["value": (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) ?? NSNull()])
+                case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
+                }
+            }
+            guard handler.inspectApk(file: name, completion: finish) != nil else { return }
             self.queue.asyncAfter(deadline: .now() + .milliseconds(HostFrameHandler.hostDeadlineMs(forJarTimeoutMs: HostFrameHandler.maxTimeoutMs))) {
                 finish(.failure(RpcError(code: "timeout", message: "host deadline")))
             }

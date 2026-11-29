@@ -151,6 +151,14 @@ public final class HostFrameHandler {
         return sendRequest("apk.load", ["pkg": pkg, "file": file, "sha256": sha256], completion)
     }
 
+    /// Asks the jar to verify an APK in the shared folder and report its facts (package, versions, verified signer,
+    /// permissions) without loading it. The jar leaves `sources` empty on purpose; core takes them from the index.
+    @discardableResult
+    public func inspectApk(file: String, completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
+        guard FrameEnvelope.isSafeFileName(file) else { completion(.failure(RpcError(code: "bad_request", message: "bad file name"))); return nil }
+        return sendRequest("apk.inspect", ["file": file], completion)
+    }
+
     @discardableResult
     public func unloadApk(pkg: String, completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
         guard Self.isSafePkg(pkg) else { completion(.failure(RpcError(code: "bad_request", message: "bad pkg"))); return nil }

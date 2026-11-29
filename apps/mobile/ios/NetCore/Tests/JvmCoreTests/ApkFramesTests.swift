@@ -107,3 +107,22 @@ final class JvmIoCopyInTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [b])
     }
 }
+
+final class ApkInspectFrameTests: XCTestCase {
+    func testInspectSendsAnApkInspectFrameWithTheFileOnly() throws {
+        var sent: [[String: Any]] = []
+        let h = HostFrameHandler(send: { sent.append(try! JSONSerialization.jsonObject(with: $0) as! [String: Any]) }, close: { _ in }, net: { _, _ in })
+        h.start(); h.receive(try JSONSerialization.data(withJSONObject: ["v": 1, "t": "ready", "id": "r"])); sent = []
+        var result: Result<Data, RpcError>?
+        h.inspectApk(file: "a1.apk") { result = $0 }
+        let f = try XCTUnwrap(sent.first)
+        XCTAssertEqual(f["t"] as? String, "apk.inspect")
+        XCTAssertEqual(f["file"] as? String, "a1.apk")
+        XCTAssertNil(f["pkg"]); XCTAssertNil(f["sha256"])
+        h.receive(try JSONSerialization.data(withJSONObject: ["v": 1, "t": "rpc.result", "id": try XCTUnwrap(f["id"] as? String), "ok": true, "value": ["pkg": "p.q"]]))
+        guard case .success? = result else { return XCTFail() }
+        var bad: String?
+        h.inspectApk(file: "../x") { if case .failure(let e) = $0 { bad = e.code } }
+        XCTAssertEqual(bad, "bad_request")
+    }
+}
