@@ -62,14 +62,25 @@
   inset: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overflow-anchor: none; /* the view keeps the place itself when a page above changes height (iOS has no scroll anchoring at all) */
 }
+/* A page's slot is a plain block that clips: an image taller than its slot can neither paint over the next page nor spill upwards
+   out of reach (a centring grid did both). */
 .reader__slot {
   width: 100%;
+  display: block;
+  position: relative;
+  overflow: hidden;
+}
+.reader__wait {
   display: grid;
   place-items: center;
+  width: 100%;
+  height: 100%;
 }
 .reader__scroll .reader__img {
   width: 100%;
+  height: auto;
   max-height: none;
   display: block;
 }
