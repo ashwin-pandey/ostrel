@@ -60,7 +60,8 @@ export function buildApkStore(opts: { name?: string; signer?: string; extensions
   return opts.gzip === false ? bytes : gzipSync(bytes);
 }
 
-export type ApkServer = { state: { store: Uint8Array; extensions: ApkFixture[]; fail?: Set<string> } };
+export type ApkServerState = { store: Uint8Array; extensions: ApkFixture[]; fail?: Set<string> };
+export type ApkServer = { state: ApkServerState };
 
 /** Serves `<BASE>/index.bin` and the APKs of `state.extensions`. Change `state` between calls to change what the "server" serves. */
 export function serveApkRepo(http: FakeHttp, state: ApkServer['state']): ApkServer {

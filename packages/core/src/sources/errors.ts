@@ -55,7 +55,7 @@ export class PackageError extends Error {
   }
 }
 
-export type PackageVerifyCode = 'HASH_MISMATCH' | 'BAD_SIGNATURE' | 'MANIFEST_INVALID' | 'MANIFEST_MISMATCH';
+export type PackageVerifyCode = 'HASH_MISMATCH' | 'BAD_SIGNATURE' | 'MANIFEST_INVALID' | 'MANIFEST_MISMATCH' | 'SIGNER_MISMATCH';
 
 /** The package bytes do not match what the (pinned, signed) index promised. */
 export class PackageVerifyError extends Error {
@@ -214,12 +214,15 @@ export class ReapprovalRequiredError extends Error {
   readonly addedDomains: string[];
   readonly addedPermissions: string[];
   readonly contentWarningChanged: boolean;
-  constructor(widening: { addedDomains: string[]; addedPermissions: string[]; contentWarningChanged: boolean }) {
+  /** Only for Android extensions. */
+  readonly addedAndroidPermissions: string[];
+  constructor(widening: { addedDomains: string[]; addedPermissions: string[]; contentWarningChanged: boolean; addedAndroidPermissions?: string[] }) {
     super('this update widens what the source may do and needs the user\'s explicit approval');
     this.name = 'ReapprovalRequiredError';
     this.addedDomains = widening.addedDomains;
     this.addedPermissions = widening.addedPermissions;
     this.contentWarningChanged = widening.contentWarningChanged;
+    this.addedAndroidPermissions = widening.addedAndroidPermissions ?? [];
   }
 }
 

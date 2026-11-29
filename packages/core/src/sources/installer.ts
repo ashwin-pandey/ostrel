@@ -21,6 +21,7 @@ import {
   UninstallBlockedError,
   UnsupportedSdkError,
 } from './errors';
+import { createApkInstaller } from './apk-installer';
 import { toSourcePkg } from './rows';
 import { verifyPackageSignature } from './signing';
 import { extractPackage } from './zip-extract';
@@ -256,19 +257,23 @@ export function createSourceInstaller(
   const unconfirmed = (confirm: unknown): Promise<never> | null =>
     confirm === true ? null : Promise.reject(new Error('an explicit confirmation (confirm: true) is required'));
 
+  const apk = createApkInstaller({ ports, locked, repoById, pkgById, existingFor, setting, setSetting, settingsKey, randomId });
+  const isApkRepo = async (repoId: number) => (await repoById(repoId))?.kind === 'apk';
+
   return {
     list: async () => (await db.query<SourcePkgRow>('SELECT * FROM source_pkg ORDER BY id')).map(toSourcePkg),
 
     async listSources(): Promise<SourceInfo[]> {
-      const rows = await db.query<{ id: number; source_pkg_id: number; key: string; name: string; lang: string; home_url: string | null; message: string | null; pinned: number; content_type: SourceInfo['contentType']; content_warning: SourceInfo['contentWarning']; enabled: number; key_changed: number }>(
-        'SELECT s.id, s.source_pkg_id, s.key, s.name, s.lang, s.home_url, s.message, s.pinned, p.content_type, p.content_warning, p.enabled, COALESCE(r.key_changed, 0) AS key_changed FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id LEFT JOIN repo r ON r.id = p.repo_id ORDER BY s.id',
+      const rows = await db.query<{ id: number; source_pkg_id: number; key: string; name: string; lang: string; home_url: string | null; message: string | null; pinned: number; content_type: SourceInfo['contentType']; content_warning: SourceInfo['contentWarning']; enabled: number; backend: 'js' | 'jvm'; key_changed: number }>(
+        'SELECT s.id, s.source_pkg_id, s.key, s.name, s.lang, s.home_url, s.message, s.pinned, p.content_type, p.content_warning, p.enabled, p.backend, COALESCE(r.key_changed, 0) AS key_changed FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id LEFT JOIN repo r ON r.id = p.repo_id ORDER BY s.id',
       );
-      return rows.map((r) => ({ id: r.id, pkgRowId: r.source_pkg_id, key: r.key, name: r.name, lang: r.lang, homeUrl: r.home_url, message: r.message, pinned: r.pinned === 1, contentType: r.content_type, contentWarning: r.content_warning, enabled: r.enabled === 1, ...(r.key_changed === 1 ? { blocked: 'key-changed' as const } : {}) }));
+      return rows.map((r) => ({ id: r.id, pkgRowId: r.source_pkg_id, key: r.key, name: r.name, lang: r.lang, homeUrl: r.home_url, message: r.message, pinned: r.pinned === 1, contentType: r.content_type, contentWarning: r.content_warning, enabled: r.enabled === 1, ...(r.backend === 'jvm' ? { backend: 'jvm' as const } : {}), ...(r.key_changed === 1 ? { blocked: 'key-changed' as const } : {}) }));
     },
 
     async available(repoId: number): Promise<AvailablePackage[]> {
       const repo = await repoById(repoId);
       if (!repo) throw new RepoNotFoundError(repoId);
+      if (repo.kind === 'apk') return apk.available(repoId);
       if (repo.key_changed === 1) return [];
       const index = parseRepoIndex(await files.read(`repos/${repoId}/catalog.json`));
       const installed = await db.query<SourcePkgRow>('SELECT * FROM source_pkg WHERE signing_key = ?', [repo.signing_key]);
@@ -280,6 +285,7 @@ export function createSourceInstaller(
     },
 
     async planInstall(repoId: number, pkgId: string): Promise<InstallPlan> {
+      if (await isApkRepo(repoId)) return apk.planInstall(repoId, pkgId);
       const { repo, index, publicKey } = await loadRepo(repoId);
       const entry = entryOf(index, pkgId);
       const { manifest, extraHost } = await downloadAndHold('i', repo, index, publicKey, entry);
@@ -302,6 +308,7 @@ export function createSourceInstaller(
     install: (plan: InstallPlan, confirm: true) => {
       const refused = unconfirmed(confirm);
       if (refused) return refused;
+      if (plan.backend === 'jvm') return apk.install(plan).then(toSourcePkg);
       return locked(async () => {
         const { repo, extracted, manifest, sha } = await reverify('i', plan.repoId, plan.pkgId, plan.sha256);
         const existing = await existingFor(repo.signing_key, manifest.id);
@@ -325,6 +332,7 @@ export function createSourceInstaller(
     async planUpdate(pkgRowId: number): Promise<UpdatePlan> {
       const row = await pkgById(pkgRowId);
       if (!row) throw new PkgNotFoundError(pkgRowId);
+      if (row.backend === 'jvm') return apk.planUpdate(row);
       if (row.trusted_at === null) throw new NotTrustedError();
       if (row.repo_id === null) throw new RepoNotFoundError(null);
       const repo = await repoById(row.repo_id);
@@ -362,6 +370,8 @@ export function createSourceInstaller(
       const refused = unconfirmed(confirm);
       if (refused) return refused;
       if (plan.keyChanged) return Promise.reject(new RepoKeyChangedError());
+      // A plan that claims the wrong backend finds no held package under the other installer and is refused there.
+      if (plan.backend === 'jvm') return apk.applyUpdate(plan, opts).then(toSourcePkg);
       return locked(async () => {
         const { repo, extracted, manifest, sha } = await reverify('u', plan.repoId, plan.pkgId, plan.sha256);
         const existing = await pkgById(plan.pkgRowId);
@@ -426,6 +436,7 @@ export function createSourceInstaller(
           });
         }
         options.onDeactivate?.(pkgRowId);
+        if (row.backend === 'jvm') await ports.jvm?.uninstallApk(row.pkg_id).catch(() => undefined);
         // The highest-installed-version memory is deliberately kept.
         await files.removeRecursive(`sources/${row.signing_key}/${row.pkg_id}`);
       }),

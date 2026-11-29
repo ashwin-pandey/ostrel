@@ -3,6 +3,7 @@ import type { RepoService, SourceService, SourceUpdateInfo } from '../core-api';
 import type { RepoRow, SourcePkgRow } from '../db/schema';
 import type { Ports } from '../ports';
 import { covered } from './installer';
+import { loadApkCache } from './apk-repo-manager';
 import { verifyIndexSource } from './signing';
 
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -29,6 +30,19 @@ export function createUpdateChecker(ports: Ports, repos: Pick<RepoService, 'refr
 
   async function updatesFor(repo: RepoRow): Promise<SourceUpdateInfo[] | 'skipped'> {
     if ((await repos.refresh(repo.id)) === 'key-changed') return 'skipped'; // refresh recorded keyChanged
+    if (repo.kind === 'apk') {
+      // Android extensions: a higher versionCode. The signer is the store's pinned key, checked again when the APK is staged;
+      // Android permissions only show once the APK is read, so the plan finds them, not the index.
+      const { extensions } = await loadApkCache(ports, repo);
+      const rows = await db.query<SourcePkgRow>('SELECT * FROM source_pkg WHERE repo_id = ? AND trusted_at IS NOT NULL ORDER BY id', [repo.id]);
+      const out: SourceUpdateInfo[] = [];
+      for (const row of rows) {
+        const e = extensions.find((x) => x.pkg === row.pkg_id);
+        if (!e || e.versionCode <= row.version) continue;
+        out.push({ pkgRowId: row.id, pkgId: row.pkg_id, name: e.name, from: row.version, to: e.versionCode, requiresReapproval: e.contentWarning !== row.content_warning });
+      }
+      return out;
+    }
     const index = parseRepoIndex(await files.read(`repos/${repo.id}/catalog.json`));
     const publicKey = base64ToBytes(index.publicKey);
     const installed = await db.query<SourcePkgRow>('SELECT * FROM source_pkg WHERE repo_id = ? AND trusted_at IS NOT NULL ORDER BY id', [repo.id]);

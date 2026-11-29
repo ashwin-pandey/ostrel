@@ -33,6 +33,9 @@ export type SourcePkgRow = {
   error_count_24h: number;
   /** Added by migration 0030; absent on rows read before it ran. */
   backend?: 'js' | 'jvm';
+  apk_sha256?: string | null;
+  lib_version?: number | null;
+  android_perms_json?: string | null;
 };
 
 export type SourceRow = {
