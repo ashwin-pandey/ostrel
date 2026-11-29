@@ -425,7 +425,7 @@ class BridgeRpcTest {
             { _, _ ->
                 throw NullPointerException("x").also {
                     it.stackTrace =
-                        arrayOf(StackTraceElement("keiyoushi.source.Generated", "b", null, -1))
+                        arrayOf(StackTraceElement("example.ext.source.Generated", "b", null, -1))
                 }
             }
         call("c1", "getPopular", "[1]")

@@ -14,7 +14,7 @@ class ErrorKindsTest {
 
     @Test
     fun `a null assertion inside extension code means the page was not what the source expected`() {
-        val c = ErrorKinds.classify(npe("keiyoushi.source.Generated", "u", "kotlin.coroutines.jvm.internal.BaseContinuationImpl"))
+        val c = ErrorKinds.classify(npe("example.ext.source.Generated", "u", "kotlin.coroutines.jvm.internal.BaseContinuationImpl"))
         assertEquals("unexpected_page", c.kind)
         assertTrue(c.message.startsWith("unexpected page"), c.message)
     }
