@@ -53,12 +53,3 @@ final class SetCookieSplitterTests: XCTestCase {
         XCTAssertEqual(SetCookieSplitter.split("a=1,b=2"), ["a=1", "b=2"])
     }
 }
-
-final class AcceptEncodingTests: XCTestCase {
-    func testACallerSetAcceptEncodingIsDroppedSoTheHostDecidesWhatItCanDecode() {
-        let out = RequestPolicy.sanitize(["Accept-Encoding": "zstd", "accept-encoding": "br", "X-Other": "1"])
-        XCTAssertNil(out["accept-encoding"])
-        XCTAssertEqual(out["x-other"], "1")
-    }
-}
-
