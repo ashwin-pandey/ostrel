@@ -1,9 +1,11 @@
 import { Navigate, Route, Routes } from 'react-router';
-import { TabScreen } from '../screens/placeholder/TabScreen';
 import { AddRepository } from '../screens/browse/AddRepository';
 import { GlobalSearch } from '../screens/browse/GlobalSearch';
 import { SourceCatalogue } from '../screens/browse/SourceCatalogue';
 import { Categories } from '../screens/library/Categories';
+import { DownloadQueue } from '../screens/downloads/DownloadQueue';
+import { DataAndStorage } from '../screens/storage/DataAndStorage';
+import { Updates } from '../screens/updates/Updates';
 import { MangaDetail } from '../screens/detail/MangaDetail';
 import { History } from '../screens/history/History';
 import { Library } from '../screens/library/Library';
@@ -29,7 +31,7 @@ export function AppRoutes() {
       <Route element={<AppShell />}>
         <Route path="/" element={<Navigate to={routes.library} replace />} />
         <Route path={routes.library} element={<Library />} />
-        <Route path={routes.updates} element={<TabScreen title="Updates" message="New chapters will show up here." />} />
+        <Route path={routes.updates} element={<Updates />} />
         <Route path={routes.history} element={<History />} />
         <Route path="/manga/:mangaId" element={<MangaDetail />} />
         <Route path={routes.browse} element={<BrowseTabs />}>
@@ -44,6 +46,8 @@ export function AppRoutes() {
         <Route path={moreRoutes.backup} element={<Backup />} />
         <Route path={moreRoutes.about} element={<About />} />
         <Route path={moreRoutes.categories} element={<Categories />} />
+        <Route path={moreRoutes.downloads} element={<DownloadQueue />} />
+        <Route path={moreRoutes.storage} element={<DataAndStorage />} />
         <Route path={moreRoutes.advanced} element={<Advanced />} />
         <Route path={moreRoutes.installStatus} element={<InstallStatus />} />
         <Route path="*" element={<Navigate to={routes.library} replace />} />

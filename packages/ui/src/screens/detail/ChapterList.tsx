@@ -1,7 +1,8 @@
-import { Bookmark, CircleCheck } from 'lucide-react';
+import { Bookmark, CircleAlert, CircleCheck, Clock } from 'lucide-react';
 import { useEffect, useRef, type MouseEvent } from 'react';
 import type { Chapter } from '@ostrel/core';
 import { Link } from 'react-router';
+import { Loader } from '../../brand/Loader';
 import { formatAgo } from '../../lib/format';
 import { useScrollVirtualizer } from '../../lib/use-scroll-virtualizer';
 import { FROM_SERIES } from '../reader/navigation';
@@ -14,7 +15,9 @@ const LONG_PRESS_MS = 500;
  * The chapter list (mocks 17 and 18), windowed so a series with thousands of chapters stays light. A long press
  * starts selection mode; in selection mode a row is a checkbox and a tap toggles it.
  */
-export function ChapterList({ chapters, mangaId, selected, onToggle, onBeginSelection }: { chapters: Chapter[]; mangaId: number; selected: ReadonlySet<number> | null; onToggle: (id: number) => void; onBeginSelection: (id: number) => void }) {
+export type DownloadActivity = ReadonlyMap<number, 'queued' | 'running' | 'failed'>;
+
+export function ChapterList({ chapters, mangaId, selected, activity, onToggle, onBeginSelection }: { chapters: Chapter[]; mangaId: number; selected: ReadonlySet<number> | null; activity?: DownloadActivity; onToggle: (id: number) => void; onBeginSelection: (id: number) => void }) {
   const { ref, scrollMargin, virtual } = useScrollVirtualizer(chapters.length, ROW_HEIGHT);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const swallowClick = useRef(false);
@@ -45,6 +48,9 @@ export function ChapterList({ chapters, mangaId, selected, onToggle, onBeginSele
         const marks = (
           <span className="crow__marks">
             {c.bookmark ? <Bookmark size={18} strokeWidth={1.5} fill="currentColor" role="img" aria-label="Bookmarked" /> : null}
+            {activity?.get(c.id) === 'running' ? <Loader size={18} label="Downloading" /> : null}
+            {activity?.get(c.id) === 'queued' ? <Clock size={18} strokeWidth={1.5} role="img" aria-label="Queued for download" /> : null}
+            {activity?.get(c.id) === 'failed' ? <CircleAlert size={18} strokeWidth={1.5} role="img" aria-label="Download failed" style={{ color: 'var(--rust-600)' }} /> : null}
             {c.downloaded ? <CircleCheck size={20} strokeWidth={1.5} role="img" aria-label="Downloaded" style={{ color: 'var(--leaf-500)' }} /> : null}
           </span>
         );

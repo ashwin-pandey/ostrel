@@ -1,10 +1,10 @@
-import type { ImageRequest } from '@ostrel/core';
 import { Loader } from '../../brand/Loader';
 import { useOnline, useRetryOnReconnect } from '../../lib/connectivity';
+import type { PageRef } from '../../offline/types';
 import { usePageImage } from './use-page-image';
 
 /** One page: a spinner while it loads, the image when ready, and a Retry button when it failed. */
-export function PageImage({ req, label, onRatio }: { req: ImageRequest; label: string; onRatio?: (ratio: number) => void }) {
+export function PageImage({ req, label, onRatio }: { req: PageRef; label: string; onRatio?: (ratio: number) => void }) {
   const image = usePageImage(req);
   const online = useOnline();
   useRetryOnReconnect(image.retry, image.state === 'error');

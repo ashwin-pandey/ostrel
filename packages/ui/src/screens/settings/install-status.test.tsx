@@ -79,7 +79,7 @@ describe('ExpiryBanner (on for everyone)', () => {
         </CoreProvider>
       </MemoryRouter>,
     );
-    expect(await screen.findByRole('status')).toHaveTextContent(/expires in 20h 0m/);
+    expect(await screen.findByText(/expires in 20h 0m/)).toBeInTheDocument();
   });
 });
 

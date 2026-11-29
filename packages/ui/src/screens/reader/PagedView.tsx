@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { tapAction, type ReaderState } from '@ostrel/core';
-import type { ImageRequest } from '@ostrel/core';
+import type { PageRef } from '../../offline/types';
 import { PageImage } from './PageImage';
 
 const SWIPE_PX = 50;
@@ -10,7 +10,7 @@ const SWIPE_PX = 50;
  * the page (swapped for right to left) and the middle toggles the controls, so touch, keyboard and screen readers
  * share one path. A horizontal swipe also turns the page.
  */
-export function PagedView({ state, request, onAction }: { state: ReaderState; request: (index: number) => ImageRequest; onAction: (a: 'next' | 'prev' | 'toggle') => void }) {
+export function PagedView({ state, request, onAction }: { state: ReaderState; request: (index: number) => PageRef; onAction: (a: 'next' | 'prev' | 'toggle') => void }) {
   const start = useRef<{ x: number; y: number } | null>(null);
   const zones = (['left', 'center', 'right'] as const).map((zone) => ({ zone, action: tapAction(state.mode, zone, 'edges') }));
   const vertical = state.mode === 'vertical';

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { ImageRequest, ReaderState } from '@ostrel/core';
+import type { ReaderState } from '@ostrel/core';
+import type { PageRef } from '../../offline/types';
 import { PageImage } from './PageImage';
 
 const DEFAULT_RATIO = 1.5;
@@ -11,7 +12,7 @@ const BOTTOM_SLACK = 4;
  * pages in the store's window hold a decoded image; the rest are empty slots sized from the ratio learned when the
  * page was last shown (a guess until then). The page at the top of the screen is reported as the current page.
  */
-export function WebtoonView({ state, request, onIndex, onTap, footer }: { state: ReaderState; request: (index: number) => ImageRequest; onIndex: (i: number) => void; onTap: () => void; footer: ReactNode }) {
+export function WebtoonView({ state, request, onIndex, onTap, footer }: { state: ReaderState; request: (index: number) => PageRef; onIndex: (i: number) => void; onTap: () => void; footer: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   const ratios = useRef(new Map<number, number>());
   const [, bump] = useState(0);

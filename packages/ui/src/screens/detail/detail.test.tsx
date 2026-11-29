@@ -113,7 +113,7 @@ describe('MangaDetail', () => {
       expect(screen.getByText('1 selected')).toBeInTheDocument();
       const bar = screen.getByRole('toolbar', { name: 'Chapter actions' });
       expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Mark read', 'Unread', 'Download', 'Bookmark']);
-      expect(within(bar).getByRole('button', { name: 'Download' })).toBeDisabled();
+      expect(within(bar).getByRole('button', { name: 'Download' })).toBeEnabled(); // one chapter is selected
     } finally {
       vi.useRealTimers();
     }
