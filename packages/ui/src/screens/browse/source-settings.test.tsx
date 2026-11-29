@@ -100,7 +100,7 @@ describe('source settings (J8.3)', () => {
 
   it('a source with no settings says so', async () => {
     render({ defs: [], values: {} });
-    expect(await screen.findByText(/no settings/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /no settings/i })).toBeInTheDocument();
   });
 
   it('a failed load shows Retry, which asks again', async () => {

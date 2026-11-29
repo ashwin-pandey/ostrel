@@ -137,3 +137,9 @@ export function useApplyUpdate() {
   // has seen the added domains and permissions and ticked that they approve them (UpdateApproval).
   return useMutation({ mutationFn: (plan: UpdatePlan) => core.sources.applyUpdate(plan, true, { approveWidening: plan.requiresReapproval }), onSuccess: after });
 }
+
+/** A source's own settings (for an Android extension, its preference screen) with their current values. */
+export function useSourcePreferences(sourceId: number) {
+  const core = useCore();
+  return useQuery({ queryKey: ['source-preferences', sourceId] as const, queryFn: () => core.sources.preferences(sourceId) });
+}

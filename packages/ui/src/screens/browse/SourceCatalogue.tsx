@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Compass, Search, ShieldAlert } from 'lucide-react';
+import { Compass, Search, Settings, ShieldAlert } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import type { FilterValues } from '@ostrel/shared';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -80,9 +80,14 @@ export function SourceCatalogue() {
         title={name}
         back={{ to: browseRoutes.sources, label: 'Browse' }}
         actions={
-          <button type="button" className="icon-btn" aria-label="Search this source" aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)}>
-            <Search size={22} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <>
+            <Link to={browseRoutes.sourceSettings(sourceId)} className="icon-btn" aria-label="Source settings">
+              <Settings size={22} strokeWidth={1.5} aria-hidden="true" />
+            </Link>
+            <button type="button" className="icon-btn" aria-label="Search this source" aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)}>
+              <Search size={22} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </>
         }
       />
       {searchOpen ? (
