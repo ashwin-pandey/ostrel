@@ -89,6 +89,8 @@ function validateResult(method: SourceMethod, value: unknown, backend: SourceBac
       if (typeof value !== 'string' || !(jvm ? HttpOrHttpsUrlSchema : HttpsOnly).safeParse(value).success) throw new SourceResultError(`${method} did not return ${jvm ? 'an http or https' : 'an https'} address`);
       return value;
     }
+    case 'setPreference':
+      return null; // nothing comes back; the call only has to succeed
     case 'getNovelChapter': {
       const parsed = NovelChapterContentSchema.safeParse(value);
       if (!parsed.success) throw new SourceResultError('the result is not a valid novel chapter');

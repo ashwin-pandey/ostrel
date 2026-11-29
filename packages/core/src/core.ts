@@ -25,6 +25,7 @@ import { createGateway } from './net/gateway';
 import { createInvoker } from './sources/invoker';
 import { createJvmBridge } from './sources/jvm-bridge';
 import { createJvmRunner } from './sources/jvm-runner';
+import { createSourcePreferences } from './sources/preferences';
 import { createUpdateChecker } from './sources/update-checker';
 
 export type { Core } from './core-api';
@@ -59,6 +60,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     ...createSourceInstaller(ports, { ...options, onDeactivate: (id) => calls.abort(id) }),
     ...createUpdateChecker(ports, repos),
     ...invoker,
+    ...createSourcePreferences(ports, { invoke: invoker.invoke }),
   };
   const library = createLibraryService(ports, { settings, images });
   const tracked = trackRefreshes(createMangaService(ports, { sources: invoker }));
