@@ -28,6 +28,7 @@ export {
   PackageVerifyError,
   PkgNotFoundError,
   PlanConsumedError,
+  ReapprovalRequiredError,
   RepoExistsError,
   RepoFetchError,
   RepoKeyChangedError,

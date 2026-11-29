@@ -86,7 +86,9 @@ describe('UpdateApproval', () => {
     expect(within(domain).getByText('Added')).toBeInTheDocument();
     const cookies = within(dialog).getByText('Cookies').closest('li')!;
     expect(within(cookies).getByText('Added')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Approve and update' })).toBeEnabled();
+    // Approve stays off until the user ticks that they have read what was added (see source-trust.test.tsx).
+    expect(within(dialog).getByRole('button', { name: 'Approve and update' })).toBeDisabled();
+    expect(within(dialog).getByRole('checkbox', { name: /approve what was added/i })).not.toBeChecked();
   });
 
   it('shows a changed content warning', () => {
@@ -112,6 +114,7 @@ describe('UpdateApproval', () => {
     const { rerender } = renderWithCore(<UpdateApproval plan={updatePlan()} applying={false} onApprove={onApprove} onCancel={onCancel} />);
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
     expect(onCancel).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole('checkbox', { name: /approve what was added/i }));
     await userEvent.click(screen.getByRole('button', { name: 'Approve and update' }));
     expect(onApprove).toHaveBeenCalledOnce();
     rerender(<UpdateApproval plan={updatePlan()} applying={true} onApprove={onApprove} onCancel={onCancel} />);

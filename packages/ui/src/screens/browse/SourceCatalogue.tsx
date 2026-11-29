@@ -1,8 +1,8 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Compass, Search } from 'lucide-react';
+import { Compass, Search, ShieldAlert } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import type { FilterValues } from '@ostrel/shared';
-import { useParams, useSearchParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { Loader } from '../../brand/Loader';
 import type { CoverItem } from '../../components/Cover';
 import { CoverGrid } from '../../components/CoverGrid';
@@ -15,7 +15,7 @@ import { useNearEnd } from '../../lib/use-near-end';
 import { browseRoutes } from '../../routes';
 import { useCore } from '../../shell/CoreProvider';
 import { describeError } from './errors';
-import { useSourceEntries } from './queries';
+import { usePkgRows, useSourceEntries } from './queries';
 import { SourceFilters } from './SourceFilters';
 
 type Tab = 'popular' | 'latest';
@@ -33,7 +33,10 @@ export function SourceCatalogue() {
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const entries = useSourceEntries();
+  const pkgs = usePkgRows();
   const name = entries.data?.find((s) => s.id === sourceId)?.name ?? 'Source';
+  const pkgRowId = entries.data?.find((s) => s.id === sourceId)?.pkgRowId;
+  const keyRepoId = pkgs.data?.find((p) => p.id === pkgRowId)?.repoId ?? null;
   const searching = submitted !== '' || Object.keys(filters).length > 0;
 
   const defs = useQuery({ queryKey: ['filters', sourceId], queryFn: () => core.browse.filters(sourceId), enabled: filtersOpen, staleTime: Infinity });
@@ -98,7 +101,17 @@ export function SourceCatalogue() {
         </button>
       </div>
 
-      {list.isError ? (
+      {list.isError && list.error instanceof Error && list.error.name === 'RepoKeyChangedError' ? (
+        <div role="alert">
+          <EmptyState Icon={ShieldAlert} title="Signing key changed" text={describeError(list.error)}>
+            {keyRepoId !== null ? (
+              <Link to={browseRoutes.repo(keyRepoId)} className="btn btn--block">
+                Review repository
+              </Link>
+            ) : null}
+          </EmptyState>
+        </div>
+      ) : list.isError ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isPending ? (
         <Loader />

@@ -1,4 +1,5 @@
 import { Cookie, Globe, Plus, ShieldCheck, Database, Wifi, type LucideIcon } from 'lucide-react';
+import { useState } from 'react';
 import type { UpdatePlan } from '@ostrel/core';
 import type { ContentWarning, Permission } from '@ostrel/shared';
 import { Chip } from '../../components/Chip';
@@ -22,6 +23,8 @@ export type UpdateApprovalProps = {
  */
 export function UpdateApproval({ plan, applying, error, onApprove, onCancel }: UpdateApprovalProps) {
   const needsApproval = plan.requiresReapproval;
+  // Forgotten whenever the sheet closes: the sheet is unmounted then, so each opening asks again.
+  const [acknowledged, setAcknowledged] = useState(false);
   const title = needsApproval ? 'Update needs your approval' : `Update ${plan.name}`;
   return (
     <Sheet title={title} subtitle={`${plan.name} · version ${plan.fromVersion} to ${plan.toVersion}`} onClose={applying ? undefined : onCancel}>
@@ -76,6 +79,12 @@ export function UpdateApproval({ plan, applying, error, onApprove, onCancel }: U
               </li>
             ) : null}
           </ul>
+          {needsApproval ? (
+            <label className="check" htmlFor="approve-widening">
+              <input id="approve-widening" type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} disabled={applying} />
+              <span>I have read this and approve what was added</span>
+            </label>
+          ) : null}
         </>
       )}
       {error ? (
@@ -88,7 +97,7 @@ export function UpdateApproval({ plan, applying, error, onApprove, onCancel }: U
           {plan.keyChanged ? 'Close' : 'Not now'}
         </button>
         {plan.keyChanged ? null : (
-          <button type="button" className="btn btn--primary" onClick={onApprove} disabled={applying}>
+          <button type="button" className="btn btn--primary" onClick={onApprove} disabled={applying || (needsApproval && !acknowledged)}>
             {applying ? 'Updating…' : needsApproval ? 'Approve and update' : 'Update'}
           </button>
         )}

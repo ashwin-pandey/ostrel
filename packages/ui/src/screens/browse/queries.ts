@@ -130,5 +130,7 @@ export function useInstall() {
 export function useApplyUpdate() {
   const core = useCore();
   const after = useAfterSourceChange();
-  return useMutation({ mutationFn: (plan: UpdatePlan) => core.sources.applyUpdate(plan, true), onSuccess: after });
+  // `approveWidening` is true only for a plan that widens what the source may do, and only reaches here after the user
+  // has seen the added domains and permissions and ticked that they approve them (UpdateApproval).
+  return useMutation({ mutationFn: (plan: UpdatePlan) => core.sources.applyUpdate(plan, true, { approveWidening: plan.requiresReapproval }), onSuccess: after });
 }
