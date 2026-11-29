@@ -1,0 +1,286 @@
+import Foundation
+
+public struct RpcError: Error, Equatable {
+    public let code: String
+    public let message: String
+    public init(code: String, message: String) { self.code = code; self.message = message }
+}
+
+public struct JvmNetRequest: Equatable {
+    public let id: String
+    public let callId: String
+    public let method: String
+    public let url: String
+    public let headers: [[String]]
+    public let bodyFile: String?
+    public let bodyBase64: String?
+    public let timeoutMs: Int
+}
+
+public enum NetOutcome {
+    case response(status: Int, headers: [[String]], finalUrl: String, bodyFile: String?, bytes: Int)
+    case failure(code: String, message: String)
+}
+
+public struct WebOpenRequest: Equatable {
+    public let viewId: String
+    public let callId: String
+    public let sourceKey: String?
+    public let url: String
+    public let userAgent: String
+    public let visible: Bool
+    public let timeoutMs: Int
+}
+
+public enum WebSolveResult {
+    case solved(url: String, cookies: [ExtCookie])
+    case failed(code: String)
+}
+
+/// What the host tells core after a solve: the filtered cookies for that host. Core stores them in the source's jar.
+public struct WebSolved: Equatable {
+    public let callId: String
+    public let sourceKey: String?
+    public let url: String
+    public let cookies: [ExtCookie]
+}
+
+/// The extension WebView and its core hand-off, injected so the frame logic is testable (J7.1).
+public struct WebHooks {
+    /// The host-owned User-Agent constant; `web.open` must carry exactly this string.
+    public let expectedUserAgent: String
+    public let open: (WebOpenRequest, @escaping (WebSolveResult) -> Void) -> Void
+    public let cancel: (String) -> Void
+    /// Hands the cookies to core; the closure passed in is called when core has stored them.
+    public let solved: (WebSolved, @escaping () -> Void) -> Void
+    /// Runs the closure once after the given seconds (on the handler's queue). The plugin supplies a real timer.
+    public let afterDelay: (Double, @escaping () -> Void) -> Void
+
+    public init(expectedUserAgent: String, open: @escaping (WebOpenRequest, @escaping (WebSolveResult) -> Void) -> Void,
+                cancel: @escaping (String) -> Void, solved: @escaping (WebSolved, @escaping () -> Void) -> Void,
+                afterDelay: @escaping (Double, @escaping () -> Void) -> Void) {
+        self.expectedUserAgent = expectedUserAgent; self.open = open; self.cancel = cancel; self.solved = solved; self.afterDelay = afterDelay
+    }
+}
+
+/// The host's side of docs/JVM_LOOPBACK_PROTOCOL.md: handshake, RPC bookkeeping, and answering the jar's network
+/// requests through an injected gateway handler. It owns no socket and no timers; the plugin feeds it frames and
+/// supplies `send`, `close` and `net`. Not thread-safe by itself: the plugin calls it on one serial queue.
+public final class HostFrameHandler {
+    public static let maxTimeoutMs = 120_000
+    /// How long core has to store a solve's cookies and ack before the solve is failed (`internal`).
+    public static let solvedAckTimeoutSeconds = 10.0
+    public static let allowedMethods: Set<String> = ["GET", "POST", "HEAD"]
+
+    private let send: (Data) -> Void
+    private let close: (Int) -> Void
+    private let net: (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void
+    private let web: WebHooks?
+    private var coordinator = ChallengeCoordinator()
+    private var views: [String: (callId: String, host: String)] = [:]
+    private var nextView = 0
+    private var pending: [String: (Result<Data, RpcError>) -> Void] = [:]
+    private var nextId = 0
+
+    public private(set) var isReady = false
+    public private(set) var maxCalls = 4
+    public private(set) var libs: [Int] = []
+    public private(set) var overloadedSeen = false
+    public func clearOverloaded() { overloadedSeen = false }
+    public private(set) var lastStatus: [String: Any]?
+
+    public init(send: @escaping (Data) -> Void, close: @escaping (Int) -> Void,
+                net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void, web: WebHooks? = nil) {
+        self.web = web
+        self.send = send
+        self.close = close
+        self.net = net
+    }
+
+    /// The jar replies to `hello` with `ready`; the host waits for it before sending anything else.
+    public static func hostDeadlineMs(forJarTimeoutMs jar: Int) -> Int { jar + 5_000 }
+
+    public func start() {
+        emit(["v": 1, "t": "hello", "id": "hello", "host": "ostrel-ios", "caps": ["net"]])
+    }
+
+    @discardableResult
+    public func call(pkg: String, sourceKey: String? = nil, method: String, args: [Any], timeoutMs: Int,
+                     completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
+        guard isReady else { completion(.failure(RpcError(code: "internal", message: "jar not ready"))); return nil }
+        guard timeoutMs > 0, timeoutMs <= Self.maxTimeoutMs else {
+            completion(.failure(RpcError(code: "bad_request", message: "timeoutMs out of range"))); return nil
+        }
+        nextId += 1
+        let id = "c\(nextId)"
+        pending[id] = completion
+        var frame: [String: Any] = ["v": 1, "t": "rpc.call", "id": id, "pkg": pkg, "method": method, "args": args, "timeoutMs": timeoutMs]
+        if let sourceKey { frame["sourceKey"] = sourceKey }
+        emit(frame)
+        return id
+    }
+
+    public func cancel(id: String) {
+        guard pending[id] != nil else { return }
+        nextId += 1
+        emit(["v": 1, "t": "rpc.cancel", "id": "x\(nextId)", "target": id])
+    }
+
+    public func connectionClosed() {
+        isReady = false
+        for viewId in Array(views.keys) { closeView(viewId) }
+        let all = pending
+        pending = [:]
+        for (_, done) in all { done(.failure(RpcError(code: "internal", message: "connection closed"))) }
+    }
+
+    public func receive(_ data: Data) {
+        switch FrameEnvelope.parse(data) {
+        case .failure(.tooLarge): close(4413)
+        case .failure: close(4400)
+        case .success(let frame): handle(frame)
+        }
+    }
+
+    private func handle(_ frame: FrameEnvelope) {
+        guard let obj = (try? JSONSerialization.jsonObject(with: frame.data)) as? [String: Any] else { return close(4400) }
+        if !isReady {
+            guard frame.type == "ready" else { return close(4400) }
+            isReady = true
+            maxCalls = (obj["maxCalls"] as? Int) ?? 4
+            libs = (obj["libs"] as? [Int]) ?? []
+            return
+        }
+        switch frame.type {
+        case "ping": emit(["v": 1, "t": "pong", "id": frame.id])
+        case "pong", "ready": break
+        case "status": lastStatus = obj
+        case "rpc.result": finish(frame.id, obj)
+        case "net.request": handleNet(frame.id, obj)
+        case "web.open": handleWebOpen(frame.id, obj)
+        case "web.close": handleWebClose(frame.id, obj)
+        case "web.eval": webErr(frame.id, "unsupported", "web.eval is not supported")
+        case "cookie.get", "cookie.set":
+            emit(["v": 1, "t": "cookie.err", "id": frame.id, "code": "unsupported", "message": "cookies live in the core jar"])
+        default: emit(["v": 1, "t": "err", "id": frame.id, "code": "unsupported", "message": "unknown frame type"])
+        }
+    }
+
+    private func finish(_ id: String, _ obj: [String: Any]) {
+        guard let done = pending.removeValue(forKey: id) else { return }
+        for (viewId, v) in views where v.callId == id { closeView(viewId) }
+        coordinator.finish(callId: id)
+        if (obj["ok"] as? Bool) == true {
+            let value = obj["value"] ?? NSNull()
+            let data = (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data("null".utf8)
+            done(.success(data))
+        } else {
+            let e = obj["error"] as? [String: Any]
+            let code = (e?["code"] as? String) ?? "internal"
+            if code == "overloaded" { overloadedSeen = true }
+            done(.failure(RpcError(code: code, message: String((e?["message"] as? String ?? "").prefix(512)))))
+        }
+    }
+
+    private func handleNet(_ id: String, _ obj: [String: Any]) {
+        guard let callId = obj["callId"] as? String, let method = obj["method"] as? String, let url = obj["url"] as? String else { return close(4400) }
+        guard Self.allowedMethods.contains(method) else { return netErr(id, "unsupported_method", "only GET, POST and HEAD") }
+        let body = obj["body"] as? [String: Any]
+        let file = body?["file"] as? String
+        if let file, !FrameEnvelope.isSafeFileName(file) { return netErr(id, "blocked", "bad body file name") }
+        let headers = (obj["headers"] as? [[String]]) ?? []
+        let request = JvmNetRequest(id: id, callId: callId, method: method, url: url, headers: headers, bodyFile: file,
+                                 bodyBase64: body?["b64"] as? String, timeoutMs: min((obj["timeoutMs"] as? Int) ?? Self.maxTimeoutMs, Self.maxTimeoutMs))
+        var answered = false
+        net(request) { [weak self] outcome in
+            guard let self, !answered else { return }
+            answered = true
+            switch outcome {
+            case let .failure(code, message): self.netErr(id, code, message)
+            case let .response(status, headers, finalUrl, bodyFile, bytes):
+                let kept = headers.filter { h in
+                    guard let name = h.first?.lowercased() else { return false }
+                    return name != "content-encoding" && name != "content-length"
+                }
+                var frame: [String: Any] = ["v": 1, "t": "net.response", "id": id, "status": status, "headers": kept, "finalUrl": finalUrl]
+                frame["body"] = bodyFile.map { ["file": $0, "bytes": bytes] as [String: Any] } ?? NSNull()
+                self.emit(frame)
+            }
+        }
+    }
+
+    private func webErr(_ id: String, _ code: String, _ message: String) {
+        emit(["v": 1, "t": "web.err", "id": id, "code": code, "message": message])
+    }
+
+    private func closeView(_ viewId: String) {
+        guard let v = views.removeValue(forKey: viewId) else { return }
+        _ = coordinator.event(.closedByUser, forCall: v.callId)
+        web?.cancel(viewId)
+    }
+
+    private func handleWebClose(_ id: String, _ obj: [String: Any]) {
+        guard let viewId = obj["viewId"] as? String else { return close(4400) }
+        guard views[viewId] != nil else { return webErr(id, "not_found", "unknown viewId") }
+        closeView(viewId)
+    }
+
+    private func handleWebOpen(_ id: String, _ obj: [String: Any]) {
+        guard let web else { return webErr(id, "unsupported", "no extension web view on this build") }
+        guard let callId = obj["callId"] as? String, let url = obj["url"] as? String else { return close(4400) }
+        guard let ua = obj["userAgent"] as? String, ExtWebPolicy.userAgentsMatch(webView: ua, http: web.expectedUserAgent),
+              ExtWebPolicy.isUsableUserAgent(ua) else { return webErr(id, "blocked", "User-Agent must be the host's") }
+        guard ExtWebPolicy.allowsNavigation(to: url), let host = URL(string: url)?.host?.lowercased() else { return webErr(id, "blocked", "url not allowed") }
+        let timeout = min(max((obj["timeoutMs"] as? Int) ?? Self.maxTimeoutMs, 1), Self.maxTimeoutMs)
+        guard coordinator.begin(callId: callId, host: host) == .start else { return webErr(id, "busy", "a solve is already running or attempts are used up") }
+        nextView += 1
+        let viewId = "v\(nextView)"
+        views[viewId] = (callId, host)
+        let request = WebOpenRequest(viewId: viewId, callId: callId, sourceKey: obj["sourceKey"] as? String, url: url, userAgent: ua,
+                                     visible: (obj["visible"] as? Bool) ?? false, timeoutMs: timeout)
+        emit(["v": 1, "t": "web.opened", "id": id, "viewId": viewId])
+        web.open(request) { [weak self] result in self?.webFinished(viewId, request, host, result) }
+    }
+
+    private func webFinished(_ viewId: String, _ request: WebOpenRequest, _ host: String, _ result: WebSolveResult) {
+        guard let v = views[viewId] else { return } // closed by the jar or its call ended: nothing to report
+        func done(_ ok: Bool, _ code: String?) {
+            var f: [String: Any] = ["v": 1, "t": "web.done", "id": viewId, "viewId": viewId, "ok": ok]
+            if let code { f["code"] = code }
+            emit(f)
+        }
+        switch result {
+        case .failed(let code):
+            views[viewId] = nil
+            _ = coordinator.event(code == "timeout" ? .timedOut : (code == "aborted" ? .closedByUser : .navigationFailed), forCall: v.callId)
+            done(false, code)
+        case .solved(let url, let cookies):
+            let kept = ExtCookieFilter.filter(cookies, forHost: host)
+            guard ExtCookieFilter.hasClearance(kept, forHost: host), let web else {
+                views[viewId] = nil
+                _ = coordinator.event(.navigationFailed, forCall: v.callId)
+                return done(false, "internal")
+            }
+            web.afterDelay(Self.solvedAckTimeoutSeconds) { [weak self] in
+                guard let self, self.views[viewId] != nil else { return }
+                self.views[viewId] = nil
+                _ = self.coordinator.event(.navigationFailed, forCall: v.callId)
+                done(false, "internal")
+            }
+            web.solved(WebSolved(callId: request.callId, sourceKey: request.sourceKey, url: url, cookies: kept)) { [weak self] in
+                guard let self, self.views[viewId] != nil else { return }
+                self.views[viewId] = nil
+                _ = self.coordinator.event(.loaded(hasClearance: true), forCall: v.callId)
+                done(true, nil)
+            }
+        }
+    }
+
+    private func netErr(_ id: String, _ code: String, _ message: String) {
+        emit(["v": 1, "t": "net.err", "id": id, "code": code, "message": message])
+    }
+
+    private func emit(_ obj: [String: Any]) {
+        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) { send(data) }
+    }
+}

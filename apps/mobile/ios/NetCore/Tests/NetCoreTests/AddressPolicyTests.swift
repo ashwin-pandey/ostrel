@@ -24,3 +24,13 @@ final class AddressPolicyTests: XCTestCase {
         XCTAssertFalse(AddressPolicy.isPrivate("64:ff9b::808:808"))
     }
 }
+
+/// J2.5: the JVM host listens on loopback, and the network plugin must still refuse loopback. There is no exemption
+/// to configure: the policy takes an address and nothing else, so nothing the JVM host does can open it.
+final class LoopbackStaysBlockedTests: XCTestCase {
+    func testLoopbackIsPrivateWhateverThePort() {
+        for ip in ["127.0.0.1", "127.0.0.2", "127.255.255.255", "::1", "::ffff:127.0.0.1", "0.0.0.0", "localhost"] {
+            XCTAssertTrue(AddressPolicy.isPrivate(ip), ip)
+        }
+    }
+}

@@ -13,5 +13,8 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(BackupPlugin())
         bridge?.registerPluginInstance(SystemPlugin())
         bridge?.registerPluginInstance(NotificationsPlugin())
+        // JVM sources (ITT-99): the launcher is the Objective-C shim; without the runtime it reports unavailable.
+        JvmLauncherRegistry.launcher = OstrelJvmHostLauncher()
+        bridge?.registerPluginInstance(JvmServerPlugin())
     }
 }
