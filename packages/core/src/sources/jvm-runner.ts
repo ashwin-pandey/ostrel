@@ -1,11 +1,16 @@
 import { SandboxError, SandboxTimeout, type CallRequest, type Runner } from '@ostrel/source-runtime';
 import type { JvmPort } from '../ports';
+import { isNotLoaded, type JvmPackageLoader } from './jvm-loader';
 
 export type JvmRunnerOptions = {
   /** Wall-clock budget per call in ms (default 45 000, like the JS runner). A stuck JVM thread cannot be killed, so the budget is enforced here too. */
   watchdogMs?: number;
   /** The heap limit to start a stopped JVM with (the user's setting). */
   heapLimitMb?: () => Promise<number>;
+  /** Loads a package again when the JVM has forgotten it (before the first call of a launch, and after `not_loaded`). */
+  loader?: JvmPackageLoader;
+  /** Longest the start of the JVM plus the load of a package may take, before the call's own clock starts (default 10 minutes, the jar's cap). */
+  prepareMs?: number;
 };
 
 /** No call may ask for more than this, whatever `budgetMs` says (the host's own deadline is the call timeout plus 5 s). */
@@ -33,44 +38,105 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
     await starting;
   }
 
+  /** Rejects when the signal aborts, so a wait on the JVM or on a load ends with the call. */
+  const raceAbort = <T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      if (signal?.aborted) return reject(new SandboxError('the call was aborted', { fatal: true }));
+      const onAbort = () => reject(new SandboxError('the call was aborted', { fatal: true }));
+      signal?.addEventListener('abort', onAbort, { once: true });
+      work.then(
+        (v) => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve(v);
+        },
+        (e: unknown) => {
+          signal?.removeEventListener('abort', onAbort);
+          reject(e);
+        },
+      );
+    });
+
+  /** The JVM is running and the package is loaded. Has its own bound: a first conversion of a big extension takes minutes. */
+  async function prepare(req: CallRequest & { kind: 'jvm' }, force: boolean): Promise<void> {
+    const bound = opts.prepareMs ?? 600_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new SandboxTimeout(`starting the extension took longer than ${Math.round(bound / 1000)} s`, { fatal: true })), bound);
+    });
+    tooLong.catch(() => undefined);
+    try {
+      await Promise.race([
+        raceAbort(
+          (async () => {
+            await ensureRunning();
+            if (opts.loader) await opts.loader.ensure(req.pkg, { force, ...(req.signal ? { signal: req.signal } : {}) });
+          })(),
+          req.signal,
+        ),
+        tooLong,
+      ]);
+    } catch (e) {
+      if (e instanceof SandboxError) throw e;
+      throw new SandboxError(e instanceof Error ? e.message : String(e), { cause: e });
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  /** One call into the JVM under its own wall-clock budget. */
+  async function once(req: CallRequest & { kind: 'jvm' }): Promise<unknown> {
+    const aborted = () => new SandboxError('the call was aborted', { fatal: true });
+    if (req.signal?.aborted) throw aborted();
+    const budgetMs = Math.min(req.budgetMs ?? watchdogMs, MAX_JVM_CALL_MS);
+    const inner = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    // Settles first: the JVM answer, the budget, or the caller's abort. Either of the last two also stops the work in the JVM.
+    const ended = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        inner.abort();
+        reject(new SandboxTimeout(`source call exceeded its wall-clock budget of ${budgetMs} ms`, { fatal: true }));
+      }, budgetMs);
+      onAbort = () => {
+        inner.abort();
+        reject(aborted());
+      };
+      req.signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    ended.catch(() => undefined);
+    try {
+      return await Promise.race([
+        jvm.call({ pkg: req.pkg, ...(req.callId === undefined ? {} : { callId: req.callId }), ...(req.sourceKey === undefined ? {} : { sourceKey: req.sourceKey }), method: req.method, args: req.args, budgetMs }, { signal: inner.signal }),
+        ended,
+      ]);
+    } catch (e) {
+      if (e instanceof SandboxError) throw e;
+      const err = new SandboxError(e instanceof Error ? e.message : String(e), { cause: e });
+      throw err;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onAbort) req.signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
   return {
     async call(req: CallRequest): Promise<unknown> {
       if (disposed) throw new SandboxError('runner is disposed', { fatal: true });
       if (req.kind !== 'jvm') throw new SandboxError('this runner only runs Android extensions', { fatal: true });
-      const aborted = () => new SandboxError('the call was aborted', { fatal: true });
-      if (req.signal?.aborted) throw aborted();
-      const budgetMs = Math.min(req.budgetMs ?? watchdogMs, MAX_JVM_CALL_MS);
-      const inner = new AbortController();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let onAbort: (() => void) | undefined;
-      // Settles first: the JVM answer, the budget, or the caller's abort. Either of the last two also stops the work in the JVM.
-      const ended = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          inner.abort();
-          reject(new SandboxTimeout(`source call exceeded its wall-clock budget of ${budgetMs} ms`, { fatal: true }));
-        }, budgetMs);
-        onAbort = () => {
-          inner.abort();
-          reject(aborted());
-        };
-        req.signal?.addEventListener('abort', onAbort, { once: true });
-      });
-      ended.catch(() => undefined);
+      if (req.signal?.aborted) throw new SandboxError('the call was aborted', { fatal: true });
+      await prepare(req, false);
       try {
-        return await Promise.race([
-          (async () => {
-            await ensureRunning();
-            if (inner.signal.aborted) throw aborted();
-            return jvm.call({ pkg: req.pkg, ...(req.callId === undefined ? {} : { callId: req.callId }), ...(req.sourceKey === undefined ? {} : { sourceKey: req.sourceKey }), method: req.method, args: req.args, budgetMs }, { signal: inner.signal });
-          })(),
-          ended,
-        ]);
+        return await once(req);
       } catch (e) {
-        if (e instanceof SandboxError) throw e;
-        throw new SandboxError(e instanceof Error ? e.message : String(e), { cause: e });
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-        if (onAbort) req.signal?.removeEventListener('abort', onAbort);
+        // The JVM lost the package (a restart the adapter did not report): load it again and try once more, never more than once.
+        if (!opts.loader || !isNotLoaded((e as { cause?: unknown }).cause ?? e)) throw e;
+        await prepare(req, true);
+        try {
+          return await once(req);
+        } catch (again) {
+          if (isNotLoaded((again as { cause?: unknown }).cause ?? again)) throw new SandboxError('could not start this extension: the runtime does not keep it loaded', { cause: again });
+          throw again;
+        }
       }
     },
     dispose() {

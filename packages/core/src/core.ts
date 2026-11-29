@@ -25,6 +25,7 @@ import { createGateway } from './net/gateway';
 import { createInvoker } from './sources/invoker';
 import { createHostPolicy } from './sources/host-policy';
 import { createJvmBridge } from './sources/jvm-bridge';
+import { createJvmLoader } from './sources/jvm-loader';
 import { createJvmRunner } from './sources/jvm-runner';
 import { createSourcePreferences, createStoredPreferences } from './sources/preferences';
 import { createUpdateChecker } from './sources/update-checker';
@@ -37,6 +38,8 @@ export type CoreOptions = InstallerOptions & {
   runner?: Runner;
   /** Source calls running at once across all sources (default 4); the host app may lower it, for example on iOS. */
   maxConcurrentCalls?: number;
+  /** Android packages are loaded into the JVM again when it forgot them (default true). Tests that seed packages without a stored APK turn it off. */
+  reloadPackages?: boolean;
   /** Size cap of the image cache in bytes (default 500 MB). Library covers are pinned and may exceed it. */
   imageCacheBytes?: number;
 };
@@ -54,12 +57,13 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   // Android extensions: only on a device with a JVM adapter. The bridge answers the JVM's network requests through the same gateway.
   const gateway = createGateway(ports);
   const hostPolicy = createHostPolicy(ports);
+  const jvmLoader = ports.jvm && options.reloadPackages !== false ? createJvmLoader(ports) : undefined;
   const jvmBridge = ports.jvm ? createJvmBridge(ports, { gateway, policy: hostPolicy }) : undefined;
   jvmBridge?.attach();
-  const invoker = createInvoker(ports, { calls, gateway, ...(ports.jvm && jvmBridge ? { jvmRunner: createJvmRunner(ports.jvm, { heapLimitMb: hostPolicy.jvmHeapLimitMb }), jvmBridge, jvmPrefs: { launchKey: async () => (await (ports.jvm as NonNullable<typeof ports.jvm>).status()).launchId ?? 'app-run', values: createStoredPreferences(ports) } } : {}), ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
-  const images = createImageLoader(ports, { ...(ports.jvm && jvmBridge ? { jvm: ports.jvm, jvmBridge } : {}), ...(options.runner || ports.jvm ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
+  const invoker = createInvoker(ports, { calls, gateway, ...(ports.jvm && jvmBridge ? { jvmRunner: createJvmRunner(ports.jvm, { heapLimitMb: hostPolicy.jvmHeapLimitMb, ...(jvmLoader ? { loader: jvmLoader } : {}) }), jvmBridge, jvmPrefs: { launchKey: async () => (await (ports.jvm as NonNullable<typeof ports.jvm>).status()).launchId ?? 'app-run', values: createStoredPreferences(ports) } } : {}), ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
+  const images = createImageLoader(ports, { ...(ports.jvm && jvmBridge ? { jvm: ports.jvm, jvmBridge, ...(jvmLoader ? { jvmLoader } : {}) } : {}), ...(options.runner || ports.jvm ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
   const sources = {
-    ...createSourceInstaller(ports, { ...options, onDeactivate: (id) => calls.abort(id) }),
+    ...createSourceInstaller(ports, { ...options, onDeactivate: (id) => calls.abort(id), ...(jvmLoader ? { onJvmUnload: (pkg) => jvmLoader.forget(pkg) } : {}) }),
     ...createUpdateChecker(ports, repos),
     ...invoker,
     ...createSourcePreferences(ports, { invoke: invoker.invoke }),

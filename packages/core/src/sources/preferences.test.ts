@@ -18,7 +18,7 @@ const DEFS: SettingDef[] = [
 
 async function setup(opts: { noPush?: boolean } = {}) {
   const ports = createFakePorts();
-  await createCore(ports);
+  await createCore(ports, { reloadPackages: false });
   await ports.db.exec("INSERT INTO source_pkg(id,pkg_id,version,sdk,sha256,content_warning,domains_json,perms_json,signing_key,trusted_at,backend) VALUES (1,'com.example.ext',1,15,'x','safe','[]','[]','k',5,'jvm')");
   await ports.db.exec("INSERT INTO source(id,source_pkg_id,key,name,lang) VALUES (1,1,'42','S','en')");
   const pushed: { key: string; value: unknown }[] = [];
@@ -85,7 +85,7 @@ describe('source preferences (ITT-98 J8.3 core side)', () => {
     const ports = createFakePorts();
     const jvm = createFakeJvm('running');
     ports.jvm = jvm;
-    const core = await createCore(ports);
+    const core = await createCore(ports, { reloadPackages: false });
     await ports.db.exec("INSERT INTO source_pkg(id,pkg_id,version,sdk,sha256,content_warning,domains_json,perms_json,signing_key,trusted_at,backend) VALUES (1,'com.example.ext',1,15,'x','safe','[]','[]','k',5,'jvm')");
     await ports.db.exec("INSERT INTO source(id,source_pkg_id,key,name,lang) VALUES (1,1,'42','S','en')");
     jvm.onCall = (c) => (c.method === 'settings' ? DEFS : null);
@@ -103,7 +103,7 @@ describe('stored preferences are sent again once per JVM launch (ITT-98 L16)', (
     const jvm = createFakeJvm('running');
     jvm.running = { launchId: 'l1' };
     ports.jvm = jvm;
-    const core = await createCore(ports);
+    const core = await createCore(ports, { reloadPackages: false });
     await ports.db.exec("INSERT INTO source_pkg(id,pkg_id,version,sdk,sha256,content_warning,domains_json,perms_json,signing_key,trusted_at,backend) VALUES (1,'com.example.ext',1,15,'x','safe','[]','[]','k',5,'jvm')");
     await ports.db.exec("INSERT INTO source(id,source_pkg_id,key,name,lang) VALUES (1,1,'42','S','en')");
     jvm.onCall = (c) => (c.method === 'settings' ? DEFS : c.method === 'getPopular' ? { items: [], hasNext: false } : null);

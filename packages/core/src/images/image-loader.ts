@@ -6,6 +6,7 @@ import { createCallBudget, unlimitedBudget } from '../net/budget';
 import { createGateway, type Gateway } from '../net/gateway';
 import type { DbTx, JvmPort, Ports } from '../ports';
 import type { JvmBridge } from '../sources/jvm-bridge';
+import { isNotLoaded, type JvmPackageLoader } from '../sources/jvm-loader';
 import { RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError } from '../sources/errors';
 import { toSourcePkg } from '../sources/rows';
 import { ImageError } from './errors';
@@ -24,6 +25,8 @@ export type ImageLoaderOptions = {
   /** Android extensions: images of `jvm` sources are fetched through the extension, so its interceptors run. */
   jvm?: JvmPort;
   jvmBridge?: JvmBridge;
+  /** Loads an Android package again when the JVM forgot it, before and after an image call. */
+  jvmLoader?: JvmPackageLoader;
 };
 
 const DIR = 'cache/images';
@@ -142,7 +145,14 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
         const callBudget = budget();
         const unregister = options.jvmBridge?.register(callId, { sourceId: req.sourceId, budget: callBudget, signal: signal ?? new AbortController().signal, gateway });
         try {
-          const out = await options.jvm.fetchImage({ pkg: row.pkg_id, sourceKey: row.source_key, callId, url: imageUrl, headers }, signal ? { signal } : undefined);
+          const imageCall = () => (options.jvm as JvmPort).fetchImage({ pkg: row.pkg_id, sourceKey: row.source_key, callId, url: imageUrl, headers }, signal ? { signal } : undefined);
+          await options.jvmLoader?.ensure(row.pkg_id, signal ? { signal } : {});
+          // A JVM that lost the package (a restart) answers `not_loaded`: load it again and ask once more.
+          const out = await imageCall().catch(async (e: unknown) => {
+            if (!options.jvmLoader || !isNotLoaded(e)) throw e;
+            await options.jvmLoader.ensure(row.pkg_id, { force: true, ...(signal ? { signal } : {}) });
+            return imageCall();
+          });
           if (signal?.aborted) {
             await files.remove(out.path).catch(() => undefined);
             throw abortError();
