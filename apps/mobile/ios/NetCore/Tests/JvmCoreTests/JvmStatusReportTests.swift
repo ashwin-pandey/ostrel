@@ -16,6 +16,12 @@ final class JvmStatusReportTests: XCTestCase {
         XCTAssertEqual(r["restartNeeded"] as? Bool, false)
     }
 
+    func testLaunchIdIsReportedWhenKnownAndLeftOutOtherwise() {
+        let with = JvmRuntimeSnapshot(runtimeEmbedded: true, footprintMB: nil, availableMB: nil, heapSettingMB: 512, launchId: "L-1")
+        XCTAssertEqual(JvmStatusReport.make(state: .running, snapshot: with)["launchId"] as? String, "L-1")
+        XCTAssertNil(JvmStatusReport.make(state: .stopped, snapshot: snap())["launchId"])
+    }
+
     func testNoRuntimeIsSaidPlainlyEvenWhenStopped() {
         let r = JvmStatusReport.make(state: .stopped, snapshot: snap(embedded: false))
         XCTAssertEqual(r["runtimeEmbedded"] as? Bool, false)

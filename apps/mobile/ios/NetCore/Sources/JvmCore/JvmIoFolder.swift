@@ -42,6 +42,18 @@ public enum JvmIoFolder {
         return name
     }
 
+    /// Moves a named file out of the folder to `destination` (parent folders are created). An existing destination is never
+    /// replaced. The caller has already resolved `destination` under the storage root.
+    public static func move(name: String, root: URL, to destination: URL) throws {
+        let url = try resolve(name, root: root)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { throw JvmIoError.notFound }
+        do {
+            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: url, to: destination)
+        } catch { throw JvmIoError.writeFailed }
+    }
+
     /// Deletes one named file; a name that is not plain is ignored.
     public static func remove(name: String, root: URL) {
         guard let url = try? resolve(name, root: root) else { return }

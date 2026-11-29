@@ -106,6 +106,24 @@ final class JvmIoFolderTests: XCTestCase {
         XCTAssertThrowsError(try JvmIoFolder.read(name: "nope.bin", root: root, maxBytes: 100)) { XCTAssertEqual($0 as? JvmIoError, .notFound) }
         XCTAssertThrowsError(try JvmIoFolder.read(name: "big.bin", root: root, maxBytes: 5)) { XCTAssertEqual($0 as? JvmIoError, .tooLarge) }
     }
+    func testMoveTakesAFileOutOfTheFolderAndCreatesTheDestinationFolders() throws {
+        try Data("img".utf8).write(to: root.appendingPathComponent("p.bin"))
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("move-\(UUID().uuidString)/jvm-img/one")
+        defer { try? FileManager.default.removeItem(at: dest.deletingLastPathComponent().deletingLastPathComponent()) }
+        try JvmIoFolder.move(name: "p.bin", root: root, to: dest)
+        XCTAssertEqual(try Data(contentsOf: dest), Data("img".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("p.bin").path))
+    }
+    func testMoveRefusesUnsafeNamesMissingFilesAndAnExistingDestination() throws {
+        let dest = root.deletingLastPathComponent().appendingPathComponent("moved-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dest) }
+        XCTAssertThrowsError(try JvmIoFolder.move(name: "../x", root: root, to: dest)) { XCTAssertEqual($0 as? JvmIoError, .unsafeName) }
+        XCTAssertThrowsError(try JvmIoFolder.move(name: "nope.bin", root: root, to: dest)) { XCTAssertEqual($0 as? JvmIoError, .notFound) }
+        try Data("a".utf8).write(to: root.appendingPathComponent("a.bin"))
+        try Data("old".utf8).write(to: dest)
+        XCTAssertThrowsError(try JvmIoFolder.move(name: "a.bin", root: root, to: dest)) { XCTAssertEqual($0 as? JvmIoError, .writeFailed) }
+        XCTAssertEqual(try Data(contentsOf: dest), Data("old".utf8))
+    }
     func testASymlinkThatLeavesTheFolderIsRefused() throws {
         let outside = FileManager.default.temporaryDirectory.appendingPathComponent("outside-\(UUID().uuidString)")
         try Data("secret".utf8).write(to: outside)
