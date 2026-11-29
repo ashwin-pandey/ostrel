@@ -914,3 +914,24 @@ h2.sh,
   height: 40px;
   min-width: 96px;
 }
+
+/* ---------- Updates ---------- */
+.urow--read .t,
+.urow--read .s {
+  opacity: 0.55;
+}
+.updates-banner {
+  display: block;
+}
+.progress {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 3px;
+  background: var(--sun-200);
+  overflow: hidden;
+}
+.progress__fill {
+  display: block;
+  height: 100%;
+  background: var(--brand-fill);
+}
