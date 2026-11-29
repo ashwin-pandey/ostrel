@@ -29,6 +29,25 @@ public enum JvmIoFolder {
         return name
     }
 
+    /// Copies a file into the folder under a fresh safe name and returns that name. Nothing is left behind on failure.
+    public static func copyIn(from source: URL, root: URL, maxBytes: Int) throws -> String {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: source.path), let size = attrs[.size] as? Int else { throw JvmIoError.notFound }
+        guard size <= maxBytes else { throw JvmIoError.tooLarge }
+        let name = "r" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() + ".apk"
+        let target = root.appendingPathComponent(name)
+        do { try FileManager.default.copyItem(at: source, to: target) } catch {
+            try? FileManager.default.removeItem(at: target)
+            throw JvmIoError.writeFailed
+        }
+        return name
+    }
+
+    /// Deletes one named file; a name that is not plain is ignored.
+    public static func remove(name: String, root: URL) {
+        guard let url = try? resolve(name, root: root) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     /// Removes everything in the folder (start of a launch, after a crash).
     public static func reap(root: URL) {
         let fm = FileManager.default

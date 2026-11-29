@@ -1,6 +1,6 @@
 import { registerPlugin } from '@capacitor/core';
 import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '@ostrel/core';
-import type { JvmCall, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '@ostrel/core';
+import type { JvmCall, JvmInstalled, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '@ostrel/core';
 
 /**
  * The native JvmServer plugin's surface (JvmServerPlugin.swift). This file and `Surface` in the Swift plugin are the only
@@ -23,6 +23,8 @@ export type JvmPluginLike = {
   stop(): Promise<{ state: string; heapMB?: number }>;
   call(options: { key: string; pkg: string; sourceKey?: string; method: string; args: unknown[]; timeoutMs: number }): Promise<{ value: unknown }>;
   cancel(options: { key: string }): Promise<void>;
+  installApk(options: { path: string; sha256: string; pkg: string }): Promise<{ value: unknown }>;
+  uninstallApk(options: { pkg: string }): Promise<void>;
   /** Tells the host that core has stored the cookies of a solved challenge; the jar is answered only after this. */
   webSolvedAck(options: { callId: string }): Promise<void>;
   /** Turns the native network relay on or off. Off means the jar's requests fail closed on the native side. */
@@ -70,6 +72,35 @@ function netCode(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
   if (typeof code === 'string' && ['blocked', 'timeout', 'aborted', 'too_large', 'tls', 'dns', 'network'].includes(code)) return code;
   return 'network';
+}
+
+function coded(message: string, code: string): Error {
+  return Object.assign(new Error(message), { code });
+}
+
+/** The jar's answer to apk.load, checked field by field: the signer, library version and sources are never guessed. */
+function toInstalled(pkg: string, value: unknown): JvmInstalled {
+  const v = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+  const sources = v.sources;
+  const okSources =
+    Array.isArray(sources) &&
+    sources.every((s) => typeof s === 'object' && s !== null && typeof (s as Record<string, unknown>).key === 'string' && typeof (s as Record<string, unknown>).name === 'string' && typeof (s as Record<string, unknown>).lang === 'string');
+  if (typeof v.versionCode !== 'number' || typeof v.libVersion !== 'number' || typeof v.signerSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(v.signerSha256) || !okSources) {
+    throw coded('the extension runtime did not report the version, signer and sources of this APK', 'internal');
+  }
+  const out: JvmInstalled = {
+    pkg,
+    versionCode: v.versionCode,
+    libVersion: v.libVersion,
+    signerSha256: v.signerSha256.toLowerCase(),
+    sources: (sources as Record<string, unknown>[]).map((s) => {
+      const src: JvmInstalled['sources'][number] = { key: s.key as string, name: s.name as string, lang: s.lang as string };
+      if (typeof s.homeUrl === 'string') src.homeUrl = s.homeUrl;
+      return src;
+    }),
+  };
+  if (Array.isArray(v.androidPermissions) && v.androidPermissions.every((p) => typeof p === 'string')) out.androidPermissions = v.androidPermissions as string[];
+  return out;
 }
 
 type SolvedPayload = { callId: string; sourceKey?: string; url: string; cookies: unknown[] };
@@ -212,11 +243,16 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     async inspectApk() {
       throw new Error('inspecting APKs is not supported by the native side yet');
     },
-    async installApk() {
-      throw new Error('installing APKs is not supported by the native side yet');
+    // The jar needs the package id to load an APK (apk.load). JvmPort's request does not carry one yet, so a caller passes
+    // it as an extra field; without it the install is refused before anything is sent.
+    async installApk(req: { path: string; sha256: string; pkg?: string }) {
+      if (typeof req.pkg !== 'string' || req.pkg.length === 0) throw coded('installApk needs the package id (pkg)', 'bad_request');
+      const res = await plugin.installApk({ path: req.path, sha256: req.sha256, pkg: req.pkg });
+      return toInstalled(req.pkg, res.value);
     },
-    async uninstallApk() {
-      throw new Error('uninstalling APKs is not supported by the native side yet');
+    async uninstallApk(pkg: string) {
+      if (pkg.length === 0) throw coded('uninstallApk needs the package id (pkg)', 'bad_request');
+      await plugin.uninstallApk({ pkg });
     },
     async call(req: JvmCall, opts?: { signal?: AbortSignal }) {
       const signal = opts?.signal;
