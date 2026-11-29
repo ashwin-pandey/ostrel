@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { PageSchema, type Page } from '@ostrel/shared';
-import { NotImplementedError, type ChapterService, type DownloadEvent, type DownloadItem, type DownloadService, type QueueStatus, type SettingsService } from '../core-api';
+import type { ChapterService, DownloadEvent, DownloadItem, DownloadService, QueueStatus, SettingsService } from '../core-api';
 import { ImageError } from '../images/errors';
 import type { ImageLoader } from '../images/image-loader';
 import { StorageFullError, type DbPort, type DbTx, type Ports } from '../ports';
@@ -494,8 +494,10 @@ export function createDownloadService(deps: DownloadDeps): DownloadQueue {
       if (doomed.length > 0) await stopAndRemove(doomed);
     },
 
-    async estimate() {
-      throw new NotImplementedError('core.downloads.estimate');
+    async estimate(chapterIds) {
+      const [row] = await db.query<{ avg: number | null; n: number }>("SELECT AVG(bytes) AS avg, COUNT(*) AS n FROM download WHERE state = 'done'");
+      if (!row || row.n === 0 || row.avg === null) return { bytes: null };
+      return { bytes: Math.round(row.avg * new Set(chapterIds).size) };
     },
 
     setNetwork(state) {
