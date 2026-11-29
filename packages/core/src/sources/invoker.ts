@@ -1,4 +1,4 @@
-import { FilterDefSchema, MangaPageSchema, NovelChapterContentSchema, PageSchema, SChapterSchema, SMangaSchema, SettingDefSchema, type SManga } from '@ostrel/shared';
+import { FilterDefSchema, HttpOrHttpsUrlSchema, MangaPageJvmSchema, MangaPageSchema, NovelChapterContentSchema, PageJvmSchema, PageSchema, SChapterSchema, SMangaJvmSchema, SMangaSchema, SettingDefSchema, type SManga, type SourceBackend } from '@ostrel/shared';
 import { SandboxError, SandboxMemory, SandboxTimeout, type Runner } from '@ostrel/source-runtime';
 import type { SourceHealth, SourceInfo, SourceMethod, SourceService } from '../core-api';
 import type { SourcePkgRow } from '../db/schema';
@@ -13,6 +13,8 @@ import { toSourcePkg } from './rows';
 
 export type InvokerOptions = {
   runner?: Runner;
+  /** Runs packages whose backend is `jvm` (Android extensions). Without it such a source fails with NoRunnerError. */
+  jvmRunner?: Runner;
   /** Source calls running at once across all sources (default 4). The runner has its own worker limit; the lower one wins. */
   maxConcurrentCalls?: number;
   gateway?: Gateway;
@@ -28,6 +30,8 @@ type Row = SourcePkgRow & { key_changed: number; source_id: number; source_key: 
 /** Item-by-item validation: the valid items are kept in `partial`, anything else is dropped and counted. */
 type ItemSchema<T> = { safeParse(value: unknown): { success: true; data: T } | { success: false } };
 
+const HttpsOnly = { safeParse: (v: string) => ({ success: v.length <= 2048 && v.startsWith('https://') }) };
+
 function validateList<T>(value: unknown, schema: ItemSchema<T>, max: number, label: string): T[] {
   if (!Array.isArray(value)) throw new SourceResultError(`${label} is not a list`);
   const good: T[] = [];
@@ -41,25 +45,37 @@ function validateList<T>(value: unknown, schema: ItemSchema<T>, max: number, lab
   return good;
 }
 
-function validateResult(method: SourceMethod, value: unknown): unknown {
+/** Android extensions group filters; the app's FilterDef has no groups, so a group becomes a header followed by its items. */
+function flattenFilterGroups(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.flatMap((f: unknown) => {
+    const g = f as { type?: unknown; label?: unknown; items?: unknown } | null;
+    if (g && typeof g === 'object' && g.type === 'group' && Array.isArray(g.items)) return [{ type: 'header', label: g.label }, ...g.items];
+    return [f];
+  });
+}
+
+function validateResult(method: SourceMethod, value: unknown, backend: SourceBackend = 'js'): unknown {
+  const jvm = backend === 'jvm';
+  const MangaSchema = jvm ? SMangaJvmSchema : SMangaSchema;
   switch (method) {
     case 'getPopular':
     case 'getLatest':
     case 'search': {
       if (typeof value !== 'object' || value === null || typeof (value as { hasNext?: unknown }).hasNext !== 'boolean') throw new SourceResultError('the result is not a page of titles');
-      const items = validateList((value as { items?: unknown }).items, SMangaSchema, MAX_ITEMS.page, 'titles');
-      return MangaPageSchema.parse({ items, hasNext: (value as { hasNext: boolean }).hasNext });
+      const items = validateList((value as { items?: unknown }).items, MangaSchema, MAX_ITEMS.page, 'titles');
+      return (jvm ? MangaPageJvmSchema : MangaPageSchema).parse({ items, hasNext: (value as { hasNext: boolean }).hasNext });
     }
     case 'getChapters':
       return validateList(value, SChapterSchema, MAX_ITEMS.chapters, 'chapters');
     case 'getPages':
-      return validateList(value, PageSchema, MAX_ITEMS.pages, 'pages');
+      return validateList(value, jvm ? PageJvmSchema : PageSchema, MAX_ITEMS.pages, 'pages');
     case 'getFilters':
-      return validateList(value, FilterDefSchema, MAX_ITEMS.filters, 'filters');
+      return validateList(jvm ? flattenFilterGroups(value) : value, FilterDefSchema, MAX_ITEMS.filters, 'filters');
     case 'settings':
       return validateList(value, SettingDefSchema, MAX_ITEMS.settings, 'settings');
     case 'getMangaDetails': {
-      const parsed = SMangaSchema.safeParse(value);
+      const parsed = MangaSchema.safeParse(value);
       if (!parsed.success) throw new SourceResultError('the result is not a valid title');
       return parsed.data;
     }
@@ -67,7 +83,7 @@ function validateResult(method: SourceMethod, value: unknown): unknown {
     case 'getChapterUrl':
     case 'getImageUrl': {
       // Same rule as the https url fields in the shared schemas (not exported there): a string up to 2048 characters.
-      if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('https://')) throw new SourceResultError(`${method} did not return an https address`);
+      if (typeof value !== 'string' || !(jvm ? HttpOrHttpsUrlSchema : HttpsOnly).safeParse(value).success) throw new SourceResultError(`${method} did not return ${jvm ? 'an http or https' : 'an https'} address`);
       return value;
     }
     case 'getNovelChapter': {
@@ -167,16 +183,18 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
   }
 
   async function invokeTracked<T>(sourceId: number, method: SourceMethod, args: unknown[], controller: AbortController, track: (pkgRowId: number) => void): Promise<T> {
-    const runner = options.runner;
-    if (!runner) throw new NoRunnerError();
+    if (!options.runner && !options.jvmRunner) throw new NoRunnerError();
     const row = await load(sourceId);
+    const backend: SourceBackend = row.backend === 'jvm' ? 'jvm' : 'js';
+    const runner = backend === 'jvm' ? options.jvmRunner : options.runner;
+    if (!runner) throw new NoRunnerError();
     const pkg = toSourcePkg(row);
     ensureUsable(row);
     track(pkg.id); // from here on revoke, disable and uninstall cancel this call, queued or running
     if ((method === 'getPages' && pkg.contentType !== 'manga') || (method === 'getNovelChapter' && pkg.contentType !== 'novel')) throw new WrongContentTypeError(method, pkg.contentType);
 
-    let code: string;
-    try {
+    let code = '';
+    if (backend === 'js') try {
       code = new TextDecoder().decode(await files.read(`sources/${pkg.signingKey}/${pkg.pkgId}/${pkg.version}/index.js`));
     } catch (e) {
       throw new SourceError('the package files are missing; reinstall the source', { code: 'PACKAGE_MISSING', cause: e });
@@ -184,7 +202,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
 
     const source: SourceInfo = {
       id: row.source_id, pkgRowId: pkg.id, key: row.source_key, name: row.source_name, lang: row.source_lang, homeUrl: row.source_home_url,
-      message: row.source_message, pinned: row.source_pinned === 1, contentType: pkg.contentType, contentWarning: pkg.contentWarning, enabled: true,
+      message: row.source_message, pinned: row.source_pinned === 1, contentType: pkg.contentType, contentWarning: pkg.contentWarning, enabled: true, ...(backend === 'jvm' ? { backend } : {}),
     };
     const logs: string[] = [];
     const log = (l: LogLine) => logs.push(`${l.level}: ${l.message}`);
@@ -218,7 +236,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       // The state may have changed while this call waited for a slot (or while the files were read).
       ensureUsable(await load(sourceId));
       if (controller.signal.aborted) throw new SourceDisabledError();
-      raw = await runner.call({ code, sourceKey: source.key, method, args, host, signal: controller.signal });
+      raw = await runner.call(backend === 'jvm' ? { kind: 'jvm', pkg: pkg.pkgId, sourceKey: source.key, method, args, signal: controller.signal } : { code, sourceKey: source.key, method, args, host, signal: controller.signal });
     } catch (e) {
       // Cancelled by revoke, disable or uninstall: not a fault of the source, so nothing is counted against it.
       if (controller.signal.aborted) throw new SourceDisabledError();
@@ -241,7 +259,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       throw new SourceError(`the source went over its per-call limit (${state.breach})`, { code: state.breach, logs });
     }
     try {
-      return validateResult(method, raw) as T;
+      return validateResult(method, raw, backend) as T;
     } catch (e) {
       if (e instanceof SourceResultError) await recordError(pkg.id, e.message);
       throw e;

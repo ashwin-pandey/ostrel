@@ -105,6 +105,12 @@ export const MangaPageSchema = z.object({
 });
 export type MangaPage = z.infer<typeof MangaPageSchema>;
 
+// Output of APK extensions (decision D8): the same shapes, but addresses may be plain http, because an extension
+// lists the site as it is. Only the invoker uses these, and only for packages whose backend is jvm.
+export const SMangaJvmSchema = SMangaSchema.extend({ coverUrl: HttpOrHttpsUrlSchema.optional() });
+export const PageJvmSchema = PageSchema.extend({ url: HttpOrHttpsUrlSchema, imageUrl: HttpOrHttpsUrlSchema.optional() });
+export const MangaPageJvmSchema = z.object({ items: z.array(SMangaJvmSchema).max(500), hasNext: z.boolean() });
+
 const OptionSchema = z.object({ value: z.string().max(200), label: z.string().min(1).max(200) });
 const OptionListSchema = z.array(OptionSchema).min(1).max(200);
 const DefKeySchema = z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/, 'not a valid key');

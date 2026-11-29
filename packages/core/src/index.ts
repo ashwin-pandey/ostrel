@@ -43,3 +43,4 @@ export {
 } from './sources/errors';
 export * from './install-status';
 export { checkStorageKey, checkStorageValue, createCryptoHost, createLogHost, MAX_LOG_BYTES, MAX_STORAGE_BYTES, MAX_STORAGE_KEY_CHARS, storageEntryBytes, STORAGE_QUOTA_MESSAGE, type LogLine } from './sources/host-api';
+export { createJvmRunner, type JvmRunnerOptions } from './sources/jvm-runner';

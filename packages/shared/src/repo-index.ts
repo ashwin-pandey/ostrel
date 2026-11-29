@@ -62,7 +62,7 @@ export type RepoIndex = z.infer<typeof RepoIndexSchema>;
 
 const GUNZIP_SLICE = 4096;
 
-function gunzipCapped(data: Uint8Array, cap: number): Uint8Array {
+export function gunzipCapped(data: Uint8Array, cap: number): Uint8Array {
   const chunks: Uint8Array[] = [];
   let total = 0;
   const stream = new Gunzip((chunk) => {
