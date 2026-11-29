@@ -1,9 +1,12 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BootstrapGate } from './BootstrapGate';
 
 const props = { appVersion: '0.1.0', osVersion: 'iOS 26.5' };
+
+// Without globals Testing Library does not unmount between tests, and a leftover screen answers the next test's queries.
+afterEach(cleanup);
 
 describe('BootstrapGate', () => {
   it('shows a loading state, then renders the app with the core', async () => {
@@ -32,5 +35,17 @@ describe('BootstrapGate', () => {
     expect(text).toContain('Ostrel 0.1.0');
     expect(text).toContain('iOS 26.5');
     expect(text).not.toMatch(/https?:\/\//);
+  });
+
+  it('Copy diagnostics starts with the build information block when the build is known', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const buildInfo = { version: '0.4.1', build: '337', commit: 'abcdef0123456789', dirty: false, builtAt: '2026-11-29T21:34:56.000Z', buildType: 'debug' as const };
+    render(<BootstrapGate start={async () => { throw new Error('database is locked'); }} appVersion="0.4.1" osVersion="iOS 26.5" buildInfo={buildInfo}>{() => <p>app</p>}</BootstrapGate>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy diagnostics' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const text = writeText.mock.calls[0]![0] as string;
+    expect(text).toMatch(/^Ostrel 0.4.1 \(337\)\nCommit abcdef0/);
+    expect(text).toContain('Error: database is locked');
   });
 });

@@ -23,3 +23,28 @@ describe('createIosPlatform', () => {
     await expect(platform.openUrl('javascript:alert(1)')).rejects.toThrow();
   });
 });
+
+describe('createIosPlatform build and device information', () => {
+  it('carries the build information fixed at build time, with the project version', () => {
+    const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u });
+    expect(p.buildInfo).toMatchObject({ version: '0.0.0-test', build: '0', commit: 'unknown', dirty: false });
+    expect(p.appVersion).toBe(p.buildInfo.version);
+  });
+  it('reads the iOS version from the user agent and the model from the system plugin', async () => {
+    const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u, system: { deviceModel: async () => 'iPhone16,1' }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X)' });
+    expect(await p.deviceInfo()).toEqual({ osVersion: 'iOS 26.5', model: 'iPhone16,1' });
+  });
+  it('still answers when the model cannot be read', async () => {
+    const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u, system: { deviceModel: async () => { throw new Error('x'); } }, userAgent: 'nothing useful' });
+    expect(await p.deviceInfo()).toEqual({ osVersion: 'iOS (unknown version)', model: 'unknown' });
+  });
+  it('reports the extension runtime from the plugin status', async () => {
+    const plugin = { status: async () => ({ state: 'running', heapMB: 512, runtimeEmbedded: true, serverVersion: '1.2.3-abc' }) };
+    const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u, jvmPlugin: plugin as never });
+    expect(await p.runtimeInfo()).toEqual({ embedded: true, state: 'running', heapLimitMb: 512, serverVersion: '1.2.3-abc' });
+  });
+  it('a missing plugin reads as not embedded', async () => {
+    const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u, jvmPlugin: { status: async () => { throw new Error('no plugin'); } } as never });
+    expect(await p.runtimeInfo()).toEqual({ embedded: false, state: 'unavailable' });
+  });
+});

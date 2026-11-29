@@ -4,6 +4,8 @@ import { registerPlugin } from '@capacitor/core';
 export interface SystemNativePlugin {
   keepAwake(options: { on: boolean }): Promise<void>;
   openUrl(options: { url: string }): Promise<void>;
+  /** The hardware identifier, for example `iPhone16,1`. */
+  deviceModel(): Promise<{ model: string }>;
 }
 
 export const SystemNative = registerPlugin<SystemNativePlugin>('System');
@@ -31,6 +33,15 @@ export function createSystem(opts: { plugin?: SystemNativePlugin } = {}) {
         await plugin.keepAwake({ on });
       } catch {
         // ignore
+      }
+    },
+    /** The hardware identifier, or `unknown` when it cannot be read. */
+    async deviceModel(): Promise<string> {
+      try {
+        const { model } = await plugin.deviceModel();
+        return /^[A-Za-z0-9,._-]{1,40}$/.test(model) ? model : 'unknown';
+      } catch {
+        return 'unknown';
       }
     },
     async openUrl(url: string): Promise<void> {

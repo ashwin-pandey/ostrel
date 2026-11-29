@@ -19,10 +19,11 @@ WEB_MODE="${OSTREL_WEB_MODE:-production}"   # "selftest" builds the on-device co
 BUNDLE_ID="$(node -e "import('$MOBILE/capacitor.config.ts').then(m => console.log(m.default.appId))" 2>/dev/null || true)"
 [ -n "$BUNDLE_ID" ] || BUNDLE_ID="$(grep -oE "appId: '[^']+'" "$MOBILE/capacitor.config.ts" | cut -d"'" -f2)"
 
-echo "1/5 web build ($WEB_MODE)"; (cd "$MOBILE" && npx vite build --mode "$WEB_MODE" >/dev/null)
 # One version for the project: the root package.json; the build number is the commit count.
 APP_VERSION="$(node -p "require('$ROOT/package.json').version")"
 APP_BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
+# The web bundle shows the same build number and the native configuration (Debug), so About matches the installed build.
+echo "1/5 web build ($WEB_MODE)"; (cd "$MOBILE" && OSTREL_BUILD_NUMBER="$APP_BUILD" OSTREL_BUILD_TYPE=debug npx vite build --mode "$WEB_MODE" >/dev/null)
 echo "2/5 copy web assets";     (cd "$MOBILE" && npx cap copy ios >/dev/null)
 echo "3/5 vendored Swift pkg";  bash "$ROOT/scripts/ios-vendor-capacitor.sh" >/dev/null
 echo "4/5 build and sign";      (cd "$MOBILE/ios/App" && xcodebuild -project App.xcodeproj -scheme App -configuration Debug \

@@ -1,5 +1,6 @@
 import { createCore, type Core, type Ports } from '@ostrel/core';
 import type { Runner } from '@ostrel/source-runtime';
+import { formatBuildInfo, type BuildInfo } from '@ostrel/ui';
 import { createErrorLog, instrumentCore } from './diagnostics';
 import { createResilientRunner, type ResilientRunner } from './lifecycle';
 
@@ -62,9 +63,11 @@ export function createBootstrap(deps: BootstrapDeps): Bootstrap {
 }
 
 /** Text a person can paste into a bug report. No addresses: repository and source URLs are the user's business. */
-export function buildDiagnostics(info: { appVersion: string; osVersion: string; error: unknown }): string {
+export function buildDiagnostics(info: { appVersion: string; osVersion: string; error: unknown; buildInfo?: BuildInfo }): string {
   const e = info.error;
   const name = e instanceof Error ? e.name : typeof e;
-  const message = (e instanceof Error ? e.message : String(e)).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address removed]');
+  const message = (e instanceof Error ? e.message : String(e)).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address removed]').replace(/\/[^\s/]+(?:\/[^\s/]+)+/g, '[path removed]');
+  // The same block About copies (the runtime is not asked here: core is not up when this runs).
+  if (info.buildInfo) return [formatBuildInfo({ buildInfo: info.buildInfo, device: { osVersion: info.osVersion, model: '' }, runtime: null }), `${name}: ${message}`].join('\n');
   return [`Ostrel ${info.appVersion}`, info.osVersion, `${name}: ${message}`].join('\n');
 }

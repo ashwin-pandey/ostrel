@@ -245,14 +245,19 @@ describe('runtime availability and memory info (J8.4 data)', () => {
 
   it('readJvmRuntimeInfo returns embedded flag, heap setting and memory readings', async () => {
     const p = plugin({ status: async () => ({ state: 'running', runtimeEmbedded: true, heapMB: 512, footprintMB: 73, availableMB: 1800, restartNeeded: false }) }).p;
-    expect(await readJvmRuntimeInfo(p)).toEqual({ runtimeEmbedded: true, heapSettingMb: 512, footprintMb: 73, availableMb: 1800, restartNeeded: false });
+    expect(await readJvmRuntimeInfo(p)).toEqual({ runtimeEmbedded: true, heapSettingMb: 512, footprintMb: 73, availableMb: 1800, restartNeeded: false, state: 'running' });
   });
 
   it('missing readings stay absent, and a missing plugin reads as no runtime', async () => {
     const some = await readJvmRuntimeInfo(plugin({ status: async () => ({ state: 'stopped', runtimeEmbedded: true, heapMB: 256 }) }).p);
-    expect(some).toEqual({ runtimeEmbedded: true, heapSettingMb: 256, restartNeeded: false });
+    expect(some).toEqual({ runtimeEmbedded: true, heapSettingMb: 256, restartNeeded: false, state: 'stopped' });
     const none = await readJvmRuntimeInfo(plugin({ status: async () => { throw new Error('plugin not implemented'); } }).p);
     expect(none).toEqual({ runtimeEmbedded: false, restartNeeded: false });
+  });
+
+  it('carries the jar version when it is a plain version string, and drops anything else', async () => {
+    expect((await readJvmRuntimeInfo(plugin({ status: async () => ({ state: 'running', runtimeEmbedded: true, serverVersion: '1.2.3-abc' }) }).p)).serverVersion).toBe('1.2.3-abc');
+    expect((await readJvmRuntimeInfo(plugin({ status: async () => ({ state: 'running', runtimeEmbedded: true, serverVersion: 'x /private/y https://h' }) }).p)).serverVersion).toBeUndefined();
   });
 
   it('carries no path, address, port or token', async () => {
