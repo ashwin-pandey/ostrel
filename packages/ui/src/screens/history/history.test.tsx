@@ -24,7 +24,7 @@ const setup = (items: HistoryItem[], extra: Record<string, unknown> = {}) => {
 
 describe('History', () => {
   it('groups by day, newest first, with Today and Yesterday headings', async () => {
-    setup([historyItem({ id: 1, mangaTitle: 'Orbit Garden', chapterName: 'Ch. 31', readAt: at(0, 21, 14) }), historyItem({ id: 2, mangaTitle: 'Night Tide', chapterName: 'Ch. 3', readAt: at(0, 18, 2) }), historyItem({ id: 3, mangaTitle: 'Saltwater Clocks', chapterName: 'Ch. 18', readAt: at(1, 22, 40) })]);
+    setup([historyItem({ id: 1, mangaId: 1, mangaTitle: 'Orbit Garden', chapterName: 'Ch. 31', readAt: at(0, 21, 14) }), historyItem({ id: 2, mangaId: 2, mangaTitle: 'Night Tide', chapterName: 'Ch. 3', readAt: at(0, 18, 2) }), historyItem({ id: 3, mangaId: 3, mangaTitle: 'Saltwater Clocks', chapterName: 'Ch. 18', readAt: at(1, 22, 40) })]);
     await screen.findByText('Orbit Garden');
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
     expect(headings).toEqual(['Today', 'Yesterday']);
@@ -58,7 +58,7 @@ describe('History', () => {
   });
 
   it('searching asks core for matching titles', async () => {
-    const { history } = setup([historyItem({ id: 1, mangaTitle: 'Orbit Garden', readAt: at(0, 9) }), historyItem({ id: 2, mangaTitle: 'Night Tide', readAt: at(0, 8) })]);
+    const { history } = setup([historyItem({ id: 1, mangaId: 1, mangaTitle: 'Orbit Garden', readAt: at(0, 9) }), historyItem({ id: 2, mangaId: 2, mangaTitle: 'Night Tide', readAt: at(0, 8) })]);
     await screen.findByText('Night Tide');
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search history' }), 'orbit');
     await waitFor(() => expect(screen.queryByText('Night Tide')).toBeNull());
@@ -97,7 +97,7 @@ describe('History', () => {
   });
 
   it('loads older entries with the last readAt as the cursor', async () => {
-    const items = Array.from({ length: 60 }, (_, i) => historyItem({ id: i + 1, chapterId: 200 + i, mangaTitle: `Series ${i + 1}`, readAt: at(0, 12) - i * 1000 }));
+    const items = Array.from({ length: 60 }, (_, i) => historyItem({ id: i + 1, chapterId: 200 + i, mangaId: 500 + i, mangaTitle: `Series ${i + 1}`, readAt: at(0, 12) - i * 1000 }));
     const { history } = setup(items);
     await screen.findByText('Series 1');
     expect(screen.queryByText('Series 60')).toBeNull();
