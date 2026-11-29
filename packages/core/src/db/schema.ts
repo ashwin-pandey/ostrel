@@ -29,6 +29,8 @@ export type SourcePkgRow = {
   trusted_at: number | null;
   enabled: number;
   error_count_24h: number;
+  /** Added by migration 0030; absent on rows read before it ran. */
+  backend?: 'js' | 'jvm';
 };
 
 export type SourceRow = {

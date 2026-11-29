@@ -24,4 +24,5 @@ export const toSourcePkg = (r: SourcePkgRow): SourcePkg => ({
   trustedAt: r.trusted_at,
   enabled: r.enabled === 1,
   errorCount24h: r.error_count_24h,
+  ...(r.backend === 'jvm' ? { backend: 'jvm' as const } : {}),
 });
