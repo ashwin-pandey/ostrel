@@ -195,7 +195,7 @@ class RpcMappingTest {
 
     @Test
     fun `methods this version does not map are unsupported`() {
-        for (m in listOf("getImageUrl", "settings", "getNovelChapter", "frobnicate")) {
+        for (m in listOf("getImageUrl", "getNovelChapter", "frobnicate")) {
             assertFailsWith<RpcMapping.UnsupportedMethod>(m) { RpcMapping.plan(m, json("[]")) }
         }
     }

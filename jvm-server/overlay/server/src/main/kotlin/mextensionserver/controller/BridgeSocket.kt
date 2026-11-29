@@ -363,6 +363,7 @@ internal class BridgeSocket(
             is TimeoutException -> "timeout" to "the call timed out"
             is CancellationException -> "aborted" to "the call was cancelled"
             is BadRequest -> "bad_request" to (e.message ?: "bad request")
+            is RpcMapping.BadArguments -> "bad_request" to (e.message ?: "bad arguments")
             is ApkInspector.Rejected -> "bad_request" to (e.message ?: "rejected")
             is PackageNotLoadedException -> "not_loaded" to (e.message ?: "not loaded")
             is RpcMapping.UnsupportedMethod -> "unsupported" to (e.message ?: "unsupported")

@@ -64,6 +64,9 @@ class BridgeServices(
 /** The real host: extensions loaded and called through the server's own loader. */
 class LoaderExtensionHost : ExtensionHost {
     private val handles = ConcurrentHashMap<String, String>()
+
+    /** The APK of each loaded package, to start it again after a setting changed (some extensions read settings only at start). */
+    private val apks = ConcurrentHashMap<String, ByteArray>()
     private val mapper = JsonResponses.mapper
 
     override fun load(
@@ -75,6 +78,7 @@ class LoaderExtensionHost : ExtensionHost {
                 MihonInvoker.invokeMethod(ext, DataBody(method = "extensionInfo"))
             }
         handles[pkg] = invocation.extensionId
+        apks[pkg] = apk
         val d = mapper.valueToTree<JsonNode>(invocation.result)
         val out = mapper.createObjectNode()
         out.put("name", d.path("name").asText(""))
@@ -97,6 +101,7 @@ class LoaderExtensionHost : ExtensionHost {
 
     override fun unload(pkg: String) {
         handles.remove(pkg)
+        apks.remove(pkg)
     }
 
     override fun call(
@@ -106,6 +111,7 @@ class LoaderExtensionHost : ExtensionHost {
     ): JsonNode {
         val handle = handles[pkg] ?: throw PackageNotLoadedException(pkg)
         if (call.extensionMethod == "fetchImage") return fetchImage(handle, sourceKey, call)
+        if (call.extensionMethod == "settings" || call.extensionMethod == "setPreference") return settings(pkg, handle, sourceKey, call)
         val data =
             DataBody(
                 method = call.extensionMethod,
@@ -123,6 +129,30 @@ class LoaderExtensionHost : ExtensionHost {
                     MihonInvoker.invokeMethod(ext, data)
                 }.result
         return mapper.valueToTree(result)
+    }
+
+    /** The extension's preference screen, or one change to it (J3.11). */
+    private fun settings(
+        pkg: String,
+        handle: String,
+        sourceKey: String?,
+        call: RpcMapping.Call,
+    ): JsonNode {
+        val answer =
+        MExtensionServerLoader
+            .invokeWithExtension(null, handle) { ext ->
+                val source = MihonInvoker.selectSource(ext.sources, DataBody(method = call.extensionMethod, sourceId = sourceKey))
+                if (source !is eu.kanade.tachiyomi.source.Source) throw RpcMapping.UnsupportedMethod("this source has no settings")
+                if (call.extensionMethod == "settings") {
+                    SettingsBridge.definitions(source)
+                } else {
+                    SettingsBridge.set(source, call.preferenceKey!!, call.preferenceValue!!)
+                    mapper.createObjectNode()
+                }
+            }.result
+        // Android asks for an app restart after some settings change; here that is starting the package again.
+        if (call.extensionMethod == "setPreference") apks[pkg]?.let { MExtensionServerLoader.reload(it) }
+        return answer
     }
 
     /** The extension builds the request (its headers and any address rewriting), its client runs it (descrambling interceptors included). */

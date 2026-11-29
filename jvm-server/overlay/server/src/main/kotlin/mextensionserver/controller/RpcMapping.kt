@@ -25,6 +25,9 @@ object RpcMapping {
         /** `fetchImage` only: the address to fetch and the headers the caller wants on the request. */
         val imageUrl: String? = null,
         val imageHeaders: Map<String, String> = emptyMap(),
+        /** `setPreference` only: the setting and its new value. */
+        val preferenceKey: String? = null,
+        val preferenceValue: JsonNode? = null,
         val convert: (JsonNode) -> JsonNode,
     ) : Plan
 
@@ -69,6 +72,13 @@ object RpcMapping {
             "getMangaUrl" -> Call("getMangaUrl", mangaData = mangaData(args), convert = ::text)
             "getChapterUrl" -> Call("getChapterUrl", chapterData = chapterData(args), convert = ::text)
             "fetchImage" -> imagePlan(args)
+            "settings" -> Call("settings", convert = { it })
+            "setPreference" -> {
+                val key = args.path(0)
+                if (!key.isTextual || key.asText().isEmpty() || key.asText().length > 200) throw BadArguments("setPreference needs a setting key")
+                if (args.size() != 2) throw BadArguments("setPreference needs a key and a value")
+                Call("setPreference", preferenceKey = key.asText(), preferenceValue = args.path(1), convert = { it })
+            }
             else -> throw UnsupportedMethod("method $method is not supported for Android extensions")
         }
     }

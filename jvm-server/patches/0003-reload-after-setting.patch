@@ -1,0 +1,39 @@
+diff --git a/server/src/main/kotlin/mextensionserver/impl/ExtensionInstanceCache.kt b/server/src/main/kotlin/mextensionserver/impl/ExtensionInstanceCache.kt
+index 6b66dc5..37bca5f 100644
+--- a/server/src/main/kotlin/mextensionserver/impl/ExtensionInstanceCache.kt
++++ b/server/src/main/kotlin/mextensionserver/impl/ExtensionInstanceCache.kt
+@@ -91,6 +91,20 @@ internal class ExtensionInstanceCache<T>(
+         }
+     }
+ 
++    /**
++     * Builds the extension again from [data] and replaces the cached instance, returning the key. Extensions read some
++     * settings once, when they start (Android asks the user to restart the app after changing them); this is that
++     * restart for one package. Calls already running on the old instance finish first.
++     */
++    fun reload(data: ByteArray): String =
++        lifecycleLock.readLock().withLock {
++            val key = keyOf(data)
++            val fresh = Entry(load(data))
++            val old = synchronized(cacheLock) { entries.put(key, fresh) }
++            old?.invocationLock?.withLock { dispose(old.value) }
++            key
++        }
++
+     fun <R> useByKey(
+         key: String,
+         block: (T) -> R,
+diff --git a/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt b/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt
+index 6a12512..6297f5b 100644
+--- a/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt
++++ b/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt
+@@ -134,6 +134,9 @@ object MExtensionServerLoader {
+         extensionId: String,
+     ) : IllegalStateException("Extension handle $extensionId is no longer loaded; resend the APK")
+ 
++    /** Starts the loaded extension again from its APK (see [ExtensionInstanceCache.reload]); the handle stays the same. */
++    fun reload(apkData: ByteArray): String = loadedExtensions.reload(apkData)
++
+     fun <T> invokeWithExtension(
+         base64Data: String?,
+         extensionId: String?,
