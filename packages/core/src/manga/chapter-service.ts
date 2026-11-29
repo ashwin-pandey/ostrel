@@ -1,5 +1,5 @@
 import type { SChapter } from '@ostrel/shared';
-import type { ChapterService, SettingsService, SourceService } from '../core-api';
+import { NotImplementedError, type ChapterService, type SettingsService, type SourceService } from '../core-api';
 import type { Ports } from '../ports';
 import { ChapterNotFoundError, InvalidValueError, NoPagesError } from '../library/errors';
 import type { ChapterRow } from '../library/rows';
@@ -56,6 +56,11 @@ export function createChapterService(ports: Pick<Ports, 'db'>, options: ChapterO
       const pages = await call<Awaited<ReturnType<ChapterService['pages']>>>(sourceId, 'getPages', [chapter]);
       if (pages.length === 0) throw new NoPagesError(chapterId);
       return pages;
+    },
+
+    // Phase 4 stub (T4.0): T4.3 replaces it. It throws so nothing can mistake a missing implementation for a working one.
+    async pageRefs() {
+      throw new NotImplementedError('core.chapters.pageRefs');
     },
 
     async novelContent(chapterId) {

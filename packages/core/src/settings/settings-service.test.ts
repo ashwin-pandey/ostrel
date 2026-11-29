@@ -26,6 +26,38 @@ describe('SettingsService', () => {
     expect(await db.query('SELECT * FROM app_setting')).toEqual([]); // reading never writes
   });
 
+  it('settings return the Phase 4 defaults', async () => {
+    const { settings, db } = await setup();
+    expect(await settings.get('downloadWifiOnly')).toBe(true);
+    expect(await settings.get('downloadCapBytes')).toBe(5_368_709_120);
+    expect(await settings.get('imageCacheCapBytes')).toBe(524_288_000);
+    expect(await settings.get('deleteReadDownloads')).toBe(false);
+    expect(await settings.get('updateSkipCompleted')).toBe(true);
+    expect(await settings.get('updateExcludedCategoryIds')).toEqual([]);
+    expect(await settings.get('lastUpdateRunAt')).toBeNull();
+    expect(await db.query('SELECT * FROM app_setting')).toEqual([]);
+  });
+
+  it('an invalid stored downloadCapBytes falls back to the default', async () => {
+    const { settings, db, log } = await setup();
+    for (const bad of ['"5 GB"', '-1', '1.5', '0', 'null', '1e15']) {
+      await db.exec("INSERT INTO app_setting(key, value) VALUES ('downloadCapBytes', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [bad]);
+      expect(await settings.get('downloadCapBytes'), bad).toBe(SETTING_DEFAULTS.downloadCapBytes);
+    }
+    expect(log).toHaveBeenCalledTimes(6);
+  });
+
+  it('Phase 4 setters validate: caps are positive whole numbers, category ids a list of whole numbers, lastUpdateRunAt a time or null', async () => {
+    const { settings } = await setup();
+    await expect(settings.set('downloadCapBytes', 0)).rejects.toThrow(SettingValueError);
+    await expect(settings.set('imageCacheCapBytes', 1.5)).rejects.toThrow(SettingValueError);
+    await expect(settings.set('updateExcludedCategoryIds', [1, 'x'] as never)).rejects.toThrow(SettingValueError);
+    await expect(settings.set('updateExcludedCategoryIds', [1, 1.5])).rejects.toThrow(SettingValueError);
+    await expect(settings.set('lastUpdateRunAt', -5)).rejects.toThrow(SettingValueError);
+    await settings.set('lastUpdateRunAt', null);
+    expect(await settings.get('lastUpdateRunAt')).toBeNull();
+  });
+
   it('a returned default is a copy: changing it does not change later reads', async () => {
     const { settings } = await setup();
     const r = await settings.get('readerDefaults');
@@ -43,6 +75,13 @@ describe('SettingsService', () => {
       readerDefaults: reader,
       novelReaderDefaults: { fontSize: 20, lineHeight: 1.8, fontFamily: 'mono', theme: 'sepia', margin: 24, align: 'justify' },
       installStatusVisible: true,
+      downloadWifiOnly: false,
+      downloadCapBytes: 10_737_418_240,
+      imageCacheCapBytes: 262_144_000,
+      deleteReadDownloads: true,
+      updateSkipCompleted: false,
+      updateExcludedCategoryIds: [2, 5],
+      lastUpdateRunAt: 1_700_000_000_000,
     };
     for (const k of Object.keys(values) as (keyof SettingsMap)[]) {
       await settings.set(k, values[k] as never);

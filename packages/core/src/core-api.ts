@@ -1,9 +1,11 @@
 // THE FROZEN CORE API (task T0.6). Every UI and every adapter codes against this file.
 // Changing it needs an "interface-change" commit logged in docs/status/INTERFACE_CHANGES.md and merged by the
 // integration owner first. Ids are numeric row ids everywhere (see amendments, section C).
-// Not frozen here: downloads and the updates feed (Phase 4). Anime is reserved (contentType 'anime') and not built.
-import type { ContentType, ContentWarning, FilterDef, FilterValues, MangaStatus, NovelChapterContent, Permission, ReadingMode, SChapter, SManga, Page, SubSource, UpdateStrategy } from '@ostrel/shared';
+// Phase 4 (downloads, updates, storage, pageRefs) was added by the T4.0 interface change. Anime is reserved (contentType 'anime') and not built.
+import type { ContentType, ContentWarning, FilterDef, FilterValues, MangaStatus, NovelChapterContent, PageRef, Permission, ReadingMode, SChapter, SManga, Page, SubSource, UpdateStrategy } from '@ostrel/shared';
 import type { Repo, SourcePkg } from './model';
+
+export type { PageRef };
 
 // ---------------------------------------------------------------------------------------------------------------
 // Repositories and installing sources (Phase 1)
@@ -243,6 +245,11 @@ export interface MangaService {
 export interface ChapterService {
   /** Manga chapters only: image pages. Throws WrongContentTypeError for a novel. */
   pages(chapterId: number): Promise<Page[]>;
+  /**
+   * Phase 4. Local files first: when the chapter is downloaded and every page file exists, one `local` ref per page
+   * in order (no request, no source call); otherwise `remote` refs built from `pages`. `pages` stays remote-only.
+   */
+  pageRefs(chapterId: number): Promise<PageRef[]>;
   /** Novel chapters only: structured text blocks. Throws WrongContentTypeError for a manga. */
   novelContent(chapterId: number): Promise<NovelChapterContent>;
   setRead(chapterIds: number[], read: boolean): Promise<void>;
@@ -323,6 +330,20 @@ export type SettingsMap = {
   novelReaderDefaults: NovelReaderDefaults;
   /** Owner toggle: show the install-status screen (sideloaded builds only; off by default). */
   installStatusVisible: boolean;
+  /** Downloads wait for an unmetered connection (default true). */
+  downloadWifiOnly: boolean;
+  /** Downloads block when their total would pass this many bytes (default 5 GiB); lowering it never deletes anything. */
+  downloadCapBytes: number;
+  /** Size cap of the image cache in bytes (default 500 MB); pinned library covers may exceed it. */
+  imageCacheCapBytes: number;
+  /** Delete a downloaded chapter's files once it is read, unless it is bookmarked (default false). */
+  deleteReadDownloads: boolean;
+  /** Library updates skip completed and cancelled series (default true). */
+  updateSkipCompleted: boolean;
+  /** Series in these categories are never checked by library updates. */
+  updateExcludedCategoryIds: number[];
+  /** When the last library update run checked at least one series; null before the first. */
+  lastUpdateRunAt: number | null;
 };
 export type SettingKey = keyof SettingsMap;
 
@@ -348,6 +369,85 @@ export interface BackupService {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Downloads, updates and storage (Phase 4)
+// ---------------------------------------------------------------------------------------------------------------
+
+export type QueueStatus = { running: number; queued: number; failed: number; blockedBy: null | 'PAUSED' | 'OFFLINE' | 'WIFI_ONLY' | 'STORAGE_FULL' | 'CAP_REACHED' };
+
+export type DownloadItem = {
+  chapterId: number;
+  mangaId: number;
+  mangaTitle: string;
+  chapterName: string;
+  sourceName: string;
+  state: 'queued' | 'running' | 'done' | 'failed';
+  pagesDone: number;
+  pageCount: number | null;
+  bytes: number;
+  error: string | null;
+};
+
+export type DownloadEvent = { type: 'queued' | 'progress' | 'done' | 'failed' | 'blocked' | 'unblocked'; chapterId?: number; blockedBy?: QueueStatus['blockedBy'] };
+
+export type EnqueueSkipReason = 'DONE' | 'QUEUED' | 'SOURCE_DISABLED' | 'NOT_FOUND';
+
+/** Nothing downloads without an explicit user action: new chapters are never queued automatically. */
+export interface DownloadService {
+  enqueue(chapterIds: number[], opts?: { priority?: number }): Promise<{ queued: number; skipped: { chapterId: number; reason: EnqueueSkipReason }[] }>;
+  /** Queue and history rows with progress. */
+  list(): Promise<DownloadItem[]>;
+  status(): QueueStatus;
+  pause(): void;
+  /** Also re-checks free space and the cap after a STORAGE_FULL or CAP_REACHED block. */
+  resume(): void;
+  /** Removes rows and partial files; finished pages of a done chapter are deleted too. */
+  cancel(chapterIds: number[]): Promise<void>;
+  retry(chapterIds: number[]): Promise<void>;
+  /** Downloaded files and rows; `chapter.downloaded` becomes 0. */
+  delete(chapterIds: number[]): Promise<void>;
+  deleteForManga(mangaId: number): Promise<void>;
+  deleteAll(): Promise<void>;
+  /** Pushed by the shell (core has no network port): `unmetered` is true for Wi-Fi and ethernet. */
+  setNetwork(state: { online: boolean; unmetered: boolean }): void;
+  /** Average bytes per downloaded chapter times the count; null when nothing has been downloaded yet. */
+  estimate(chapterIds: number[]): Promise<{ bytes: number | null }>;
+  subscribe(fn: (e: DownloadEvent) => void): () => void;
+}
+
+export type UpdateRunOptions = { trigger: 'open' | 'manual' | 'background'; categoryIds?: number[]; maxSeries?: number; budgetMs?: number; signal?: AbortSignal };
+export type UpdateRunResult = { checked: number; skipped: number; failed: number; newChapters: number; stoppedBy: 'done' | 'cancelled' | 'budget' | 'offline' };
+export type UpdateStatus = { running: boolean; total: number; done: number; failed: number };
+export type UpdateItem = {
+  chapterId: number;
+  mangaId: number;
+  mangaTitle: string;
+  coverUrl: string | null;
+  chapterName: string;
+  sourceName: string;
+  foundAt: number;
+  read: boolean;
+  downloaded: boolean;
+};
+
+export interface UpdateService {
+  /** A second call while a run is active returns the same promise. */
+  run(opts?: UpdateRunOptions): Promise<UpdateRunResult>;
+  cancel(): void;
+  status(): UpdateStatus;
+  subscribe(fn: (s: UpdateStatus) => void): () => void;
+  /** New chapters of library series, newest first; `before` is a `foundAt` cursor. */
+  feed(opts: { before?: number; limit: number }): Promise<UpdateItem[]>;
+}
+
+export interface StorageService {
+  usage(): Promise<{ downloads: number; imageCache: number; database: number; free: number }>;
+  /** Keeps pinned library covers. */
+  clearImageCache(): Promise<void>;
+  deleteAllDownloads(): Promise<void>;
+  reconcile(): Promise<{ removedFiles: number; fixedRows: number }>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // The whole API
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -363,6 +463,9 @@ export interface Core {
   images: ImageService;
   settings: SettingsService;
   backup: BackupService;
+  downloads: DownloadService;
+  updates: UpdateService;
+  storage: StorageService;
 }
 
 type Surface = { [N in keyof Core]: readonly (keyof Core[N] & string)[] };
@@ -375,11 +478,14 @@ export const CORE_API_SURFACE = {
   library: ['upsertFromSource', 'setInLibrary', 'list'],
   categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
   manga: ['get', 'refresh', 'setReadingMode', 'url'],
-  chapters: ['pages', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
+  chapters: ['pages', 'pageRefs', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
   history: ['record', 'list', 'remove', 'clear'],
   images: ['load', 'prefetch', 'pin', 'clear', 'usage'],
   settings: ['get', 'set', 'subscribe'],
   backup: ['export', 'restore'],
+  downloads: ['enqueue', 'list', 'status', 'pause', 'resume', 'cancel', 'retry', 'delete', 'deleteForManga', 'deleteAll', 'setNetwork', 'estimate', 'subscribe'],
+  updates: ['run', 'cancel', 'status', 'subscribe', 'feed'],
+  storage: ['usage', 'clearImageCache', 'deleteAllDownloads', 'reconcile'],
 } as const satisfies Surface;
 
 type MissingFromSurface = { [N in keyof Core]: Exclude<keyof Core[N], (typeof CORE_API_SURFACE)[N][number]> }[keyof Core];
