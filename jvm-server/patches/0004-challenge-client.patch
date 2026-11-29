@@ -1,0 +1,16 @@
+diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+index 36f7ada..4a1f59e 100644
+--- a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
++++ b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+@@ -54,8 +54,10 @@ class NetworkHelper(
+         builder.build()
+     }
+ 
++    // Extensions that expect to meet bot protection use this one: a challenge is solved in the host's web view and the
++    // request retried. `client` stays plain, as in Mihon.
+     val cloudflareClient by lazy {
+-        client
++        client.newBuilder().addInterceptor(mextensionserver.net.ChallengeInterceptor(::setSolvedUA)).build()
+     }
+ 
+     private var defaultUserAgent: String =
