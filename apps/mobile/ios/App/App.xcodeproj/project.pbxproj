@@ -26,6 +26,11 @@
 		B2C3D4E5F60718293A4B0434 /* SystemResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0414 /* SystemResolver.swift */; };
 		B2C3D4E5F60718293A4B0435 /* URLSessionTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0415 /* URLSessionTransport.swift */; };
 		B2C3D4E5F60718293A4B0402 /* NetPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0401 /* NetPlugin.swift */; };
+		B2C3D4E5F60718293A4B0541 /* SigningPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0501 /* SigningPlugin.swift */; };
+		B2C3D4E5F60718293A4B0550 /* ProvisioningProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0510 /* ProvisioningProfile.swift */; };
+		B2C3D4E5F60718293A4B0542 /* BackupPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0502 /* BackupPlugin.swift */; };
+		B2C3D4E5F60718293A4B0543 /* SystemPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0503 /* SystemPlugin.swift */; };
+		B2C3D4E5F60718293A4B0551 /* SafeValues.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B0511 /* SafeValues.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -51,6 +56,11 @@
 		B2C3D4E5F60718293A4B0415 /* URLSessionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = URLSessionTransport.swift; path = ../NetCore/Sources/NetCore/URLSessionTransport.swift; sourceTree = SOURCE_ROOT; };
 		B2C3D4E5F60718293A4B0401 /* NetPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetPlugin.swift; sourceTree = "<group>"; };
 		B2C3D4E5F60718293A4B0440 /* Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-Debug.plist"; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0501 /* SigningPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningPlugin.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0510 /* ProvisioningProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProvisioningProfile.swift; path = ../NetCore/Sources/PlatformCore/ProvisioningProfile.swift; sourceTree = SOURCE_ROOT; };
+		B2C3D4E5F60718293A4B0502 /* BackupPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupPlugin.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0503 /* SystemPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemPlugin.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B0511 /* SafeValues.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SafeValues.swift; path = ../NetCore/Sources/PlatformCore/SafeValues.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -71,6 +81,7 @@
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
 				B2C3D4E5F60718293A4B0420 /* NetCore */,
+				B2C3D4E5F60718293A4B0520 /* PlatformCore */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -90,6 +101,9 @@
 				B2C3D4E5F60718293A4B0101 /* MainViewController.swift */,
 				B2C3D4E5F60718293A4B0201 /* SecretsPlugin.swift */,
 				B2C3D4E5F60718293A4B0301 /* DevicePlugin.swift */,
+				B2C3D4E5F60718293A4B0503 /* SystemPlugin.swift */,
+				B2C3D4E5F60718293A4B0502 /* BackupPlugin.swift */,
+				B2C3D4E5F60718293A4B0501 /* SigningPlugin.swift */,
 				B2C3D4E5F60718293A4B0401 /* NetPlugin.swift */,
 				B2C3D4E5F60718293A4B0440 /* Info-Debug.plist */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
@@ -115,6 +129,15 @@
 				B2C3D4E5F60718293A4B0415 /* URLSessionTransport.swift */,
 			);
 			name = NetCore;
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B0520 /* PlatformCore */ = {
+			isa = PBXGroup;
+			children = (
+				B2C3D4E5F60718293A4B0511 /* SafeValues.swift */,
+				B2C3D4E5F60718293A4B0510 /* ProvisioningProfile.swift */,
+			);
+			name = PlatformCore;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -203,6 +226,11 @@
 				B2C3D4E5F60718293A4B0102 /* MainViewController.swift in Sources */,
 				B2C3D4E5F60718293A4B0202 /* SecretsPlugin.swift in Sources */,
 				B2C3D4E5F60718293A4B0302 /* DevicePlugin.swift in Sources */,
+				B2C3D4E5F60718293A4B0551 /* SafeValues.swift in Sources */,
+				B2C3D4E5F60718293A4B0543 /* SystemPlugin.swift in Sources */,
+				B2C3D4E5F60718293A4B0542 /* BackupPlugin.swift in Sources */,
+				B2C3D4E5F60718293A4B0550 /* ProvisioningProfile.swift in Sources */,
+				B2C3D4E5F60718293A4B0541 /* SigningPlugin.swift in Sources */,
 				B2C3D4E5F60718293A4B0430 /* AddressPolicy.swift in Sources */,
 				B2C3D4E5F60718293A4B0431 /* FixtureOverride.swift in Sources */,
 				B2C3D4E5F60718293A4B0432 /* NetClient.swift in Sources */,

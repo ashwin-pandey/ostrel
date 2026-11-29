@@ -1,9 +1,13 @@
 import type { Platform } from '@ostrel/ui';
 import { createFileUrl } from './adapters/files';
+import { createStableConnectivity } from './connectivity';
+import { createShare } from './adapters/share';
+import { createInstallStatus } from './adapters/signing';
+import { createSystem } from './adapters/system';
 
 declare const __APP_VERSION__: string;
 
-/** The browser's own connectivity signal; swapped for @capacitor/network when that plugin lands (T2.12). */
+/** The browser's own connectivity signal (raw: see createStableConnectivity). */
 function browserConnectivity(): Platform['connectivity'] {
   return {
     online: () => navigator.onLine,
@@ -21,28 +25,26 @@ function browserConnectivity(): Platform['connectivity'] {
 }
 
 /**
- * What the screens need from the phone beyond Core. Members that need a native plugin that does not exist yet
- * (share sheet, file picker, install status, keep-awake, system browser) are honest placeholders: they say so
- * instead of pretending. They are filled in by T2.10 (signing) and T2.12 (backup, share, picker).
+ * What the screens need from the phone beyond Core: install status (SigningPlugin), the share sheet and file picker
+ * (BackupPlugin), keep-awake and the system browser (SystemPlugin). `projectContact` stays null until the project
+ * has a contact address to show.
  */
 export function createIosPlatform(opts: { rootUri: string; convert?: (uri: string) => string }): Platform {
   const toUrl = createFileUrl(opts.rootUri, opts.convert);
+  const share = createShare();
+  const system = createSystem();
   return {
     appVersion: __APP_VERSION__,
     projectContact: null,
-    installStatus: async () => null,
-    shareFile: async () => {
-      throw new Error('sharing is not available in this build yet');
-    },
-    pickFile: async () => null,
+    installStatus: createInstallStatus(),
+    shareFile: share.shareFile,
+    pickFile: share.pickFile,
     // A path from the image service is relative to the storage root; the web view needs the full file address.
     fileUrl: (path) => toUrl(path).url,
     releaseFileUrl: () => undefined,
-    keepAwake: async () => undefined,
-    connectivity: browserConnectivity(),
-    openUrl: async (url) => {
-      if (!/^https:\/\//i.test(url)) throw new Error('only https addresses can be opened');
-      window.open(url, '_blank', 'noopener,noreferrer');
-    },
+    keepAwake: system.keepAwake,
+    // Steadied: the web view fires online/offline in bursts on a device, and a screen retrying on each event loops.
+    connectivity: createStableConnectivity(browserConnectivity()),
+    openUrl: system.openUrl,
   };
 }
