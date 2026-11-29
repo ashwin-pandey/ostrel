@@ -65,8 +65,10 @@ All extension traffic leaves through here; the jar's HTTP client has no other te
 
 | t | fields |
 |---|---|
-| `net.request` | `callId` (the `rpc.call` it belongs to), `method` (`GET`, `HEAD`, `POST` only; any other method is answered with `net.err` code `unsupported_method` until a real need shows up; the core owner (B) decides any later widening), `url`, `headers` (array of `[name,value]`, order kept), `body` (`{"file":"<name>"}` or `{"b64":".."}` under 64 KiB, or absent), `timeoutMs` (at most the time remaining in the owning call, and at most 120000), `redirect` (always `manual`) |
+| `net.request` | `callId` (the `rpc.call` it belongs to), `pkg` (the package of that call, taken by the jar from the call's context and never from the extension; the host should refuse a frame whose `callId` does not belong to `pkg`), `method` (`GET`, `HEAD`, `POST` only; any other method is answered with `net.err` code `unsupported_method` until a real need shows up; the core owner (B) decides any later widening), `url`, `headers` (array of `[name,value]`, order kept), `body` (`{"file":"<name>"}` or `{"b64":".."}` under 64 KiB, or absent), `timeoutMs` (at most the time remaining in the owning call, and at most 120000), `redirect` (always `manual`) |
 | `net.abort` | `target` (id of the net request); no reply needed |
+
+**Size and context (N-02, N-03).** A `net.request` frame is at most 256 KiB: the jar refuses (to the extension, as an I/O error) an address over 8 KiB, more than 100 headers, a header line over 8 KiB, header text over 64 KiB, and an inline body over 64 KiB (larger bodies travel as files); one oversized request therefore never closes the channel. A request without a running call, or from a call that has ended, is never sent. Name lookups in the jar are answered with a per-call token, so the JVM must be started with `-Dsun.net.inetaddr.ttl=0 -Dsun.net.inetaddr.negative.ttl=0`; the jar refuses to start in loopback mode when the JDK's name cache is on. `web.open` carries `pkg` too.
 
 Request bodies are buffered by the jar into a file in the io folder (always a `file` body for anything with a body over 64 KiB; the folder cap in section 5 applies) and the jar deletes that file when the request ends. The jar also deletes every response file after reading it, including on timeout and abort; the host reaps leftovers only as a backstop.
 
