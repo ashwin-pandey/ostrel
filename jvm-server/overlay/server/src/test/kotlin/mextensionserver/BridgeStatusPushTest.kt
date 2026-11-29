@@ -17,7 +17,6 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -41,13 +40,25 @@ class BridgeStatusPushTest {
         @Volatile
         var action: () -> JsonNode = { JsonResponses.mapper.nodeFactory.textNode("ok") }
 
-        override fun load(pkg: String, apk: ByteArray): JsonNode = JsonResponses.mapper.readTree("""{"sources":[]}""")
+        override fun load(
+            pkg: String,
+            apk: ByteArray,
+        ): JsonNode = JsonResponses.mapper.readTree("""{"sources":[]}""")
 
         override fun unload(pkg: String) {}
 
-        override fun inspect(file: File): JsonNode = JsonResponses.mapper.readTree("""{"pkg":"com.example.ext","versionCode":1,"libVersion":15,"signerSha256":"${"ab".repeat(32)}","androidPermissions":[],"sources":[]}""")
+        override fun inspect(file: File): JsonNode =
+            JsonResponses.mapper.readTree(
+                """{"pkg":"com.example.ext","versionCode":1,"libVersion":15,"signerSha256":"${"ab".repeat(
+                    32,
+                )}","androidPermissions":[],"sources":[]}""",
+            )
 
-        override fun call(pkg: String, sourceKey: String?, call: RpcMapping.Call): JsonNode = action()
+        override fun call(
+            pkg: String,
+            sourceKey: String?,
+            call: RpcMapping.Call,
+        ): JsonNode = action()
     }
 
     private val host = Host()
@@ -58,24 +69,36 @@ class BridgeStatusPushTest {
         EmbeddedBridge.servicesFactory = { dir -> BridgeServices(host, dir.resolve("jvm-io").toFile(), maxCalls = 4, maxAbandoned = 1) }
         val port = EmbeddedBridge.start(0, appDir.toString(), token)
         ws =
-            HttpClient.newHttpClient().newWebSocketBuilder().header("Authorization", "Bearer $token").buildAsync(
-                URI("ws://127.0.0.1:$port/host"),
-                object : WebSocket.Listener {
-                    private val buf = StringBuilder()
+            HttpClient
+                .newHttpClient()
+                .newWebSocketBuilder()
+                .header("Authorization", "Bearer $token")
+                .buildAsync(
+                    URI("ws://127.0.0.1:$port/host"),
+                    object : WebSocket.Listener {
+                        private val buf = StringBuilder()
 
-                    override fun onText(w: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? {
-                        buf.append(data)
-                        if (last) {
-                            frames.add(buf.toString())
-                            buf.setLength(0)
+                        override fun onText(
+                            w: WebSocket,
+                            data: CharSequence,
+                            last: Boolean,
+                        ): CompletionStage<*>? {
+                            buf.append(data)
+                            if (last) {
+                                frames.add(buf.toString())
+                                buf.setLength(0)
+                            }
+                            w.request(1)
+                            return null
                         }
-                        w.request(1)
-                        return null
-                    }
 
-                    override fun onClose(w: WebSocket, code: Int, reason: String): CompletionStage<*>? = CompletableFuture.completedFuture(null)
-                },
-            ).get(5, TimeUnit.SECONDS)
+                        override fun onClose(
+                            w: WebSocket,
+                            code: Int,
+                            reason: String,
+                        ): CompletionStage<*>? = CompletableFuture.completedFuture(null)
+                    },
+                ).get(5, TimeUnit.SECONDS)
         ws.request(1)
     }
 
@@ -89,7 +112,8 @@ class BridgeStatusPushTest {
 
     private fun send(json: String) = ws.sendText(json, true).get(5, TimeUnit.SECONDS)
 
-    private fun next(seconds: Long = 10): JsonNode = JsonResponses.mapper.readTree(assertNotNull(frames.poll(seconds, TimeUnit.SECONDS), "no frame within $seconds s"))
+    private fun next(seconds: Long = 10): JsonNode =
+        JsonResponses.mapper.readTree(assertNotNull(frames.poll(seconds, TimeUnit.SECONDS), "no frame within $seconds s"))
 
     private fun hello() {
         send("""{"v":1,"t":"hello","id":"h","host":"test","caps":["net"]}""")
@@ -118,7 +142,11 @@ class BridgeStatusPushTest {
         hello()
         val apk = "x".toByteArray()
         Files.write(ioDir.resolve("a.apk"), apk)
-        send("""{"v":1,"t":"apk.load","id":"l","pkg":"com.example.ext","file":"a.apk","sha256":"${MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }}"}""")
+        send(
+            """{"v":1,"t":"apk.load","id":"l","pkg":"com.example.ext","file":"a.apk","sha256":"${MessageDigest.getInstance(
+                "SHA-256",
+            ).digest(apk).joinToString("") { "%02x".format(it) }}"}""",
+        )
         while (true) if (next()["id"].asText() == "l") break
         val done = AtomicInteger()
         host.action = {
@@ -126,12 +154,20 @@ class BridgeStatusPushTest {
             val ctx = CallContext.current()!!
             val threads =
                 (1..12).map { i ->
-                    Thread { CallContext.with(ctx) { client.newCall(Request.Builder().url("https://a.example.invalid/$i").build()).execute().use { done.incrementAndGet() } } }.also { it.start() }
+                    Thread {
+                        CallContext.with(ctx) {
+                            client.newCall(Request.Builder().url("https://a.example.invalid/$i").build()).execute().use {
+                                done.incrementAndGet()
+                            }
+                        }
+                    }.also { it.start() }
                 }
             threads.forEach { it.join() }
             JsonResponses.mapper.nodeFactory.textNode("done ${done.get()}")
         }
-        send("""{"v":1,"t":"rpc.call","id":"c1","pkg":"com.example.ext","method":"getMangaUrl","args":[{"key":"/m","title":"T"}],"timeoutMs":20000}""")
+        send(
+            """{"v":1,"t":"rpc.call","id":"c1","pkg":"com.example.ext","method":"getMangaUrl","args":[{"key":"/m","title":"T"}],"timeoutMs":20000}""",
+        )
         val open = LinkedBlockingQueue<String>()
         var maxOpen = 0
         var answered = 0

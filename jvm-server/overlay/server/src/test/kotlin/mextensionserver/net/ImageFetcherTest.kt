@@ -4,7 +4,6 @@ import mextensionserver.controller.ImageFetcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
@@ -34,14 +33,33 @@ class ImageFetcherTest {
         LoopbackNet.ioDir = dir.toFile()
         LoopbackNet.transport =
             object : NetTransport {
-                override fun send(req: NetRequest, timeoutMs: Long, cancelled: () -> Boolean) = reply(req)
+                override fun send(
+                    req: NetRequest,
+                    timeoutMs: Long,
+                    cancelled: () -> Boolean,
+                ) = reply(req)
             }
         return LoopbackNet.install(OkHttpClient.Builder().apply(configure)).build()
     }
 
     private val request get() = Request.Builder().url("https://img.example.invalid/p1.jpg").build()
 
-    private fun png(req: NetRequest, body: ByteArray, type: String? = "image/png") = NetReply(200, listOfNotNull(type?.let { "Content-Type" to it }), req.url, body, null)
+    private fun png(
+        req: NetRequest,
+        body: ByteArray,
+        type: String? = "image/png",
+    ) = NetReply(
+        200,
+        listOfNotNull(
+            type?.let {
+                "Content-Type" to
+                    it
+            },
+        ),
+        req.url,
+        body,
+        null,
+    )
 
     private fun files() = dir.toFile().listFiles()!!.toList()
 
@@ -62,10 +80,21 @@ class ImageFetcherTest {
                 addInterceptor { chain ->
                     val r: Response = chain.proceed(chain.request())
                     val scrambled = r.body.bytes()
-                    r.newBuilder().body(okhttp3.ResponseBody.create(r.body.contentType(), ByteArray(scrambled.size) { (scrambled[it] + 10).toByte() })).build()
+                    r
+                        .newBuilder()
+                        .body(
+                            okhttp3.ResponseBody.create(r.body.contentType(), ByteArray(scrambled.size) { (scrambled[it] + 10).toByte() }),
+                        ).build()
                 }
             }
-        assertEquals(listOf<Byte>(11, 12, 13), ImageFetcher.fetch(c, request, dir.toFile()).file.readBytes().toList())
+        assertEquals(
+            listOf<Byte>(11, 12, 13),
+            ImageFetcher
+                .fetch(c, request, dir.toFile())
+                .file
+                .readBytes()
+                .toList(),
+        )
     }
 
     @Test
@@ -85,7 +114,16 @@ class ImageFetcherTest {
     @Test
     fun `a transient status is tried once more`() {
         val calls = AtomicInteger()
-        val c = client({ if (calls.incrementAndGet() == 1) NetReply(503, emptyList(), it.url, ByteArray(0), null) else png(it, "ok".toByteArray()) })
+        val c =
+            client({
+                if (calls.incrementAndGet() ==
+                    1
+                ) {
+                    NetReply(503, emptyList(), it.url, ByteArray(0), null)
+                } else {
+                    png(it, "ok".toByteArray())
+                }
+            })
         assertEquals("ok", ImageFetcher.fetch(c, request, dir.toFile()).file.readText())
         assertEquals(2, calls.get())
     }

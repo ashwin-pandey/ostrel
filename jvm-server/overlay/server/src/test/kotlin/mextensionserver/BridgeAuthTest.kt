@@ -25,16 +25,26 @@ class BridgeAuthTest {
         runCatching { appDir.deleteRecursively() } // cleanup only: a background thread may still be writing
     }
 
-    private fun status(method: String, path: String, vararg headers: String): Int {
+    private fun status(
+        method: String,
+        path: String,
+        vararg headers: String,
+    ): Int {
         Socket("127.0.0.1", port).use { s ->
-            val req = buildString {
-                append("$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n")
-                headers.forEach { append("$it\r\n") }
-                append("Content-Length: 0\r\nConnection: close\r\n\r\n")
-            }
+            val req =
+                buildString {
+                    append("$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n")
+                    headers.forEach { append("$it\r\n") }
+                    append("Content-Length: 0\r\nConnection: close\r\n\r\n")
+                }
             s.getOutputStream().write(req.toByteArray())
             s.getOutputStream().flush()
-            return s.getInputStream().bufferedReader().readLine().split(" ")[1].toInt()
+            return s
+                .getInputStream()
+                .bufferedReader()
+                .readLine()
+                .split(" ")[1]
+                .toInt()
         }
     }
 

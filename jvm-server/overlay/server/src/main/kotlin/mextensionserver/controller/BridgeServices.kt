@@ -137,9 +137,17 @@ class LoaderExtensionHost : ExtensionHost {
             MExtensionServerLoader
                 .invokeWithExtension(null, handle) { ext ->
                     val source = MihonInvoker.selectSource(ext.sources, data)
-                    if (source !is eu.kanade.tachiyomi.source.online.HttpSource) throw RpcMapping.UnsupportedMethod("this source has no image client")
+                    if (source !is eu.kanade.tachiyomi.source.online.HttpSource) {
+                        throw RpcMapping.UnsupportedMethod(
+                            "this source has no image client",
+                        )
+                    }
                     val url = call.imageUrl!!
-                    val own = source.imageRequest(eu.kanade.tachiyomi.source.model.Page(0, url, url))
+                    val own =
+                        source.imageRequest(
+                            eu.kanade.tachiyomi.source.model
+                                .Page(0, url, url),
+                        )
                     val builder = own.newBuilder()
                     call.imageHeaders.forEach { (k, v) -> if (own.header(k) == null) builder.header(k, v) }
                     ImageFetcher.fetch(source.client, builder.build(), ioDir)

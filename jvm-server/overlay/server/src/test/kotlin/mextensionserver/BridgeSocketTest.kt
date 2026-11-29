@@ -148,7 +148,12 @@ class BridgeSocketTest {
         c.send("""{"v":1,"t":"hello","id":"h1","host":"test","caps":["net"],"userAgent":"Example/1.0 (host constant)"}""")
         assertTrue(c.next().contains("\"t\":\"ready\""))
         assertEquals("Example/1.0 (host constant)", mextensionserver.net.LoopbackNet.userAgent)
-        assertEquals("Example/1.0 (host constant)", eu.kanade.tachiyomi.network.NetworkHelper(eu.kanade.tachiyomi.App()).userAgentFor("https://a.example.invalid/".toHttpUrl()))
+        assertEquals(
+            "Example/1.0 (host constant)",
+            eu.kanade.tachiyomi.network
+                .NetworkHelper(eu.kanade.tachiyomi.App())
+                .userAgentFor("https://a.example.invalid/".toHttpUrl()),
+        )
     }
 
     @Test

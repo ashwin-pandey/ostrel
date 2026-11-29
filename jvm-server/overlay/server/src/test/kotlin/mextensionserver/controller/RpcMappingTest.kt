@@ -154,7 +154,9 @@ class RpcMappingTest {
         assertFailsWith<RpcMapping.BadArguments> { RpcMapping.plan("fetchImage", json("""[{"headers":{}}]""")) }
         assertFailsWith<RpcMapping.BadArguments> { RpcMapping.plan("fetchImage", json("""[{"url":"file:///etc/passwd"}]""")) }
         assertFailsWith<RpcMapping.BadArguments> { RpcMapping.plan("fetchImage", json("""[{"url":"ftp://x.example.invalid/a"}]""")) }
-        assertFailsWith<RpcMapping.BadArguments> { RpcMapping.plan("fetchImage", json("""[{"url":"https://x.example.invalid/a","headers":{"A":1}}]""")) }
+        assertFailsWith<RpcMapping.BadArguments> {
+            RpcMapping.plan("fetchImage", json("""[{"url":"https://x.example.invalid/a","headers":{"A":1}}]"""))
+        }
         val c = call("fetchImage", """[{"url":"https://x.example.invalid/a"}]""")
         assertFailsWith<RpcMapping.BadResult> { c.convert(json("""{"file":"../x","mime":"image/png"}""")) }
         assertFailsWith<RpcMapping.BadResult> { c.convert(json("""{"file":"a.bin"}""")) }

@@ -131,7 +131,12 @@ object RpcMapping {
     private fun imagePlan(args: JsonNode): Call {
         val a = args.path(0)
         val url = a.path("url")
-        if (!url.isTextual || !Regex("^https?://[^\\s]+$").matches(url.asText()) || url.asText().length > 2048) throw BadArguments("url must be an http or https address")
+        if (!url.isTextual ||
+            !Regex("^https?://[^\\s]+$").matches(url.asText()) ||
+            url.asText().length > 2048
+        ) {
+            throw BadArguments("url must be an http or https address")
+        }
         val headers = LinkedHashMap<String, String>()
         val h = a.path("headers")
         if (!h.isMissingNode && !h.isNull) {
@@ -149,7 +154,12 @@ object RpcMapping {
     private fun imageAnswer(result: JsonNode): JsonNode {
         val file = result.path("file")
         val mime = result.path("mime")
-        if (!file.isTextual || !Regex("^[A-Za-z0-9_.-]{1,64}$").matches(file.asText()) || file.asText().all { it == '.' }) throw BadResult("the image file name is not a plain name")
+        if (!file.isTextual ||
+            !Regex("^[A-Za-z0-9_.-]{1,64}$").matches(file.asText()) ||
+            file.asText().all { it == '.' }
+        ) {
+            throw BadResult("the image file name is not a plain name")
+        }
         if (!mime.isTextual) throw BadResult("the image has no content type")
         return f.objectNode().apply {
             put("file", file.asText())

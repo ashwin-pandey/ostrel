@@ -27,6 +27,9 @@ cp -R "$HERE/calls/src/main/java/ostrel/jvmserver/calls" "$SRC/server/src/main/j
 
 cd "$SRC"
 export ProductRevision="$REVISION"
+# The project's formatter rewrites sources; if it ran between compiles the line numbers in the classes would differ.
+# Formatting first, always, keeps the jar the same whether or not tests are run.
+./gradlew formatKotlin --no-daemon -q
 if [ "${2:-}" = "--test" ]; then ./gradlew :server:test -PiosRuntime=true --no-daemon -q; fi
 ./gradlew :server:shadowJar -PiosRuntime=true --no-daemon -q
 JAR="$(ls server/build/MExtensionServer-*.jar)"

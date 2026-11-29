@@ -604,10 +604,10 @@ index 5e01814..0000000
 -    val label: String,
 -)
 diff --git a/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt b/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
-index 70fe740..1520778 100644
+index 70fe740..f7e8831 100644
 --- a/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
 +++ b/server/src/test/kotlin/mextensionserver/EmbeddedBridgeTest.kt
-@@ -1,52 +1,58 @@
+@@ -1,52 +1,57 @@
  package mextensionserver
  
 -import java.net.HttpURLConnection
@@ -630,8 +630,7 @@ index 70fe740..1520778 100644
          EmbeddedBridge.stop()
      }
  
-+    private fun answers(port: Int): Boolean =
-+        runCatching { Socket("127.0.0.1", port).use { true } }.getOrDefault(false)
++    private fun answers(port: Int): Boolean = runCatching { Socket("127.0.0.1", port).use { true } }.getOrDefault(false)
 +
      @Test
 -    fun `starts on loopback and can be restarted`() {

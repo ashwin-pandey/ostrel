@@ -15,4 +15,5 @@ Server jar for the on-device JVM backend (work items J3.x, ticket ITT-100). Java
 - `upstream.lock` pins the upstream commit and revision. The repository URL is not stored here.
 - `patches/0001-ostrel-server.patch` changes upstream files (MPL-2.0: these modified files are published here): per-launch token with Host, Origin and bearer checks, the GPLv3 video extractor removed, pure-Java Zstandard in place of the native binding.
 - `overlay/` holds new files only (the `okhttp3.zstd.Zstd` drop-in and the tests). `zstd/` and `calls/` sources are copied into the server at build time.
-- Two clean builds on one machine produced the same sha256 (JDK 21, the project's Gradle 9.2.1 wrapper, `ProductRevision` pinned).
+- Clean builds, with and without `--test`, produce the same sha256 on one machine (JDK 21, the project's Gradle 9.2.1 wrapper, `ProductRevision` pinned). The script runs the project's source formatter first, because the formatter rewriting sources between two compiles changes line numbers inside the classes.
+- Test fixtures: `zstd/tools/make-fixtures.sh` (Zstandard) and `tools/make-signing-fixtures.sh` (APK signing; needs a JDK).
