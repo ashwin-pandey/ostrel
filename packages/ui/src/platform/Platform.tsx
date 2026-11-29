@@ -48,6 +48,8 @@ export interface Platform {
   deviceInfo(): Promise<DeviceInfo | null>;
   /** `null` when this platform has no extension runtime to ask. */
   runtimeInfo(): Promise<RuntimeInfo | null>;
+  /** The newest lines of the app's diagnostics log for a bug report, or null when it cannot be read. Absent where no log is kept. */
+  diagnosticsLog?: () => Promise<string | null>;
   /** The project's contact and takedown address, when one is configured. */
   projectContact: string | null;
   /** `null` when this build has no install profile (not a sideloaded build): then there is nothing to show. */

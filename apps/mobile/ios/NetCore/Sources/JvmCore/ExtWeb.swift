@@ -19,6 +19,19 @@ public enum ExtWebPolicy {
         return true
     }
 
+    /// Why a navigation target is refused, in a word (never the address), or nil when it is allowed. Agrees with `allowsNavigation`.
+    public static func refusalReason(for string: String) -> String? {
+        if string == "about:blank" { return nil }
+        guard let c = URLComponents(string: string), c.scheme == "https" else { return "scheme" }
+        if c.user != nil || c.password != nil { return "credentials" }
+        if let port = c.port, port != 443 { return "port" }
+        guard let raw = c.host?.lowercased(), !raw.isEmpty else { return "no-host" }
+        if raw.contains(":") || raw == "localhost" || !raw.contains(".") { return raw.contains(":") ? "ip-literal" : "local-name" }
+        if blockedSuffixes.contains(where: { raw.hasSuffix($0) }) { return "local-name" }
+        if let last = raw.split(separator: ".").last, last.allSatisfy({ $0.isNumber }) || last.hasPrefix("0x") { return "ip-literal" }
+        return nil
+    }
+
     /// The one User-Agent the host owns: the HTTP path and the extension WebView both send exactly this, because a
     /// clearance cookie is bound to it. A browser-style string (some sources refuse requests without one).
     public static let hostUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
@@ -129,3 +142,37 @@ public struct ChallengeCoordinator {
         attempts[callId] = nil
     }
 }
+
+/// The lines that tell the story of a challenge (`web.open` to `web.done`) in the diagnostics file. Plain words, ids, counts and
+/// milliseconds; a host name only as a registrable domain; never an address, header, cookie or value.
+public enum WebFlowLog {
+    private static func shortId(_ id: String) -> String {
+        let plain = String(id.prefix(12).filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
+        return plain.isEmpty ? "-" : plain
+    }
+    private static func yn(_ b: Bool) -> String { b ? "yes" : "no" }
+
+    public static func opened(call: String, url: String, hasUserAgent: Bool, visible: Bool, timeoutMs: Int) -> String {
+        "[JvmServer] web.open call=\(shortId(call)) host=\(LogScrub.domain(of: URL(string: url)?.host)) ua=\(yn(hasUserAgent)) visible=\(visible) timeoutMs=\(timeoutMs)"
+    }
+    public static let policyAllowed = "[JvmServer] web.policy allowed"
+    public static func policyBlocked(reason: String) -> String { "[JvmServer] web.policy blocked reason=\(shortId(reason))" }
+    public static func view(id: String, visible: Bool) -> String { "[JvmServer] web.view id=\(shortId(id)) visible=\(visible)" }
+    public static func navStart(count: Int) -> String { "[JvmServer] web.nav start n=\(count)" }
+    public static func navFinish(count: Int) -> String { "[JvmServer] web.nav finish n=\(count)" }
+    public static func navCancel(reason: String) -> String { "[JvmServer] web.nav cancel reason=\(shortId(reason))" }
+    public static let navFail = "[JvmServer] web.nav fail"
+    public static func cookies(total: Int, kept: Int, clearance: Bool) -> String { "[JvmServer] web.cookies total=\(total) kept=\(kept) clearance=\(yn(clearance))" }
+    /// What the host takes from the web view after a solve (before the filter and after it).
+    public static func handoff(total: Int, kept: Int, clearance: Bool) -> String { "[JvmServer] web.handoff total=\(total) kept=\(kept) clearance=\(yn(clearance))" }
+    public static func result(solved: Bool, code: String?, ms: Int) -> String {
+        solved ? "[JvmServer] web.result solved ms=\(ms)" : "[JvmServer] web.result failed code=\(shortId(code ?? "-")) ms=\(ms)"
+    }
+    public static let ackWaiting = "[JvmServer] web.ack waiting"
+    public static func ackOk(ms: Int) -> String { "[JvmServer] web.ack ok ms=\(ms)" }
+    public static func ackTimeout(ms: Int) -> String { "[JvmServer] web.ack timeout ms=\(ms)" }
+    public static func done(ok: Bool, code: String?) -> String { "[JvmServer] web.done ok=\(ok) code=\(shortId(code ?? "-"))" }
+    public static func closed(view: String, known: Bool) -> String { "[JvmServer] web.close view=\(shortId(view)) known=\(yn(known))" }
+    public static func timeout(ms: Int) -> String { "[JvmServer] web.timeout ms=\(ms)" }
+}
+

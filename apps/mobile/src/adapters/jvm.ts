@@ -1,6 +1,6 @@
 import { registerPlugin } from '@capacitor/core';
 import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '@ostrel/core';
-import type { JvmCall, JvmImageRequest, JvmInstalled, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '@ostrel/core';
+import type { JvmCall, JvmCookie, JvmImageRequest, JvmInstalled, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '@ostrel/core';
 
 /**
  * The native JvmServer plugin's surface (JvmServerPlugin.swift). This file and `Surface` in the Swift plugin are the only
@@ -33,6 +33,10 @@ export type JvmPluginLike = {
   installApk(options: { path: string; sha256: string; pkg: string; timeoutMs?: number }): Promise<{ value: unknown }>;
   inspectApk(options: { path: string }): Promise<{ value: unknown }>;
   uninstallApk(options: { pkg: string }): Promise<void>;
+  /** A line for the diagnostics file (the host scrubs it again). Absent in older builds. */
+  log?(options: { text: string }): Promise<void>;
+  /** The newest lines of the diagnostics file. */
+  readLog?(options: { lines?: number }): Promise<{ text: string }>;
   /** Tells the host that core has stored the cookies of a solved challenge; the jar is answered only after this. */
   webSolvedAck(options: { callId: string }): Promise<void>;
   /** Turns the native network relay on or off. Off means the jar's requests fail closed on the native side. */
@@ -146,7 +150,53 @@ function toInstalled(value: unknown, expectedPkg?: string): JvmInstalled {
   return out;
 }
 
-type SolvedPayload = { callId: string; sourceKey?: string; url: string; cookies: unknown[] };
+type SolvedPayload = { callId: string; key?: string; sourceKey?: string; url: string; cookies: unknown[] };
+
+/** The host's cookie in core's shape: the expiry is seconds there and milliseconds here; a session cookie has none. */
+function toCoreCookie(value: unknown): JvmCookie | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const c = value as Record<string, unknown>;
+  if (typeof c.name !== 'string' || typeof c.value !== 'string' || typeof c.domain !== 'string' || typeof c.path !== 'string' || typeof c.secure !== 'boolean') return null;
+  const out: JvmCookie = {
+    name: c.name,
+    value: c.value,
+    domain: c.domain,
+    path: c.path,
+    secure: c.secure,
+    expires: typeof c.expires === 'number' && Number.isFinite(c.expires) && c.expires > 0 ? Math.round(c.expires * 1000) : null,
+  };
+  if (typeof c.httpOnly === 'boolean') out.httpOnly = c.httpOnly;
+  return out;
+}
+
+/** What may leave the phone in a bug report: no addresses, file paths or long token-like runs. */
+export function scrubDiagnostics(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ')
+        .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '')
+        .replace(/(^|\s)\/\S*/g, '$1')
+        .replace(/[A-Za-z0-9+_=-]{24,}/g, '')
+        .replace(/[ \t]+/g, ' ')
+        .trim(),
+    )
+    .filter((l) => l !== '')
+    .join('\n');
+}
+
+/** The newest lines of the host's diagnostics file, scrubbed again, or null when the host cannot say. */
+export async function readJvmDiagnosticsLog(plugin: JvmPluginLike = registerPlugin<JvmPluginLike>('JvmServer'), lines = 200): Promise<string | null> {
+  try {
+    if (!plugin.readLog) return null;
+    const { text } = await plugin.readLog({ lines });
+    return typeof text === 'string' ? scrubDiagnostics(text) : null;
+  } catch {
+    return null;
+  }
+}
 
 function isSolved(data: unknown): data is SolvedPayload {
   if (typeof data !== 'object' || data === null) return false;
@@ -243,6 +293,16 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
   let netSubs: Promise<{ remove(): Promise<void> }>[] = [];
 
   const fail = (id: string, code: string, message: string) => plugin.netFail({ id, code, message }).catch(() => {});
+  // Diagnostics lines for the host's file: counts, codes and yes/no only (see `scrubDiagnostics` on the host).
+  const diag = (text: string): void => {
+    try {
+      void Promise.resolve(plugin.log?.({ text })).catch(() => {});
+    } catch {
+      // diagnostics never break the channel
+    }
+  };
+  const netCounts = new Map<string, number>();
+  const short = (key: string) => key.slice(0, 12);
 
   // A request from the jar: validated here, answered by core's handler (the gateway), never sent anywhere else.
   const relayNet = async (data: unknown): Promise<void> => {
@@ -256,6 +316,9 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     for (const [n, v] of f.headers) headers[n] = n in headers ? `${headers[n]}, ${v}` : v;
     const controller = new AbortController();
     netControllers.set(f.id, controller);
+    const n = (netCounts.get(f.key) ?? 0) + 1;
+    netCounts.set(f.key, n);
+    diag(`net call=${short(f.key)} n=${n} method=${f.method} cookie=${f.headers.some(([name]) => name.toLowerCase() === 'cookie') ? 'yes' : 'no'}`);
     try {
       const req: Parameters<JvmNetHandler>[0] = { callId: f.key, pkg: call.pkg, method: f.method, url: f.url, headers };
       if (call.sourceKey !== undefined) req.sourceKey = call.sourceKey;
@@ -267,9 +330,13 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
       const reply: Parameters<JvmPluginLike['netReply']>[0] = { id: f.id, status: res.status, headers: pairs, finalUrl: f.url };
       if (res.bodyPath !== undefined) reply.bodyPath = res.bodyPath;
       else if (res.body !== undefined && res.body.length > 0) reply.bodyB64 = toBase64(res.body);
+      diag(`net answered call=${short(f.key)} n=${n} status=${res.status} setCookie=${Object.entries(res.headers).filter(([h]) => h.toLowerCase() === 'set-cookie').reduce((sum, [, vs]) => sum + vs.length, 0)}`);
       await plugin.netReply(reply).catch(() => {});
     } catch (e) {
-      if (!controller.signal.aborted) await fail(f.id, netCode(e), e instanceof Error ? e.message.slice(0, 200) : 'request failed');
+      if (!controller.signal.aborted) {
+        diag(`net failed call=${short(f.key)} n=${n} code=${netCode(e)}`);
+        await fail(f.id, netCode(e), e instanceof Error ? e.message.slice(0, 200) : 'request failed');
+      }
     } finally {
       netControllers.delete(f.id);
     }
@@ -286,14 +353,29 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
   // A solve is relayed to every listener; the host is acked only if all of them resolve. A listener that fails (or no
   // listener at all) means no ack, and the host fails the solve after its own timeout rather than wait forever.
   const relaySolved = async (data: unknown): Promise<void> => {
-    if (!isSolved(data) || webListeners.size === 0) return;
-    const event: JvmWebViewEvent = { kind: 'solved', data };
+    if (!isSolved(data)) return;
+    if (webListeners.size === 0) return void diag('web.solved dropped reason=no-listener');
+    // The jar names its own call id; the host adds the plugin call it belongs to (core's call id), and that tells the package
+    // and the source. Without it the one running call of that source is used; two candidates are never guessed between.
+    let call = typeof data.key === 'string' ? activeCalls.get(data.key) : undefined;
+    if (!call && data.key === undefined) {
+      const candidates = [...activeCalls.values()].filter((c) => c.sourceKey !== undefined && c.sourceKey === data.sourceKey);
+      if (candidates.length === 1) call = candidates[0];
+    }
+    if (!call) return void diag('web.solved dropped reason=unknown-call');
+    const cookies = data.cookies.map(toCoreCookie).filter((c): c is JvmCookie => c !== null);
+    if (cookies.length === 0) return void diag('web.solved dropped reason=no-cookies');
+    const sourceKey = call.sourceKey ?? data.sourceKey;
+    const event: JvmWebViewEvent = { kind: 'solved', pkg: call.pkg, ...(sourceKey === undefined ? {} : { sourceKey }), url: data.url, cookies };
+    const started = Date.now();
+    diag(`web.solved relay cookies=${cookies.length} listeners=${webListeners.size}`);
     try {
       await Promise.all([...webListeners].map((l) => Promise.resolve(l(event) as unknown)));
     } catch {
-      return;
+      return void diag('web.solved listener failed');
     }
     await plugin.webSolvedAck({ callId: data.callId }).catch(() => {});
+    diag(`web.solved acked ms=${Date.now() - started}`);
   };
   // Work that does not come through core's runner (inspect, install, image fetch) needs the jar running, and the native side
   // answers "jar not running" otherwise. The heap is the one the host stored from the user's setting.
@@ -342,6 +424,7 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     } finally {
       if (onAbort) signal?.removeEventListener('abort', onAbort);
       activeCalls.delete(key);
+      netCounts.delete(key);
     }
   }
 
