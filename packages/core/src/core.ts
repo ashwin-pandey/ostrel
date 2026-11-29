@@ -25,6 +25,7 @@ import { createGateway } from './net/gateway';
 import { createInvoker } from './sources/invoker';
 import { createHostPolicy } from './sources/host-policy';
 import { createJvmBridge } from './sources/jvm-bridge';
+import { createJvmCallGate } from './sources/jvm-gate';
 import { createJvmLoader } from './sources/jvm-loader';
 import { createJvmRunner } from './sources/jvm-runner';
 import { createSourcePreferences, createStoredPreferences } from './sources/preferences';
@@ -58,10 +59,11 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   const gateway = createGateway(ports);
   const hostPolicy = createHostPolicy(ports);
   const jvmLoader = ports.jvm && options.reloadPackages !== false ? createJvmLoader(ports) : undefined;
+  const jvmGate = ports.jvm ? createJvmCallGate() : undefined;
   const jvmBridge = ports.jvm ? createJvmBridge(ports, { gateway, policy: hostPolicy }) : undefined;
   jvmBridge?.attach();
-  const invoker = createInvoker(ports, { calls, gateway, ...(ports.jvm && jvmBridge ? { jvmRunner: createJvmRunner(ports.jvm, { heapLimitMb: hostPolicy.jvmHeapLimitMb, ...(jvmLoader ? { loader: jvmLoader } : {}) }), jvmBridge, jvmPrefs: { launchKey: async () => (await (ports.jvm as NonNullable<typeof ports.jvm>).status()).launchId ?? 'app-run', values: createStoredPreferences(ports) } } : {}), ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
-  const images = createImageLoader(ports, { ...(ports.jvm && jvmBridge ? { jvm: ports.jvm, jvmBridge, ...(jvmLoader ? { jvmLoader } : {}) } : {}), ...(options.runner || ports.jvm ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
+  const invoker = createInvoker(ports, { calls, gateway, ...(ports.jvm && jvmBridge ? { jvmRunner: createJvmRunner(ports.jvm, { heapLimitMb: hostPolicy.jvmHeapLimitMb, sleep: (ms, signal) => ports.clock.sleep(ms, signal), ...(jvmLoader ? { loader: jvmLoader } : {}), ...(jvmGate ? { gate: jvmGate } : {}) }), jvmBridge, jvmPrefs: { launchKey: async () => (await (ports.jvm as NonNullable<typeof ports.jvm>).status()).launchId ?? 'app-run', values: createStoredPreferences(ports) } } : {}), ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
+  const images = createImageLoader(ports, { ...(ports.jvm && jvmBridge ? { jvm: ports.jvm, jvmBridge, ...(jvmLoader ? { jvmLoader } : {}), ...(jvmGate ? { jvmGate } : {}) } : {}), ...(options.runner || ports.jvm ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
   const sources = {
     ...createSourceInstaller(ports, { ...options, onDeactivate: (id) => calls.abort(id), ...(jvmLoader ? { onJvmUnload: (pkg) => jvmLoader.forget(pkg) } : {}) }),
     ...createUpdateChecker(ports, repos),
