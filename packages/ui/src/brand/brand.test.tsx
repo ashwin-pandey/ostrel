@@ -79,3 +79,12 @@ describe('Loader and theme css', () => {
     expect(tokens).not.toMatch(/@import|https?:\/\//);
   });
 });
+
+describe('Loader decorative mode', () => {
+  it('can be hidden from assistive technology when something around it already says what is busy', () => {
+    const { container } = render(<Loader size={16} decorative />);
+    const el = container.querySelector('.ostrel-loader') as HTMLElement;
+    expect(el).toHaveAttribute('aria-hidden', 'true');
+    expect(el).not.toHaveAttribute('role');
+  });
+});
