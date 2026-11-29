@@ -1,6 +1,8 @@
 import Foundation
 import Capacitor
 import UIKit
+import os
+import MachO
 
 /// Creates the JVM. The production implementation (JNI_CreateJavaVM and EmbeddedBridge.start, in Objective-C) is
 /// registered at launch by the native shim; it is NOT part of this file so the plugin compiles without the runtime.
@@ -33,7 +35,28 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     /// The only place that knows the JSON shapes crossing the Capacitor boundary.
     enum Surface {
         static func status(_ state: JvmLifecycle.State, heapMB: Int) -> [String: Any] {
-            ["state": String(describing: state), "heapMB": heapMB]
+            JvmStatusReport.make(state: state, snapshot: JvmRuntimeSnapshot(
+                runtimeEmbedded: runtimeEmbedded(), footprintMB: footprintMB(), availableMB: availableMB(), heapSettingMB: heapMB))
+        }
+
+        /// The launcher is registered by the native shim and the runtime framework is in the bundle.
+        static func runtimeEmbedded() -> Bool {
+            guard JvmLauncherRegistry.launcher != nil, let res = Bundle.main.resourcePath else { return false }
+            return FileManager.default.fileExists(atPath: res + "/Frameworks/OpenJDKRuntime.framework")
+        }
+
+        static func footprintMB() -> Double? {
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+            let kr = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+            }
+            return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : nil
+        }
+
+        static func availableMB() -> Double? {
+            let bytes = os_proc_available_memory()
+            return bytes > 0 ? Double(bytes) / 1_048_576 : nil
         }
         static func error(_ e: RpcError) -> (message: String, code: String) { (e.message, e.code) }
         static let eventName = "jvmEvent"

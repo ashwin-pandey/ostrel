@@ -6,8 +6,18 @@ import type { JvmCall, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from
  * places that know the shapes crossing the Capacitor boundary. Nothing here carries an address, a port or a token: the
  * channel to the JVM is private to the native side.
  */
+export type NativeStatus = {
+  state: string;
+  heapMB?: number;
+  /** False when this build carries no extension runtime. */
+  runtimeEmbedded?: boolean;
+  footprintMB?: number;
+  availableMB?: number;
+  restartNeeded?: boolean;
+};
+
 export type JvmPluginLike = {
-  status(): Promise<{ state: string; heapMB?: number }>;
+  status(): Promise<NativeStatus>;
   start(options?: { heapMB?: number }): Promise<{ state: string; heapMB?: number }>;
   stop(): Promise<{ state: string; heapMB?: number }>;
   call(options: { key: string; pkg: string; sourceKey?: string; method: string; args: unknown[]; timeoutMs: number }): Promise<{ value: unknown }>;
@@ -32,7 +42,8 @@ function abortError(): Error {
   return Object.assign(new Error('the call was aborted'), { name: 'AbortError' });
 }
 
-function mapState(native: { state: string; heapMB?: number }): JvmStatus {
+function mapState(native: NativeStatus): JvmStatus {
+  if (native.runtimeEmbedded === false) return { state: 'unavailable', detail: 'This build has no extension runtime.' };
   switch (native.state) {
     case 'stopped':
     case 'stopping':
@@ -46,6 +57,30 @@ function mapState(native: { state: string; heapMB?: number }): JvmStatus {
     default:
       return { state: 'error', detail: 'The extension runtime reported an unknown state.' };
   }
+}
+
+/** What a status screen shows beyond JvmStatus: whether the runtime is embedded, the heap setting and memory readings. */
+export type JvmRuntimeInfo = {
+  runtimeEmbedded: boolean;
+  heapSettingMb?: number;
+  footprintMb?: number;
+  availableMb?: number;
+  restartNeeded: boolean;
+};
+
+/** Reads the native status once. A missing plugin reads as "no runtime". Absent readings stay absent. */
+export async function readJvmRuntimeInfo(plugin: JvmPluginLike = registerPlugin<JvmPluginLike>('JvmServer')): Promise<JvmRuntimeInfo> {
+  let n: NativeStatus;
+  try {
+    n = await plugin.status();
+  } catch {
+    return { runtimeEmbedded: false, restartNeeded: false };
+  }
+  const info: JvmRuntimeInfo = { runtimeEmbedded: n.runtimeEmbedded !== false, restartNeeded: n.restartNeeded === true };
+  if (n.heapMB !== undefined) info.heapSettingMb = n.heapMB;
+  if (n.footprintMB !== undefined) info.footprintMb = n.footprintMB;
+  if (n.availableMB !== undefined) info.availableMb = n.availableMB;
+  return info;
 }
 
 let keyCounter = 0;

@@ -1,0 +1,31 @@
+import Foundation
+
+/// What the host could read about the runtime at one moment. Platform probes fill it (the plugin); this file only shapes it.
+public struct JvmRuntimeSnapshot: Equatable {
+    public let runtimeEmbedded: Bool
+    /// The app's physical footprint in MB, nil when it could not be read.
+    public let footprintMB: Double?
+    /// Memory the app may still use before the system steps in, in MB, nil when it could not be read.
+    public let availableMB: Double?
+    public let heapSettingMB: Int
+
+    public init(runtimeEmbedded: Bool, footprintMB: Double?, availableMB: Double?, heapSettingMB: Int) {
+        self.runtimeEmbedded = runtimeEmbedded; self.footprintMB = footprintMB
+        self.availableMB = availableMB; self.heapSettingMB = heapSettingMB
+    }
+}
+
+/// The JSON-ready status the plugin returns (J8.4 data). Plain values only; never a path, address, port or token.
+public enum JvmStatusReport {
+    public static func make(state: JvmLifecycle.State, snapshot s: JvmRuntimeSnapshot) -> [String: Any] {
+        var r: [String: Any] = [
+            "state": String(describing: state),
+            "runtimeEmbedded": s.runtimeEmbedded,
+            "heapMB": JvmLaunchOptions.resolveHeap(stored: s.heapSettingMB),
+            "restartNeeded": state == .needsRelaunch,
+        ]
+        if let f = s.footprintMB, f >= 0 { r["footprintMB"] = Int(f.rounded()) }
+        if let a = s.availableMB, a >= 0 { r["availableMB"] = Int(a.rounded()) }
+        return r
+    }
+}
