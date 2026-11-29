@@ -181,6 +181,25 @@ describe('createIosFiles', () => {
     expect(await files.read('deep/er/x')).toEqual(Uint8Array.of(7));
   });
 
+  it('replace into a directory that already exists works when the plugin refuses to mkdir an existing one', async () => {
+    const n = fakeNative();
+    const files = createIosFiles({
+      fs: {
+        ...n.fs,
+        mkdir: async (o) => {
+          if (n.tree.has(o.path)) throw new Error("Directory at '/x' already exists, cannot be overwritten.");
+          await n.fs.mkdir(o);
+        },
+      },
+      device: n.device,
+    });
+    await files.write('tmp/a', Uint8Array.of(1));
+    await files.write('tmp/b', Uint8Array.of(2));
+    await files.replace('tmp/a', 'sources/k/p/1/a');
+    await files.replace('tmp/b', 'sources/k/p/1/b');
+    expect(await files.read('sources/k/p/1/b')).toEqual(Uint8Array.of(2));
+  });
+
   it('mkdir twice does not throw, even when the plugin reports "already exists"', async () => {
     const n = fakeNative();
     const files = createIosFiles({

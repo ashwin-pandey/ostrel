@@ -40,6 +40,14 @@ export function runFilePortContract(make: () => Promise<FilePort>, t: TestApi): 
       expect(await f.stat('from')).toBeNull();
     });
 
+    it('replace of several files into one directory works, as an install does (the directory exists after the first)', async () => {
+      const f = await make();
+      for (const n of ['a', 'b', 'c']) await f.write(`staging/${n}`, bytes(n.charCodeAt(0)));
+      for (const n of ['a', 'b', 'c']) await f.replace(`staging/${n}`, `sources/k/p/1/${n}`);
+      expect(await f.read('sources/k/p/1/b')).toEqual(bytes('b'.charCodeAt(0)));
+      expect((await f.list('sources/k/p/1')).sort()).toEqual(['a', 'b', 'c']);
+    });
+
     it('replace of a missing source throws FileNotFoundError', async () => {
       const f = await make();
       await expect(f.replace('missing', 'to')).rejects.toThrow(FileNotFoundError);
