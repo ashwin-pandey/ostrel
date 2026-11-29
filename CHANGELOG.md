@@ -1,5 +1,10 @@
 # Changelog
 
+**Platforms:** every version below is an **iOS** build (the only platform so far). Android (Phase 5) is built from the same
+shared core and screens, so it will use the **same version number**; entries are tagged `iOS:`, `Android:` or
+`all:` once a second platform exists, and each platform keeps its own build number (iOS: commit count; Android:
+`versionCode`).
+
 The app version is `x.y.z` in the root `package.json` (mirrored in `apps/mobile/package.json`; change both with
 `pnpm tsx scripts/set-version.ts <x.y.z> "summary"`). While Ostrel is before 1.0: a new **minor** number for each
 set of user-visible features, a new **patch** number for fixes only. The iOS build number is the commit count and is
