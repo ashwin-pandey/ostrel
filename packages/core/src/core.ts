@@ -9,6 +9,7 @@ import { createHistoryService } from './history/history-service';
 import { createLibraryService } from './library/library-service';
 import { createImageLoader } from './images/image-loader';
 import { createDownloadService } from './downloads/download-service';
+import { recoverDownloads } from './downloads/recover';
 import { createSourceLookup } from './downloads/source-lookup';
 import { createChapterService } from './manga/chapter-service';
 import { createMangaService } from './manga/manga-service';
@@ -37,6 +38,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   await ports.db.exec('PRAGMA foreign_keys = ON');
   await runMigrations(ports.db, ports.clock, options.migrations ?? MIGRATIONS);
   await recoverInstalls(ports);
+  await recoverDownloads({ db: ports.db, files: ports.files });
   // Services not built yet come from the stub and throw NotImplementedError until their task replaces them.
   const settings = createSettingsService(ports);
   const repos = createRepoManager(ports);

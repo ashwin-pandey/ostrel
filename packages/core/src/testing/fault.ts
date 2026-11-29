@@ -16,3 +16,23 @@ export function failOn<T extends object>(port: T, op: keyof T & string, n = 1, e
     },
   });
 }
+
+/**
+ * Simulates the process being killed at a precise point: the `n`-th call of `op` (1-based, counted from now) never
+ * returns, so the code that made it stops dead there, like an app killed at that moment. Whatever was written before
+ * stays; nothing after happens. Test the aftermath by starting a fresh service on the same ports.
+ */
+export function hangOn<T extends object>(port: T, op: keyof T & string, n = 1): T {
+  let calls = 0;
+  return new Proxy(port, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      if (prop !== op || typeof value !== 'function') return value;
+      return (...args: unknown[]) => {
+        calls++;
+        if (calls === n) return new Promise(() => undefined);
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+}

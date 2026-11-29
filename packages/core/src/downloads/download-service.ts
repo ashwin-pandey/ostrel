@@ -2,7 +2,7 @@ import { PageSchema, type Page } from '@ostrel/shared';
 import { NotImplementedError, type ChapterService, type DownloadEvent, type DownloadItem, type DownloadService, type QueueStatus, type SettingsService } from '../core-api';
 import { ImageError } from '../images/errors';
 import type { ImageLoader } from '../images/image-loader';
-import type { DbPort, DbTx, Ports } from '../ports';
+import { StorageFullError, type DbPort, type DbTx, type Ports } from '../ports';
 import { BadPageError, classifyFailure, DownloadFailure } from './errors';
 import { downloadDir, pageBase } from './paths';
 import { pickNext, type QueuedRow } from './scheduler';
@@ -24,6 +24,8 @@ const MAX_RETRIES = 3;
 const BACKOFF_MS = [2000, 10_000, 30_000] as const;
 const PAGE_CONCURRENCY = 2;
 const CHUNK = 500;
+/** Downloads block when free space falls under this (plan: 200 MB). */
+export const RESERVE_FREE_BYTES = 200 * 1024 * 1024;
 
 type Stop = 'block' | 'cancel';
 type Running = { chapterId: number; mangaId: number; sourceId: number; controller: AbortController; stop: Stop | null; done: Promise<void> };
@@ -50,6 +52,8 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
   let wifiOnly = true;
   let counts = { queued: 0, failed: 0 };
   let lastBlock: Block = null;
+  /** Set when free space or the cap stopped the queue; cleared only by `resume()` after the check passes. */
+  let spaceBlock: 'STORAGE_FULL' | 'CAP_REACHED' | null = null;
   let wake: (() => void) | null = null;
   let pumping = false;
   let pumpAgain = false;
@@ -78,7 +82,30 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
     if (paused) return 'PAUSED';
     if (!network.online) return 'OFFLINE';
     if (wifiOnly && !network.unmetered) return 'WIFI_ONLY';
-    return null;
+    return spaceBlock;
+  }
+
+  /** Free space under the reserve, or the downloaded bytes at the cap: the reason the next page must not be fetched, if any. */
+  async function checkSpace(): Promise<'STORAGE_FULL' | 'CAP_REACHED' | null> {
+    if ((await files.freeBytes()) < RESERVE_FREE_BYTES) return 'STORAGE_FULL';
+    const cap = await settings.get('downloadCapBytes');
+    const [row] = await db.query<{ used: number }>('SELECT COALESCE(SUM(bytes), 0) AS used FROM download_page');
+    return (row?.used ?? 0) >= cap ? 'CAP_REACHED' : null;
+  }
+
+  /** Blocks the queue for space: in-flight fetches are aborted (their chapters go back to queued), finished chapters are not touched. */
+  function blockForSpace(reason: 'STORAGE_FULL' | 'CAP_REACHED'): void {
+    spaceBlock = reason;
+    applyBlock();
+  }
+
+  /** `resume()` after a space block: the block clears only when the check passes now. */
+  async function recheckSpace(): Promise<void> {
+    if (!spaceBlock) return;
+    const now = await checkSpace();
+    if (now === spaceBlock) return;
+    spaceBlock = now;
+    applyBlock();
   }
 
   /** Called whenever an input of the block changes: tells listeners, aborts in-flight work on a block, resumes on a lift. */
@@ -110,10 +137,21 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
 
   // ---- running one chapter ---------------------------------------------------------------------------------------
 
+  /** Before every page fetch (and before a chapter starts): stops the queue instead of fetching when space or the cap forbids it. */
+  async function guardSpace(signal: AbortSignal): Promise<void> {
+    const reason = await checkSpace();
+    if (reason) {
+      blockForSpace(reason);
+      throw abortError();
+    }
+    if (signal.aborted) throw abortError();
+  }
+
   async function downloadOnce(r: Running): Promise<void> {
     const signal = r.controller.signal;
     if (signal.aborted) throw abortError();
     if (!(await sources.isUsable(r.sourceId))) throw new DownloadFailure('source disabled');
+    await guardSpace(signal);
 
     const raw = await chapters.pages(r.chapterId);
     if (signal.aborted) throw abortError();
@@ -144,6 +182,7 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
 
     async function fetchPage(index: number): Promise<void> {
       const page = pages[index - 1] as Page;
+      await guardSpace(inner.signal);
       try {
         const out = await images.fetchInto(
           { sourceId: r.sourceId, url: page.url, ...(page.imageUrl ? { imageUrl: page.imageUrl } : {}), ...(page.headers ? { headers: page.headers } : {}) },
@@ -152,6 +191,10 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
         );
         await db.transaction((tx: DbTx) => tx.exec('INSERT INTO download_page(download_id, idx, file, mime, bytes) VALUES (?, ?, ?, ?, ?)', [d?.id, index, out.path.slice(dir.length + 1), out.mime, out.size]));
       } catch (e) {
+        if (e instanceof StorageFullError) {
+          blockForSpace('STORAGE_FULL'); // the image loader already removed the temp file; the chapter stays queued
+          throw abortError();
+        }
         if (e instanceof ImageError && e.code !== 'BAD_STATUS') throw new BadPageError(index);
         throw e;
       }
@@ -360,7 +403,7 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
     resume() {
       paused = false;
       applyBlock();
-      void pump();
+      void recheckSpace().then(() => pump());
     },
 
     async cancel(chapterIds) {
@@ -412,6 +455,7 @@ export function createDownloadService(deps: DownloadDeps): DownloadService {
     setNetwork(state) {
       network = { online: state.online, unmetered: state.unmetered };
       applyBlock();
+      void pump(); // the first call after launch is also what lets queued work from the last session start
     },
 
     subscribe(fn) {
