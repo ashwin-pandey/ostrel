@@ -51,6 +51,12 @@ describe('History', () => {
     expect(await screen.findByRole('link', { name: 'Orbit Garden' })).toHaveAttribute('href', '/manga/7');
   });
 
+  it('the search box says what it searches', async () => {
+    setup([historyItem({ mangaId: 7, mangaTitle: 'Orbit Garden', readAt: at(0, 9) })]);
+    await screen.findByRole('link', { name: 'Orbit Garden' });
+    expect(screen.getByPlaceholderText('Search history')).toBeInTheDocument();
+  });
+
   it('searching asks core for matching titles', async () => {
     const { history } = setup([historyItem({ id: 1, mangaTitle: 'Orbit Garden', readAt: at(0, 9) }), historyItem({ id: 2, mangaTitle: 'Night Tide', readAt: at(0, 8) })]);
     await screen.findByText('Night Tide');

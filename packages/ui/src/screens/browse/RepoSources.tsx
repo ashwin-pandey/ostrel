@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { Chip, ContentTypeChip, ContentWarningChip } from '../../components/Chip';
 import { InlineError } from '../../components/InlineError';
 import { PullToRefresh } from '../../components/PullToRefresh';
+import { SearchField } from '../../components/SearchField';
 import { ScreenBar } from '../../components/ScreenBar';
 import { Loader } from '../../brand/Loader';
 import { languageName, languageTag } from '../../lib/format';
@@ -124,7 +125,7 @@ export function RepoSources() {
         </div>
       ) : null}
       {refresh.isError ? <InlineError message={describeError(refresh.error)} /> : null}
-      <input type="search" className="search" aria-label="Search sources" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <SearchField label="Search sources" value={query} onChange={setQuery} />
       <div className="chips chips--filters">
         <button type="button" className="chip-btn" aria-pressed={lang === null} onClick={() => setLang(null)}>
           All languages

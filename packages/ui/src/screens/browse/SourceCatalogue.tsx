@@ -9,6 +9,7 @@ import { CoverGrid } from '../../components/CoverGrid';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { InlineError } from '../../components/InlineError';
+import { SearchField } from '../../components/SearchField';
 import { PullToRefresh } from '../../components/PullToRefresh';
 import { ScreenBar } from '../../components/ScreenBar';
 import { useNearEnd } from '../../lib/use-near-end';
@@ -92,7 +93,7 @@ export function SourceCatalogue() {
       />
       {searchOpen ? (
         <form onSubmit={submit}>
-          <input type="search" className="search" aria-label="Search this source" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+          <SearchField label="Search this source" autoFocus value={text} onChange={setText} />
         </form>
       ) : null}
       <div className="seg" role="tablist" aria-label="Catalogue">

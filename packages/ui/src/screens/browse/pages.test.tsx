@@ -136,6 +136,12 @@ describe('RepoSources', () => {
     expect(screen.queryByText('Adults Only')).toBeNull();
   });
 
+  it('the search box says what it searches', async () => {
+    renderRepoSources(base());
+    await screen.findByText('Example Source');
+    expect(screen.getByPlaceholderText('Search sources')).toBeInTheDocument();
+  });
+
   it('filters by language and by the search box', async () => {
     renderRepoSources(base());
     await screen.findByText('Example Source');

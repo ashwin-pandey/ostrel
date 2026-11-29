@@ -12,6 +12,7 @@ import { formatDate } from '../../lib/format';
 import { mangaRoutes } from '../../routes';
 import { useCore } from '../../shell/CoreProvider';
 import { describeError } from '../browse/errors';
+import { SearchField } from '../../components/SearchField';
 
 const PAGE = 50;
 const dayKey = (ms: number) => {
@@ -81,7 +82,7 @@ export function History() {
           </button>
         </div>
       </div>
-      <input type="search" className="search" aria-label="Search history" placeholder="Search history" value={text} onChange={(e) => setText(e.target.value)} />
+      <SearchField label="Search history" value={text} onChange={setText} />
 
       {list.isError && !items ? (
         <InlineError message={describeError(list.error)} onRetry={() => void list.refetch()} />

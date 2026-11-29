@@ -52,6 +52,12 @@ describe('SourceCatalogue on the real Core', () => {
     expect(within(other).queryByText(/in library/i)).toBeNull();
   });
 
+  it('the source search box says what it searches', async () => {
+    await open([src(1, { script: ({ method }) => titles(method) })], '/browse/source/1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Search this source' }));
+    expect(screen.getByPlaceholderText('Search this source')).toBeInTheDocument();
+  });
+
   it('Latest uses getLatest and a search goes to the source with the typed text', async () => {
     const env = await open([src(1, { script: ({ method, args }) => titles(method === 'search' ? `Found ${String(args[1])}` : method) })], '/browse/source/1?tab=latest');
     expect(await screen.findByRole('link', { name: /getLatest/ })).toBeInTheDocument();
@@ -80,6 +86,14 @@ describe('SourceCatalogue on the real Core', () => {
     await userEvent.click(await screen.findByRole('checkbox', { name: /Raw only/ }));
     await userEvent.click(screen.getByRole('button', { name: /apply|show results/i }));
     await waitFor(() => expect(env.calls.at(-1)).toMatchObject({ method: 'search', args: [1, '', { raw: true }] }));
+  });
+});
+
+describe('GlobalSearch placeholder', () => {
+  it('the search box says what it searches', async () => {
+    const env = await createScriptedCore([]);
+    renderWithCore(<GlobalSearch />, { core: env.core, path: '/browse/search' });
+    expect(screen.getByPlaceholderText('Search all sources')).toBeInTheDocument();
   });
 });
 

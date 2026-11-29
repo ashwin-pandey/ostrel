@@ -7,6 +7,7 @@ import { ScreenBar } from '../../components/ScreenBar';
 import { useOnline } from '../../lib/connectivity';
 import { browseRoutes, mangaRoutes } from '../../routes';
 import { useCore } from '../../shell/CoreProvider';
+import { SearchField } from '../../components/SearchField';
 import { useSourceEntries } from './queries';
 
 const MAX_PER_SOURCE = 20;
@@ -76,7 +77,7 @@ export function GlobalSearch() {
     <main className="screen">
       <ScreenBar title="Search" back={{ to: browseRoutes.sources, label: 'Browse' }} />
       <form onSubmit={submit}>
-        <input type="search" className="search" aria-label="Search all sources" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+        <SearchField label="Search all sources" autoFocus value={text} onChange={setText} />
       </form>
       <div className="chips" role="group" aria-label="Which sources">
         <button type="button" className="chip-btn" aria-pressed={!pinnedOnly} onClick={() => setPinnedOnly(false)}>
