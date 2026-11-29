@@ -5,8 +5,8 @@ import mextensionserver.controller.BridgeServices
 import mextensionserver.controller.ExtensionHost
 import mextensionserver.controller.JsonResponses
 import mextensionserver.controller.RpcMapping
-import mextensionserver.net.ChallengeInterceptor
 import mextensionserver.net.LoopbackNet
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -61,8 +61,11 @@ class BridgeChallengeTest {
             sourceKey: String?,
             call: RpcMapping.Call,
         ): JsonNode {
-            val client = LoopbackNet.install(OkHttpClient.Builder()).addInterceptor(ChallengeInterceptor { h, ua -> solvedUa[h] = ua }).build()
-            return JsonResponses.mapper.nodeFactory.textNode(action(client))
+            // the client an extension gets by default: HttpSource.client is network.client
+            val network = eu.kanade.tachiyomi.network.NetworkHelper(eu.kanade.tachiyomi.App())
+            val result = action(network.client)
+            network.takeIf { it.hasSolvedClearance("site.example.invalid") }?.let { solvedUa["site.example.invalid"] = it.userAgentFor("https://site.example.invalid/".toHttpUrl()) }
+            return JsonResponses.mapper.nodeFactory.textNode(result)
         }
     }
 

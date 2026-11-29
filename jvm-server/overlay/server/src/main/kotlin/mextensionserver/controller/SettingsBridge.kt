@@ -49,11 +49,24 @@ object SettingsBridge {
     private val context: Application
         get() = Injekt.get()
 
+    private fun isSecret(p: Preference): Boolean {
+        val key = p.key ?: return false
+        return p is EditTextPreference && secretWords.containsMatchIn("$key ${p.title ?: ""}")
+    }
+
     private fun screenOf(source: Source): PreferenceScreen? {
         if (source !is ConfigurableSource) return null
+        val name = "source_${source.id}"
         val screen = PreferenceScreen(context)
-        screen.setSharedPreferences(context.getSharedPreferences("source_${source.id}", 0))
+        screen.setSharedPreferences(context.getSharedPreferences(name, 0))
         source.setupPreferenceScreen(screen)
+        // Secrets stay out of the preference file on disk. A file an earlier version wrote is rewritten at once.
+        for (p in screen.preferences) {
+            if (!isSecret(p)) continue
+            xyz.nulldev.androidcompat.io.sharedprefs.SecretKeys
+                .mark(name, p.key)
+            (p.currentValue as? String)?.let { p.saveNewValue(it) }
+        }
         return screen
     }
 
@@ -73,7 +86,7 @@ object SettingsBridge {
                 is EditTextPreference -> {
                     node.put("type", "text")
                     (p.currentValue as? String)?.let { node.put("default", it.take(500)) }
-                    if (secretWords.containsMatchIn("$key $title")) node.put("secret", true)
+                    if (isSecret(p)) node.put("secret", true)
                 }
                 is ListPreference -> {
                     node.put("type", "select")

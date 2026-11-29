@@ -214,12 +214,29 @@ class RealExtensionSettingsTest {
     }
 
     @Test
-    fun `a password setting is marked secret`() {
+    fun `a secret setting is used by the extension but never written to a file`() {
         if (dir == null) return
         val (pkg, source) = load("all.komga")
         val defs = call(pkg, source, "settings")["value"]
-        val password = defs.filter { it["type"].asText() == "text" && Regex("pass", RegexOption.IGNORE_CASE).containsMatchIn(it["key"].asText() + it["label"].asText()) }
-        assertTrue(password.isNotEmpty(), "komga has a password setting: $defs")
+        val secret = defs.first { it["type"].asText() == "text" && it["secret"]?.asBoolean() == true }
+        val value = "s3cret-value-9f2a"
+        val set = call(pkg, source, "setPreference", """["${secret["key"].asText()}","$value"]""")
+        assertTrue(set["ok"].asBoolean(), set.toString())
+        // the extension still reads it (the host pushes it again after every launch)
+        assertEquals(value, call(pkg, source, "settings")["value"].first { it["key"] == secret["key"] }["default"].asText())
+        // but no file the jar keeps holds it: the preference files, the converted-jar cache, the private and shared folders
+        val roots = listOf(File(xyz.nulldev.ts.config.ApplicationRootDir), appDir.toFile())
+        val leaks = roots.flatMap { r -> r.walkTopDown().filter { it.isFile && it.length() < 50_000_000 && String(it.readBytes(), Charsets.ISO_8859_1).contains(value) }.toList() }
+        assertTrue(leaks.isEmpty(), "the secret is in: $leaks")
+    }
+
+    @Test
+    fun `a password or key setting is marked secret`() {
+        if (dir == null) return
+        val (pkg, source) = load("all.komga")
+        val defs = call(pkg, source, "settings")["value"]
+        val password = defs.filter { it["type"].asText() == "text" && Regex("pass|api key|token", RegexOption.IGNORE_CASE).containsMatchIn(it["key"].asText() + it["label"].asText()) }
+        assertTrue(password.isNotEmpty(), "komga has a password or key setting: $defs")
         assertTrue(password.all { it["secret"]?.asBoolean() == true }, "marked secret: $password")
     }
 }
