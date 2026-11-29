@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckCheck, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
+import { ArrowUpDown, CheckCheck, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Category, Manga } from '@ostrel/core';
 import { useLocation, useNavigate, useParams } from 'react-router';
@@ -18,7 +18,9 @@ import { useSourceEntries } from '../browse/queries';
 import { libraryKeys } from '../library/queries';
 import { FROM_SERIES } from '../reader/navigation';
 import { CategoryPickerSheet } from './CategoryPickerSheet';
+import { availableSorts, sortChapters, useChapterSort } from './chapter-sort';
 import { ChapterList } from './ChapterList';
+import { ChapterSortSheet } from './ChapterSortSheet';
 import { ChapterSelectionBar } from './ChapterSelectionBar';
 import { resumeTarget, useChapterActions, useManga, useRefreshManga, useSetInLibrary } from './queries';
 
@@ -66,6 +68,8 @@ export function MangaDetail() {
   const [selected, setSelected] = useState<Set<number> | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Category[] | null>(null);
+  const [chapterSort, setChapterSort] = useChapterSort(mangaId);
+  const [sortOpen, setSortOpen] = useState(false);
 
   const openInBrowser = useMutation({
     mutationFn: async () => {
@@ -99,6 +103,10 @@ export function MangaDetail() {
   const people = [...new Set([manga.author, manga.artist].filter((p): p is string => Boolean(p)))].join(' · ');
   const status = STATUS[manga.status];
   const target = resumeTarget(chapters);
+  // A stored sort that this source cannot do (it gave no dates) falls back to the source order.
+  const sortOptions = availableSorts(chapters);
+  const sortInUse = sortOptions.includes(chapterSort) ? chapterSort : 'source';
+  const sorted = sortChapters(chapters, sortInUse);
   const chapterCount = `${chapters.length} chapter${chapters.length === 1 ? '' : 's'}`;
   const description = manga.description ?? '';
   const long = description.length > DESCRIPTION_CLAMP;
@@ -127,7 +135,7 @@ export function MangaDetail() {
           title={`${selected.size} selected`}
           back={{ onClick: () => setSelected(null), label: 'Cancel' }}
           actions={
-            <button type="button" className="icon-btn" aria-label="Select all" onClick={() => setSelected(new Set(chapters.map((c) => c.id)))}>
+            <button type="button" className="icon-btn" aria-label="Select all" onClick={() => setSelected(new Set(sorted.map((c) => c.id)))}>
               <CheckCheck size={22} strokeWidth={1.5} aria-hidden="true" />
             </button>
           }
@@ -218,15 +226,20 @@ export function MangaDetail() {
       <div className="detail__count">
         <span>{chapterCount}</span>
         {!selected ? (
-          <button type="button" className="icon-btn" aria-label="Select chapters" onClick={() => setSelected(new Set())}>
-            <ListChecks size={20} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <span className="detail__count-actions">
+            <button type="button" className="icon-btn" aria-label="Sort chapters" onClick={() => setSortOpen(true)}>
+              <ArrowUpDown size={20} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-btn" aria-label="Select chapters" onClick={() => setSelected(new Set())}>
+              <ListChecks size={20} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </span>
         ) : null}
       </div>
       {refresh.isPending && chapters.length === 0 ? (
         <Loader label="Loading chapters" />
       ) : (
-        <ChapterList chapters={chapters} mangaId={mangaId} selected={selected} onToggle={toggle} onBeginSelection={(id) => setSelected(new Set([id]))} />
+        <ChapterList chapters={sorted} mangaId={mangaId} selected={selected} onToggle={toggle} onBeginSelection={(id) => setSelected(new Set([id]))} />
       )}
 
       {selected ? (
@@ -244,6 +257,8 @@ export function MangaDetail() {
           {target.fresh ? 'Start reading' : 'Resume'} {target.chapter.name}
         </Link>
       ) : null}
+
+      {sortOpen ? <ChapterSortSheet options={sortOptions} value={sortInUse} onChange={setChapterSort} onClose={() => setSortOpen(false)} /> : null}
 
       {picker ? (
         <CategoryPickerSheet

@@ -267,3 +267,8 @@
 .history-list .crow .cv {
   box-shadow: none;
 }
+.detail__count-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
