@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import { networkInterfaces, homedir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { buildIndex, keygen } from '../packages/source-cli/src/index';
+import { demoImage } from './demo-images';
 import { createFixtureSite, FIXTURE_HOST } from '../packages/source-sdk/examples/example-http-source/fixture-site';
 
 const port = Number(process.argv[2] ?? 8080);
@@ -53,6 +54,22 @@ const server = createServer((req, res) => {
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
     const reply = await site.handle({ method: req.method ?? 'GET', pathAndQuery, headers });
+    // The fake site's images are 1x1 transparent pixels; swap in visible ones (the site's own checks already ran).
+    // Pages and covers live at new paths (img2, covers2) so images a phone cached earlier from the old paths cannot show.
+    const pageNo = /^\/img2\/(\d+)\.png$/.exec(pathname);
+    const cover = /^\/covers2\/([a-z]+)\.png$/.exec(pathname);
+    if (pageNo || cover) {
+      const png = pageNo ? demoImage(Number(pageNo[1]), 800, 1200) : demoImage(cover![1]!.length, 300, 450);
+      res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length });
+      res.end(png);
+      return;
+    }
+    if (reply.status === 200 && (reply.headers['content-type'] ?? []).join().includes('text/html')) {
+      const html = Buffer.from(reply.body).toString('utf8').replaceAll('data-src="/img/', 'data-src="/img2/').replaceAll('src="/covers/', 'src="/covers2/');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(html) });
+      res.end(html);
+      return;
+    }
     res.writeHead(reply.status, Object.fromEntries(Object.entries(reply.headers).map(([k, v]) => [k, v.join(', ')])));
     res.end(Buffer.from(reply.body));
   })().catch(() => {
