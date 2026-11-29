@@ -139,7 +139,7 @@ export function useApplyUpdate() {
 }
 
 /** A source's own settings (for an Android extension, its preference screen) with their current values. */
-export function useSourcePreferences(sourceId: number) {
+export function useSourcePreferences(sourceId: number, enabled = true) {
   const core = useCore();
-  return useQuery({ queryKey: ['source-preferences', sourceId] as const, queryFn: () => core.sources.preferences(sourceId) });
+  return useQuery({ queryKey: ['source-preferences', sourceId] as const, queryFn: () => core.sources.preferences(sourceId), enabled });
 }

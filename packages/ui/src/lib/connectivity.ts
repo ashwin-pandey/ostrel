@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { classifyError as coreClassify } from '@ostrel/core';
+import { classifyError as coreClassify, SOURCE_REFUSAL_CODES } from '@ostrel/core';
 import { usePlatform } from '../platform/Platform';
 
 export type ErrorKind = 'offline' | 'timeout' | 'blocked' | 'source' | 'unknown';
@@ -11,6 +11,7 @@ const BY_NAME: Record<string, ErrorKind> = {
   SourceResultError: 'source',
   SandboxError: 'source',
   SandboxMemory: 'source',
+  SourceError: 'source',
 };
 
 /**
@@ -21,6 +22,8 @@ const BY_NAME: Record<string, ErrorKind> = {
 export function classifyError(error: unknown): ErrorKind {
   const kind = coreClassify(error);
   if (kind !== 'unknown') return kind;
+  // A source error that crossed a bridge and lost its class: the code still says the app refused the request.
+  if (error instanceof Error && error.name === 'SourceError' && SOURCE_REFUSAL_CODES.has(String((error as { code?: unknown }).code))) return 'blocked';
   return (error instanceof Error && BY_NAME[error.name]) || 'unknown';
 }
 
