@@ -35,7 +35,10 @@ enum RequestPolicy {
     /// `cookie` is deliberately not here: core's gateway removes source-supplied cookies and adds the jar's own before the
     /// request reaches this plugin, so the plugin must forward `cookie` (security review S1-02). core's limits.ts keeps
     /// `cookie` in its own list because that list guards what a *source* may set.
-    static let deniedHeaders: Set<String> = ["host", "content-length", "connection", "transfer-encoding", "upgrade"]
+    /// `accept-encoding` is the host's too: URLSession decodes a response only when it chose that header itself. A caller's
+    /// `gzip, deflate, br, zstd` made the body arrive still compressed (the host strips Content-Encoding from the reply), and the
+    /// extension read binary. Without it URLSession sends its own and decodes gzip, deflate and br.
+    static let deniedHeaders: Set<String> = ["host", "content-length", "connection", "transfer-encoding", "upgrade", "accept-encoding"]
 
     static let maxMemoryBodyBytes = 10 * 1024 * 1024
     static let maxFileBodyBytes = 50 * 1024 * 1024
