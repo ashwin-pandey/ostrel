@@ -10,7 +10,17 @@ private let jvmLogger = Logger(subsystem: "ostrel", category: "JvmServer")
 /// `<private>` there). Callers only pass what is safe to publish: frame types, ids, codes, sizes and times.
 func jvmLog(_ line: String) {
     jvmLogger.notice("\(line, privacy: .public)")
+    // The same line goes to the diagnostics file, which can be pulled off the phone (os Logger lines cannot be read by
+    // `devicectl --console`). Failures are marked as warnings.
+    let bad = ["failed", "timed out", "timeout", "blocked", "no progress"].contains { line.contains($0) }
+    jvmLogFile.append(level: bad ? "W" : "I", line)
 }
+
+/// `Library/Application Support/ostrel/diagnostics/jvm.log` (and `jvm.log.1`): created when first used, at most about 256 KB each.
+let jvmLogFile: JvmLogFile = {
+    let support = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Application Support/ostrel/diagnostics", isDirectory: true)
+    return JvmLogFile(directory: support)
+}()
 
 /// Owns the on-device JVM, the loopback port and the per-launch token. JavaScript never sees the port, the token or a
 /// URL: it gets typed JSON calls only (docs/JVM_LOOPBACK_PROTOCOL.md). **Needs device**: not yet built or run.
@@ -34,6 +44,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "netReply", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "netFail", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takeFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "readLog", returnType: CAPPluginReturnPromise),
     ]
 
     /// The only place that knows the JSON shapes crossing the Capacitor boundary.
@@ -66,8 +78,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         static let eventName = "jvmEvent"
         /// Emitted after a challenge is solved; JS stores the cookies in that source's jar and then calls `webSolvedAck`.
         static let webSolvedEvent = "webSolved"
-        static func solved(_ s: WebSolved) -> [String: Any] {
-            ["callId": s.callId, "sourceKey": s.sourceKey as Any, "url": s.url,
+        /// `key` is the plugin call the jar's rpc call belongs to (core's call id): JS finds the package and source by it.
+        static func solved(_ s: WebSolved, key: String?) -> [String: Any] {
+            ["callId": s.callId, "key": key as Any, "sourceKey": s.sourceKey as Any, "url": s.url,
              "cookies": s.cookies.map { ["name": $0.name, "value": $0.value, "domain": $0.domain, "path": $0.path,
                                          "secure": $0.secure, "httpOnly": $0.httpOnly, "expires": $0.expires as Any] }]
         }
@@ -433,6 +446,18 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// `{ text }`: a line from the JS side of the channel for the diagnostics file (scrubbed there as well).
+    @objc func log(_ call: CAPPluginCall) {
+        if let text = call.getString("text") { jvmLog(text) }
+        call.resolve()
+    }
+
+    /// `{ lines? }` resolves `{ text }`: the newest lines of the diagnostics file (200 by default, 1000 at most), oldest first.
+    @objc func readLog(_ call: CAPPluginCall) {
+        let count = min(max(call.getInt("lines") ?? 200, 1), 1000)
+        call.resolve(["text": jvmLogFile.lines(last: count).joined(separator: "\n")])
+    }
+
     @objc func netFail(_ call: CAPPluginCall) {
         guard let id = call.getString("id"), let code = call.getString("code") else { return call.reject("id and code are required", "bad_request") }
         let message = String((call.getString("message") ?? "").prefix(200))
@@ -482,7 +507,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 // Called on `queue`. Core answers through `webSolvedAck`; until then the jar is not told `web.done`.
                 guard let self else { return }
                 self.solvedWaiting[solved.callId] = done
-                self.notifyListeners(Surface.webSolvedEvent, data: Surface.solved(solved))
+                let key = self.calls.first(where: { $0.value == solved.callId })?.key
+                jvmLog("[JvmServer] web.solved to core key=\(key == nil ? "none" : "known") cookies=\(solved.cookies.count)")
+                self.notifyListeners(Surface.webSolvedEvent, data: Surface.solved(solved, key: key))
             },
             afterDelay: { [weak self] seconds, fire in self?.queue.asyncAfter(deadline: .now() + seconds) { fire() } })
     }

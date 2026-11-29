@@ -91,6 +91,8 @@ public final class HostFrameHandler {
     private var coordinator = ChallengeCoordinator()
     private var views: [String: (callId: String, host: String)] = [:]
     private var nextView = 0
+    /// When each web view was opened, for the elapsed time in the challenge story.
+    private var webOpenedAt: [String: Double] = [:]
     private var pending: [String: (Result<Data, RpcError>) -> Void] = [:]
     private var nextId = 0
     private let log: ((String) -> Void)?
@@ -310,60 +312,95 @@ public final class HostFrameHandler {
 
     private func closeView(_ viewId: String) {
         guard let v = views.removeValue(forKey: viewId) else { return }
+        webOpenedAt[viewId] = nil
         _ = coordinator.event(.closedByUser, forCall: v.callId)
         web?.cancel(viewId)
     }
 
     private func handleWebClose(_ id: String, _ obj: [String: Any]) {
         guard let viewId = obj["viewId"] as? String else { return close(4400) }
+        flow(WebFlowLog.closed(view: viewId, known: views[viewId] != nil))
         guard views[viewId] != nil else { return webErr(id, "not_found", "unknown viewId") }
         closeView(viewId)
     }
 
+    private func flow(_ line: @autoclosure () -> String) { if log != nil { log?(line()) } }
+    private func msSince(_ start: Double) -> Int { Int(((now() - start) * 1000).rounded()) }
+
     private func handleWebOpen(_ id: String, _ obj: [String: Any]) {
-        guard let web else { return webErr(id, "unsupported", "no extension web view on this build") }
         guard let callId = obj["callId"] as? String, let url = obj["url"] as? String else { return close(4400) }
-        guard let ua = obj["userAgent"] as? String, ExtWebPolicy.userAgentsMatch(webView: ua, http: web.expectedUserAgent),
-              ExtWebPolicy.isUsableUserAgent(ua) else { return webErr(id, "blocked", "User-Agent must be the host's") }
-        guard ExtWebPolicy.allowsNavigation(to: url), let host = URL(string: url)?.host?.lowercased() else { return webErr(id, "blocked", "url not allowed") }
         let timeout = min(max((obj["timeoutMs"] as? Int) ?? Self.maxTimeoutMs, 1), Self.maxTimeoutMs)
-        guard coordinator.begin(callId: callId, host: host) == .start else { return webErr(id, "busy", "a solve is already running or attempts are used up") }
+        let visible = (obj["visible"] as? Bool) ?? false
+        flow(WebFlowLog.opened(call: callId, url: url, hasUserAgent: obj["userAgent"] is String, visible: visible, timeoutMs: timeout))
+        guard let web else {
+            flow(WebFlowLog.policyBlocked(reason: "no-web-view"))
+            return webErr(id, "unsupported", "no extension web view on this build")
+        }
+        guard let ua = obj["userAgent"] as? String, ExtWebPolicy.userAgentsMatch(webView: ua, http: web.expectedUserAgent),
+              ExtWebPolicy.isUsableUserAgent(ua) else {
+            flow(WebFlowLog.policyBlocked(reason: "user-agent"))
+            return webErr(id, "blocked", "User-Agent must be the host's")
+        }
+        guard ExtWebPolicy.allowsNavigation(to: url), let host = URL(string: url)?.host?.lowercased() else {
+            flow(WebFlowLog.policyBlocked(reason: "url-\(ExtWebPolicy.refusalReason(for: url) ?? "host")"))
+            return webErr(id, "blocked", "url not allowed")
+        }
+        switch coordinator.begin(callId: callId, host: host) {
+        case .start: break
+        case .refused(let why):
+            flow(WebFlowLog.policyBlocked(reason: why == .hostBusy ? "busy" : "attempts"))
+            return webErr(id, "busy", "a solve is already running or attempts are used up")
+        }
+        flow(WebFlowLog.policyAllowed)
         nextView += 1
         let viewId = "v\(nextView)"
         views[viewId] = (callId, host)
+        webOpenedAt[viewId] = now()
         let request = WebOpenRequest(viewId: viewId, callId: callId, sourceKey: obj["sourceKey"] as? String, url: url, userAgent: ua,
-                                     visible: (obj["visible"] as? Bool) ?? false, timeoutMs: timeout)
+                                     visible: visible, timeoutMs: timeout)
+        flow(WebFlowLog.view(id: viewId, visible: visible))
         emit(["v": 1, "t": "web.opened", "id": id, "viewId": viewId])
         web.open(request) { [weak self] result in self?.webFinished(viewId, request, host, result) }
     }
 
     private func webFinished(_ viewId: String, _ request: WebOpenRequest, _ host: String, _ result: WebSolveResult) {
         guard let v = views[viewId] else { return } // closed by the jar or its call ended: nothing to report
+        let started = webOpenedAt[viewId] ?? now()
         func done(_ ok: Bool, _ code: String?) {
             var f: [String: Any] = ["v": 1, "t": "web.done", "id": viewId, "viewId": viewId, "ok": ok]
             if let code { f["code"] = code }
+            webOpenedAt[viewId] = nil
+            flow(WebFlowLog.done(ok: ok, code: code))
             emit(f)
         }
         switch result {
         case .failed(let code):
+            flow(WebFlowLog.result(solved: false, code: code, ms: msSince(started)))
             views[viewId] = nil
             _ = coordinator.event(code == "timeout" ? .timedOut : (code == "aborted" ? .closedByUser : .navigationFailed), forCall: v.callId)
             done(false, code)
         case .solved(let url, let cookies):
+            flow(WebFlowLog.result(solved: true, code: nil, ms: msSince(started)))
             let kept = ExtCookieFilter.filter(cookies, forHost: host)
-            guard ExtCookieFilter.hasClearance(kept, forHost: host), let web else {
+            let clearance = ExtCookieFilter.hasClearance(kept, forHost: host)
+            flow(WebFlowLog.handoff(total: cookies.count, kept: kept.count, clearance: clearance))
+            guard clearance, let web else {
                 views[viewId] = nil
                 _ = coordinator.event(.navigationFailed, forCall: v.callId)
                 return done(false, "internal")
             }
+            let ackStarted = now()
+            flow(WebFlowLog.ackWaiting)
             web.afterDelay(Self.solvedAckTimeoutSeconds) { [weak self] in
                 guard let self, self.views[viewId] != nil else { return }
+                self.flow(WebFlowLog.ackTimeout(ms: self.msSince(ackStarted)))
                 self.views[viewId] = nil
                 _ = self.coordinator.event(.navigationFailed, forCall: v.callId)
                 done(false, "internal")
             }
             web.solved(WebSolved(callId: request.callId, sourceKey: request.sourceKey, url: url, cookies: kept)) { [weak self] in
                 guard let self, self.views[viewId] != nil else { return }
+                self.flow(WebFlowLog.ackOk(ms: self.msSince(ackStarted)))
                 self.views[viewId] = nil
                 _ = self.coordinator.event(.loaded(hasClearance: true), forCall: v.callId)
                 done(true, nil)

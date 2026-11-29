@@ -18,6 +18,8 @@ final class ExtWebViewController: UIViewController, WKNavigationDelegate {
     private var webView: WKWebView!
     private var timer: Timer?
     private var finished = false
+    private var navStarts = 0
+    private var navFinishes = 0
 
     /// Returns nil when the URL or the User-Agent is not acceptable; nothing is loaded then.
     init?(url: String, userAgent: String, timeoutMs: Int, completion: @escaping (Result) -> Void) {
@@ -46,7 +48,11 @@ final class ExtWebViewController: UIViewController, WKNavigationDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(userClosed))
-        timer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in self?.finish(.failed(code: "timeout")) }
+        timer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            jvmLog(WebFlowLog.timeout(ms: Int(self.timeout * 1000)))
+            self.finish(.failed(code: "timeout"))
+        }
         webView.load(URLRequest(url: url))
     }
 
@@ -56,20 +62,37 @@ final class ExtWebViewController: UIViewController, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let target = action.request.url?.absoluteString ?? ""
-        decisionHandler(ExtWebPolicy.allowsNavigation(to: target) ? .allow : .cancel)
+        if let reason = ExtWebPolicy.refusalReason(for: target) {
+            jvmLog(WebFlowLog.navCancel(reason: reason)) // the reason only, never the address
+            decisionHandler(.cancel)
+        } else {
+            navStarts += 1
+            jvmLog(WebFlowLog.navStart(count: navStarts))
+            decisionHandler(.allow)
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navFinishes += 1
+        jvmLog(WebFlowLog.navFinish(count: navFinishes))
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] all in
             guard let self, !self.finished else { return }
             let cookies = ExtCookieFilter.filter(all.map(Self.convert), forHost: self.host)
-            if ExtCookieFilter.hasClearance(cookies, forHost: self.host) { self.finish(.solved, cookies: cookies) }
+            let clearance = ExtCookieFilter.hasClearance(cookies, forHost: self.host)
+            jvmLog(WebFlowLog.cookies(total: all.count, kept: cookies.count, clearance: clearance))
+            if clearance { self.finish(.solved, cookies: cookies) }
             // else: the challenge page itself loaded; keep waiting for the redirect to the real page.
         }
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(.failed(code: "internal")) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(.failed(code: "internal")) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        jvmLog(WebFlowLog.navFail)
+        finish(.failed(code: "internal"))
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        jvmLog(WebFlowLog.navFail)
+        finish(.failed(code: "internal"))
+    }
 
     // MARK: Result
 
