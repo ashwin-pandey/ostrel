@@ -7,12 +7,15 @@ import PackageDescription
 let package = Package(
     name: "NetCore",
     platforms: [.iOS(.v15), .macOS(.v13)],
-    products: [.library(name: "NetCore", targets: ["NetCore"]), .library(name: "PlatformCore", targets: ["PlatformCore"])],
+    products: [.library(name: "NetCore", targets: ["NetCore"]), .library(name: "PlatformCore", targets: ["PlatformCore"]), .library(name: "JvmCore", targets: ["JvmCore"])],
     targets: [
         .target(name: "NetCore"),
         .testTarget(name: "NetCoreTests", dependencies: ["NetCore"]),
         // Pure logic of the other native plugins (install status, share, system browser), same arrangement.
         .target(name: "PlatformCore"),
         .testTarget(name: "PlatformCoreTests", dependencies: ["PlatformCore"]),
+        // Pure logic of the on-device JVM host (ITT-99): launch options, per-launch token, loopback request checks.
+        .target(name: "JvmCore"),
+        .testTarget(name: "JvmCoreTests", dependencies: ["JvmCore"]),
     ]
 )
