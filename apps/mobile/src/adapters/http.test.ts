@@ -134,6 +134,12 @@ describe('createIosHttp', () => {
     expect(unhandled).not.toHaveBeenCalled();
   });
 
+  it('forwards the cookie header set by core to the bridge untouched (security review S1-02)', async () => {
+    const f = fakeNet(async () => reply());
+    await createIosHttp({ net: f.net }).request(request({ headers: { cookie: 'sid=abc; theme=dark', 'x-test': 'yes' } }));
+    expect(f.requests[0]?.headers).toEqual({ cookie: 'sid=abc; theme=dark', 'x-test': 'yes' });
+  });
+
   it('unique ids by default', async () => {
     const f = fakeNet(async () => reply());
     const http = createIosHttp({ net: f.net });
@@ -142,6 +148,12 @@ describe('createIosHttp', () => {
     expect(new Set(f.requests.map((r) => r.id)).size).toBe(2);
   });
 });
+
+/** What the native RequestPolicy does to a request's headers: the ones the adapter owns are dropped, `cookie` is kept. */
+function nativeHeaders(h: Record<string, string>): Record<string, string> {
+  const owned = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'upgrade']);
+  return Object.fromEntries(Object.entries(h).filter(([k]) => !owned.has(k.toLowerCase()) && !k.toLowerCase().startsWith('proxy-')));
+}
 
 describe('HttpPort contract on the iOS adapter (against a fake Net that speaks to the fixture server)', () => {
   // The fake plugin plays the native side: it forwards to the fixture server over real HTTP, like the device does
@@ -152,7 +164,7 @@ describe('HttpPort contract on the iOS adapter (against a fake Net that speaks t
       request: async (o) => {
         const res = await fetch(`http://127.0.0.1:${server.port}${o.pathAndQuery}`, {
           method: o.method,
-          headers: o.headers,
+          headers: nativeHeaders(o.headers),
           body: o.bodyBase64 === undefined ? undefined : Buffer.from(o.bodyBase64, 'base64'),
           redirect: 'manual',
         });
@@ -173,7 +185,7 @@ describe('HttpPort contract on the iOS adapter (against a fake Net that speaks t
     // Collect the contract's tests, then run the ones a fake of this kind can honour (those that need real DNS or
     // address blocking are covered by the Swift tests and the on-device self-test).
     runHttpPortContract(async () => createIosHttp({ net }), t as never, { fixtureHostname: 'fixture.example.invalid', fixtureIp: '127.0.0.1', fixturePort: server.port });
-    const honoured = ['GET returns status, headers and body', 'status codes are returned, not thrown', 'redirects are not followed by the port', 'a POST body arrives intact, binary included', 'several Set-Cookie headers stay separate values'];
+    const honoured = ['GET returns status, headers and body', 'status codes are returned, not thrown', 'redirects are not followed by the port', 'a POST body arrives intact, binary included', 'several Set-Cookie headers stay separate values', 'the cookie header set by core is sent, while headers the adapter owns are not (security review S1-02)'];
     for (const r of results.filter((x) => honoured.includes(x.name))) await (r.error as () => Promise<void>)();
     await server.close();
     expect(results.filter((x) => honoured.includes(x.name))).toHaveLength(honoured.length);

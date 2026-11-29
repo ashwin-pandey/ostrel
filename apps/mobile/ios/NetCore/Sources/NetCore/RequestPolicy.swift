@@ -30,8 +30,11 @@ struct RequestComponents: Equatable {
 }
 
 enum RequestPolicy {
-    /// Headers a source may never set. `proxy-*` is matched by prefix. Same list as core's limits.ts.
-    static let deniedHeaders: Set<String> = ["host", "cookie", "content-length", "connection", "transfer-encoding", "upgrade"]
+    /// Headers the adapter owns, so a request may not set them. `proxy-*` is matched by prefix.
+    /// `cookie` is deliberately not here: core's gateway removes source-supplied cookies and adds the jar's own before the
+    /// request reaches this plugin, so the plugin must forward `cookie` (security review S1-02). core's limits.ts keeps
+    /// `cookie` in its own list because that list guards what a *source* may set.
+    static let deniedHeaders: Set<String> = ["host", "content-length", "connection", "transfer-encoding", "upgrade"]
 
     static let maxMemoryBodyBytes = 10 * 1024 * 1024
     static let maxFileBodyBytes = 50 * 1024 * 1024

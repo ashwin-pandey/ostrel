@@ -170,10 +170,10 @@ final class NetClientTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("leak.bin.part").path))
     }
 
-    func testHostAndCookieHeadersFromTheCallerNeverReachTheTransport() async throws {
+    func testTheCookieSetByCoreIsForwardedWhileHeadersTheAdapterOwnsNeverReachTheTransport() async throws {
         let t = StubTransport(ok)
-        _ = try await client(t).request(request(headers: ["Host": "evil.invalid", "Cookie": "a=b", "Referer": "https://repo.example.invalid/"]))
-        XCTAssertEqual(t.sent.first?.headers, ["referer": "https://repo.example.invalid/"])
+        _ = try await client(t).request(request(headers: ["Host": "evil.invalid", "Cookie": "sid=abc; theme=dark", "Content-Length": "999", "Transfer-Encoding": "chunked", "Proxy-Authorization": "x", "Referer": "https://repo.example.invalid/"]))
+        XCTAssertEqual(t.sent.first?.headers, ["cookie": "sid=abc; theme=dark", "referer": "https://repo.example.invalid/"])
     }
 
     func testOnlyPostCarriesABody() async throws {

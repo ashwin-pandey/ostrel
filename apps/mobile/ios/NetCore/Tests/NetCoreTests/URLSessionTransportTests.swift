@@ -122,13 +122,19 @@ final class URLSessionTransportTests: XCTestCase {
         XCTAssertEqual(res.headers["set-cookie"], ["a=1; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "b=2; Secure; HttpOnly"])
     }
 
-    func testTheServerSeesTheFixtureHostAndNoCookieOrCallerHost() async throws {
-        let res = try await client.request(req("/echo", headers: ["X-Probe": "yes", "Cookie": "a=b", "Host": "evil.invalid"]))
+    func testTheServerSeesTheFixtureHostAndTheCookieCoreSetButNeverACallerHost() async throws {
+        let res = try await client.request(req("/echo", headers: ["X-Probe": "yes", "Cookie": "sid=abc; theme=dark", "Host": "evil.invalid", "Proxy-Authorization": "x"]))
         let seen = String(decoding: res.body, as: UTF8.self).lowercased()
         XCTAssertTrue(seen.contains("host: fixture.example.invalid"), seen)
         XCTAssertTrue(seen.contains("x-probe: yes"))
-        XCTAssertFalse(seen.contains("cookie:"))
+        XCTAssertTrue(seen.contains("cookie: sid=abc; theme=dark"), seen)
         XCTAssertFalse(seen.contains("evil.invalid"))
+        XCTAssertFalse(seen.contains("proxy-authorization"))
+    }
+
+    func testNoCookieIsInventedWhenCoreSendsNone() async throws {
+        let res = try await client.request(req("/echo"))
+        XCTAssertFalse(String(decoding: res.body, as: UTF8.self).lowercased().contains("cookie:"))
     }
 
     func testAPostBodyArrivesIntactBinaryIncluded() async throws {

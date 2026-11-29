@@ -2,12 +2,12 @@ import XCTest
 @testable import NetCore
 
 final class RequestPolicyTests: XCTestCase {
-    func testHostAndCookieHeadersSetByTheCallerAreDropped() {
+    func testHeadersTheAdapterOwnsAreDroppedButTheCookieSetByCoreIsKept() {
         let out = RequestPolicy.sanitize([
             "Host": "evil.invalid", "Cookie": "a=b", "Content-Length": "5", "Connection": "keep-alive", "Transfer-Encoding": "chunked", "Upgrade": "websocket",
             "Proxy-Authorization": "x", "proxy-connection": "x", "Referer": "https://example.invalid/", "X-Probe": "yes",
         ])
-        XCTAssertEqual(out, ["referer": "https://example.invalid/", "x-probe": "yes"])
+        XCTAssertEqual(out, ["cookie": "a=b", "referer": "https://example.invalid/", "x-probe": "yes"])
     }
 
     func testMalformedHeaderNamesAndValuesAreDropped() {
