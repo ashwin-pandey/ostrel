@@ -112,7 +112,9 @@ public final class HostFrameHandler {
     public static func hostDeadlineMs(forJarTimeoutMs jar: Int) -> Int { jar + 5_000 }
 
     public func start() {
-        emit(["v": 1, "t": "hello", "id": "hello", "host": "ostrel-ios", "caps": ["net"]])
+        // `userAgent` is the host-owned constant: the jar's HTTP client sends it by default, and the extension WebView sends
+        // the same string, because a clearance cookie is bound to it. A jar that does not know the field ignores it.
+        emit(["v": 1, "t": "hello", "id": "hello", "host": "ostrel-ios", "caps": ["net"], "userAgent": ExtWebPolicy.hostUserAgent])
     }
 
     @discardableResult
