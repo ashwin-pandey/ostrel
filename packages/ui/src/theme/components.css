@@ -376,7 +376,7 @@ ul.list > li:not(.row):not(.kv) {
   background: rgba(14, 13, 11, 0.35);
   display: flex;
   align-items: flex-end;
-  z-index: 50;
+  z-index: var(--z-sheet);
 }
 .sheet {
   width: 100%;

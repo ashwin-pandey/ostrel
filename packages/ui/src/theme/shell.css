@@ -58,7 +58,6 @@ body {
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain; /* its own bounce stays inside it */
-  -webkit-overflow-scrolling: touch;
   padding-bottom: calc(96px + var(--tabbar-bottom)); /* room for the floating tab bar */
 }
 .screen {
@@ -95,7 +94,7 @@ body {
   justify-content: space-around;
   align-items: center;
   padding: 0 6px;
-  z-index: 40;
+  z-index: var(--z-tabbar);
 }
 .tab {
   display: flex;
