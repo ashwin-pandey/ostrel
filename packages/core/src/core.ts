@@ -14,6 +14,7 @@ import type { Ports } from './ports';
 import { createSettingsService } from './settings/settings-service';
 import { createRepoManager } from './sources/repo-manager';
 import { createSourceInstaller, recoverInstalls, type InstallerOptions } from './sources/installer';
+import { createCallRegistry } from './sources/call-registry';
 import { createInvoker } from './sources/invoker';
 import { createUpdateChecker } from './sources/update-checker';
 
@@ -37,10 +38,11 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   // Services not built yet come from the stub and throw NotImplementedError until their task replaces them.
   const settings = createSettingsService(ports);
   const repos = createRepoManager(ports);
-  const invoker = createInvoker(ports, { ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
+  const calls = createCallRegistry();
+  const invoker = createInvoker(ports, { calls, ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
   const images = createImageLoader(ports, { ...(options.runner ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
   const sources = {
-    ...createSourceInstaller(ports, options),
+    ...createSourceInstaller(ports, { ...options, onDeactivate: (id) => calls.abort(id) }),
     ...createUpdateChecker(ports, repos),
     ...invoker,
   };

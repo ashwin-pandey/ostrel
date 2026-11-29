@@ -7,6 +7,7 @@ import type { GatewayError } from '../net/errors';
 import { createGateway, type Gateway } from '../net/gateway';
 import type { Ports } from '../ports';
 import { NoRunnerError, RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError, SourceResultError, WrongContentTypeError } from './errors';
+import type { CallRegistry } from './call-registry';
 import { createHostApi, type LogLine } from './host-api';
 import { toSourcePkg } from './rows';
 
@@ -15,6 +16,8 @@ export type InvokerOptions = {
   /** Source calls running at once across all sources (default 4). The runner has its own worker limit; the lower one wins. */
   maxConcurrentCalls?: number;
   gateway?: Gateway;
+  /** Where queued and running calls are registered so that revoke, disable and uninstall can cancel them (S1-09). */
+  calls?: CallRegistry;
 };
 
 const DAY_MS = 24 * 3_600_000;
@@ -79,9 +82,25 @@ function createSemaphore(limit: number) {
   let active = 0;
   const waiting: (() => void)[] = [];
   return {
-    async acquire(): Promise<() => void> {
-      if (active >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
-      else active++;
+    /** Waits for a slot. If `signal` aborts while waiting, the wait ends with SourceDisabledError and no slot is taken. */
+    async acquire(signal?: AbortSignal): Promise<() => void> {
+      if (signal?.aborted) throw new SourceDisabledError();
+      if (active >= limit) {
+        await new Promise<void>((resolve, reject) => {
+          const entry = () => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+          };
+          const onAbort = () => {
+            const i = waiting.indexOf(entry);
+            if (i < 0) return; // the slot was handed over already; the caller checks the signal afterwards
+            waiting.splice(i, 1);
+            reject(new SourceDisabledError());
+          };
+          waiting.push(entry);
+          signal?.addEventListener('abort', onAbort, { once: true });
+        });
+      } else active++;
       let released = false;
       return () => {
         if (released) return;
@@ -129,13 +148,31 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
     return row;
   }
 
+  /** Throws when the source may not run: disabled, untrusted, or its repository's key changed. */
+  function ensureUsable(row: Row): void {
+    if (row.enabled !== 1 || row.trusted_at === null) throw new SourceDisabledError();
+    if (row.key_changed === 1) throw new RepoKeyChangedError();
+  }
+
   async function invoke<T>(sourceId: number, method: SourceMethod, args: unknown[]): Promise<T> {
+    const controller = new AbortController();
+    let untrack: (() => void) | undefined;
+    try {
+      return await invokeTracked<T>(sourceId, method, args, controller, (pkgRowId) => {
+        untrack = options.calls?.track(pkgRowId, controller);
+      });
+    } finally {
+      untrack?.();
+    }
+  }
+
+  async function invokeTracked<T>(sourceId: number, method: SourceMethod, args: unknown[], controller: AbortController, track: (pkgRowId: number) => void): Promise<T> {
     const runner = options.runner;
     if (!runner) throw new NoRunnerError();
     const row = await load(sourceId);
     const pkg = toSourcePkg(row);
-    if (!pkg.enabled || pkg.trustedAt === null) throw new SourceDisabledError();
-    if (row.key_changed === 1) throw new RepoKeyChangedError();
+    ensureUsable(row);
+    track(pkg.id); // from here on revoke, disable and uninstall cancel this call, queued or running
     if ((method === 'getPages' && pkg.contentType !== 'manga') || (method === 'getNovelChapter' && pkg.contentType !== 'novel')) throw new WrongContentTypeError(method, pkg.contentType);
 
     let code: string;
@@ -175,11 +212,17 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
     };
     const host = createHostApi({ gateway, db, source, pkg, budget, log });
 
-    const release = await slots.acquire();
+    const release = await slots.acquire(controller.signal);
     let raw: unknown;
     try {
-      raw = await runner.call({ code, sourceKey: source.key, method, args, host });
+      // The state may have changed while this call waited for a slot (or while the files were read).
+      ensureUsable(await load(sourceId));
+      if (controller.signal.aborted) throw new SourceDisabledError();
+      raw = await runner.call({ code, sourceKey: source.key, method, args, host, signal: controller.signal });
     } catch (e) {
+      // Cancelled by revoke, disable or uninstall: not a fault of the source, so nothing is counted against it.
+      if (controller.signal.aborted) throw new SourceDisabledError();
+      if (e instanceof SourceDisabledError || e instanceof RepoKeyChangedError || e instanceof SourceNotFoundError) throw e;
       const message = e instanceof Error ? e.message : String(e);
       // An optional method the source never defined is not a fault of the source: no error is counted for it.
       if (!state.breach && e instanceof SandboxError && !(e instanceof SandboxTimeout) && !(e instanceof SandboxMemory) && /source has no method/.test(message)) {

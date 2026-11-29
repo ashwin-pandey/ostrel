@@ -31,6 +31,11 @@ export const PLAN_TTL_MS = 10 * 60 * 1000;
 export type InstallerOptions = {
   /** Number of library rows that use a package. Phase 3 wires the real query; until then nothing is in use. */
   libraryRowCount?: (pkgRowId: number) => Promise<number>;
+  /**
+   * Called after a package was revoked, disabled or uninstalled (no id: every package), so that its queued and running
+   * calls can be cancelled. `createCore` wires it to the invoker's call registry.
+   */
+  onDeactivate?: (pkgRowId?: number) => void;
 };
 
 type Extracted = { manifest: Uint8Array; code: Uint8Array; icon?: Uint8Array };
@@ -385,6 +390,7 @@ export function createSourceInstaller(
         if (!row) throw new PkgNotFoundError(pkgRowId);
         if (enabled && row.trusted_at === null) throw new NotTrustedError();
         await db.exec('UPDATE source_pkg SET enabled = ? WHERE id = ?', [enabled ? 1 : 0, pkgRowId]);
+        if (!enabled) options.onDeactivate?.(pkgRowId);
       }),
 
     setPinned: async (sourceId: number, pinned: boolean) => {
@@ -395,9 +401,14 @@ export function createSourceInstaller(
       locked(async () => {
         if (!(await pkgById(pkgRowId))) throw new PkgNotFoundError(pkgRowId);
         await db.exec('UPDATE source_pkg SET enabled = 0, trusted_at = NULL WHERE id = ?', [pkgRowId]);
+        options.onDeactivate?.(pkgRowId);
       }),
 
-    revokeAll: () => locked(async () => db.exec('UPDATE source_pkg SET enabled = 0, trusted_at = NULL')),
+    revokeAll: () =>
+      locked(async () => {
+        await db.exec('UPDATE source_pkg SET enabled = 0, trusted_at = NULL');
+        options.onDeactivate?.();
+      }),
 
     uninstall: (pkgRowId: number, opts?: { keepLibrary?: boolean }) =>
       locked(async () => {
@@ -414,6 +425,7 @@ export function createSourceInstaller(
             await tx.exec('DELETE FROM source_pkg WHERE id = ?', [pkgRowId]);
           });
         }
+        options.onDeactivate?.(pkgRowId);
         // The highest-installed-version memory is deliberately kept.
         await files.removeRecursive(`sources/${row.signing_key}/${row.pkg_id}`);
       }),
