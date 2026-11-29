@@ -40,13 +40,22 @@ class BridgeNetTest {
     /** The extension: it fetches one address with an OkHttp client built the way the server builds its own. */
     private class Fetching : ExtensionHost {
         @Volatile
-        var action: (OkHttpClient) -> String = { c -> c.newCall(Request.Builder().url("https://a.example.invalid/p").build()).execute().use { it.body.string() } }
+        var action: (
+            OkHttpClient,
+        ) -> String = { c -> c.newCall(Request.Builder().url("https://a.example.invalid/p").build()).execute().use { it.body.string() } }
 
-        override fun load(pkg: String, apk: ByteArray): JsonNode = JsonResponses.mapper.readTree("""{"name":"X","versionName":"1","versionCode":1,"sources":[]}""")
+        override fun load(
+            pkg: String,
+            apk: ByteArray,
+        ): JsonNode = JsonResponses.mapper.readTree("""{"name":"X","versionName":"1","versionCode":1,"sources":[]}""")
 
         override fun unload(pkg: String) {}
 
-        override fun call(pkg: String, sourceKey: String?, call: RpcMapping.Call): JsonNode {
+        override fun call(
+            pkg: String,
+            sourceKey: String?,
+            call: RpcMapping.Call,
+        ): JsonNode {
             val client = LoopbackNet.install(OkHttpClient.Builder()).build()
             return JsonResponses.mapper.nodeFactory.textNode(action(client))
         }
@@ -59,30 +68,46 @@ class BridgeNetTest {
         EmbeddedBridge.servicesFactory = { dir -> BridgeServices(host, dir.resolve("jvm-io").toFile(), maxCalls = 2, maxAbandoned = 1) }
         val port = EmbeddedBridge.start(0, appDir.toString(), token)
         ws =
-            HttpClient.newHttpClient().newWebSocketBuilder().header("Authorization", "Bearer $token").buildAsync(
-                URI("ws://127.0.0.1:$port/host"),
-                object : WebSocket.Listener {
-                    private val buf = StringBuilder()
+            HttpClient
+                .newHttpClient()
+                .newWebSocketBuilder()
+                .header("Authorization", "Bearer $token")
+                .buildAsync(
+                    URI("ws://127.0.0.1:$port/host"),
+                    object : WebSocket.Listener {
+                        private val buf = StringBuilder()
 
-                    override fun onText(w: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? {
-                        buf.append(data)
-                        if (last) {
-                            frames.add(buf.toString())
-                            buf.setLength(0)
+                        override fun onText(
+                            w: WebSocket,
+                            data: CharSequence,
+                            last: Boolean,
+                        ): CompletionStage<*>? {
+                            buf.append(data)
+                            if (last) {
+                                frames.add(buf.toString())
+                                buf.setLength(0)
+                            }
+                            w.request(1)
+                            return null
                         }
-                        w.request(1)
-                        return null
-                    }
 
-                    override fun onClose(w: WebSocket, code: Int, reason: String): CompletionStage<*>? = CompletableFuture.completedFuture(null)
-                },
-            ).get(5, TimeUnit.SECONDS)
+                        override fun onClose(
+                            w: WebSocket,
+                            code: Int,
+                            reason: String,
+                        ): CompletionStage<*>? = CompletableFuture.completedFuture(null)
+                    },
+                ).get(5, TimeUnit.SECONDS)
         ws.request(1)
         send("""{"v":1,"t":"hello","id":"h","host":"test","caps":["net"]}""")
         assertEquals("ready", next()["t"].asText())
         val apk = "apk".toByteArray()
         Files.write(ioDir.resolve("a.apk"), apk)
-        send("""{"v":1,"t":"apk.load","id":"l","pkg":"com.example.ext","file":"a.apk","sha256":"${MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }}"}""")
+        send(
+            """{"v":1,"t":"apk.load","id":"l","pkg":"com.example.ext","file":"a.apk","sha256":"${MessageDigest.getInstance(
+                "SHA-256",
+            ).digest(apk).joinToString("") { "%02x".format(it) }}"}""",
+        )
         assertTrue(next()["ok"].asBoolean())
     }
 
@@ -95,10 +120,15 @@ class BridgeNetTest {
 
     private fun send(json: String) = ws.sendText(json, true).get(5, TimeUnit.SECONDS)
 
-    private fun next(seconds: Long = 10): JsonNode = JsonResponses.mapper.readTree(assertNotNull(frames.poll(seconds, TimeUnit.SECONDS), "no frame within $seconds s"))
+    private fun next(seconds: Long = 10): JsonNode =
+        JsonResponses.mapper.readTree(assertNotNull(frames.poll(seconds, TimeUnit.SECONDS), "no frame within $seconds s"))
 
-    private fun callUrl(id: String, timeoutMs: Long = 5000) =
-        send("""{"v":1,"t":"rpc.call","id":"$id","pkg":"com.example.ext","method":"getMangaUrl","args":[{"key":"/m","title":"T"}],"timeoutMs":$timeoutMs}""")
+    private fun callUrl(
+        id: String,
+        timeoutMs: Long = 5000,
+    ) = send(
+        """{"v":1,"t":"rpc.call","id":"$id","pkg":"com.example.ext","method":"getMangaUrl","args":[{"key":"/m","title":"T"}],"timeoutMs":$timeoutMs}""",
+    )
 
     private fun b64(s: String) = Base64.getEncoder().encodeToString(s.toByteArray())
 
@@ -113,7 +143,11 @@ class BridgeNetTest {
         assertEquals("manual", req["redirect"].asText())
         assertTrue(req["timeoutMs"].asLong() in 1..5000)
         assertTrue(req["headers"].isArray && req["headers"].all { it.isArray && it.size() == 2 })
-        send("""{"v":1,"t":"net.response","id":"${req["id"].asText()}","status":200,"headers":[["Content-Type","text/plain"]],"finalUrl":"https://a.example.invalid/p","body":{"b64":"${b64("page text")}"}}""")
+        send(
+            """{"v":1,"t":"net.response","id":"${req["id"].asText()}","status":200,"headers":[["Content-Type","text/plain"]],"finalUrl":"https://a.example.invalid/p","body":{"b64":"${b64(
+                "page text",
+            )}"}}""",
+        )
         val r = next()
         assertEquals("rpc.result", r["t"].asText())
         assertEquals("c1", r["id"].asText())
@@ -125,7 +159,9 @@ class BridgeNetTest {
         callUrl("c1")
         val req = next()
         File(ioDir.toFile(), "r1.bin").writeText("big page")
-        send("""{"v":1,"t":"net.response","id":"${req["id"].asText()}","status":200,"headers":[],"finalUrl":"https://a.example.invalid/p","body":{"file":"r1.bin","bytes":8}}""")
+        send(
+            """{"v":1,"t":"net.response","id":"${req["id"].asText()}","status":200,"headers":[],"finalUrl":"https://a.example.invalid/p","body":{"file":"r1.bin","bytes":8}}""",
+        )
         assertEquals("big page", next()["value"].asText())
         Thread.sleep(100)
         assertFalse(File(ioDir.toFile(), "r1.bin").exists())
@@ -134,7 +170,18 @@ class BridgeNetTest {
     @Test
     fun `a large request body goes by file, and the file is gone after the call`() {
         host.action = { c ->
-            c.newCall(Request.Builder().url("https://a.example.invalid/p").post(ByteArray(100 * 1024) { 1 }.toRequestBody()).build()).execute().use { it.body.string() }
+            c
+                .newCall(
+                    Request
+                        .Builder()
+                        .url("https://a.example.invalid/p")
+                        .post(
+                            ByteArray(100 * 1024) {
+                                1
+                            }.toRequestBody(),
+                        ).build(),
+                ).execute()
+                .use { it.body.string() }
         }
         callUrl("c1")
         val req = next()

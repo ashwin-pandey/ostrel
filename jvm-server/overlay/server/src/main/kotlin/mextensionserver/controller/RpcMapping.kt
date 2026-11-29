@@ -92,7 +92,12 @@ object RpcMapping {
     private fun mangaData(args: JsonNode): MangaData {
         val m = args.path(0)
         val url = key(m)
-        val genres = m.path("genres").takeIf { it.isArray }?.mapNotNull { it.takeIf(JsonNode::isTextual)?.asText() }?.joinToString(", ")
+        val genres =
+            m
+                .path("genres")
+                .takeIf { it.isArray }
+                ?.mapNotNull { it.takeIf(JsonNode::isTextual)?.asText() }
+                ?.joinToString(", ")
         return MangaData(
             url = url,
             title = optText(m, "title"),
@@ -147,7 +152,13 @@ object RpcMapping {
         text(m, "artist")?.let { out.put("artist", cut(it, 200)) }
         text(m, "description")?.let { out.put("description", cut(it, 10_000)) }
         out.put("status", statusNames.getOrElse(m.path("status").asInt(0)) { "unknown" })
-        val genres = text(m, "genre")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.map { cut(it, 100) }?.take(100)
+        val genres =
+            text(m, "genre")
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.map { cut(it, 100) }
+                ?.take(100)
         if (!genres.isNullOrEmpty()) out.set<ArrayNode>("genres", f.arrayNode().also { a -> genres.forEach { a.add(it) } })
         return out
     }
@@ -197,7 +208,12 @@ object RpcMapping {
     private fun text(
         node: JsonNode,
         name: String,
-    ): String? = node.path(name).takeIf { it.isTextual }?.asText()?.takeIf { it.isNotEmpty() }
+    ): String? =
+        node
+            .path(name)
+            .takeIf { it.isTextual }
+            ?.asText()
+            ?.takeIf { it.isNotEmpty() }
 
     private fun cut(
         s: String,

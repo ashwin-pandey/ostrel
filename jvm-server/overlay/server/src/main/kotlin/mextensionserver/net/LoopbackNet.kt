@@ -58,6 +58,7 @@ object LoopbackNet {
             .dns { host -> listOf(java.net.InetAddress.getByAddress(host, ContextTokens.issue(CallContext.resolve()))) }
             .proxy(java.net.Proxy.NO_PROXY)
             .cookieJar(okhttp3.CookieJar.NO_COOKIES) // cookies belong to the host's jar
+            .cache(null) // a cache needs the TLS certificates of an https reply, which an in-memory connection has none of
             .retryOnConnectionFailure(false)
             .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS))
@@ -144,7 +145,12 @@ internal object ContextTokens {
 /** A thread pool whose tasks run in the call context of whoever submitted them (OkHttp's dispatcher threads). */
 object ContextExecutor {
     fun newPool(): ExecutorService =
-        object : ThreadPoolExecutor(0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue(), { r -> Thread(r, "OkHttp Dispatcher").apply { isDaemon = true } }) {
+        object : ThreadPoolExecutor(0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue(), { r ->
+            Thread(r, "OkHttp Dispatcher").apply {
+                isDaemon =
+                    true
+            }
+        }) {
             override fun execute(command: Runnable) {
                 val ctx = CallContext.current()
                 super.execute(if (ctx == null) command else Runnable { CallContext.with(ctx) { command.run() } })

@@ -70,7 +70,14 @@ class LoopbackClientTest {
         c: OkHttpClient,
         url: String = "https://a.example.invalid/x",
         vararg headers: Pair<String, String>,
-    ) = c.newCall(Request.Builder().url(url).apply { headers.forEach { (k, v) -> addHeader(k, v) } }.build()).execute()
+    ) = c
+        .newCall(
+            Request
+                .Builder()
+                .url(url)
+                .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                .build(),
+        ).execute()
 
     @Test
     fun `sends the request to the host and turns the reply into a response`() {
@@ -90,7 +97,16 @@ class LoopbackClientTest {
     @Test
     fun `a small body travels with the request and sets its content type`() {
         val c = client()
-        c.newCall(Request.Builder().url("https://a.example.invalid/p").post("a=1".toRequestBody("application/x-www-form-urlencoded".toMediaType())).build()).execute().close()
+        c
+            .newCall(
+                Request
+                    .Builder()
+                    .url(
+                        "https://a.example.invalid/p",
+                    ).post("a=1".toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+                    .build(),
+            ).execute()
+            .close()
         val sent = fake.seen.single()
         assertEquals("POST", sent.method)
         assertEquals("a=1", String(sent.body!!))
@@ -107,7 +123,15 @@ class LoopbackClientTest {
             onDisk = it.bodyFile?.readBytes()
             NetReply(200, emptyList(), it.url, ByteArray(0), null)
         }
-        c.newCall(Request.Builder().url("https://a.example.invalid/p").post(big.toRequestBody()).build()).execute().close()
+        c
+            .newCall(
+                Request
+                    .Builder()
+                    .url("https://a.example.invalid/p")
+                    .post(big.toRequestBody())
+                    .build(),
+            ).execute()
+            .close()
         assertTrue(big.contentEquals(onDisk), "the host saw the body in a file")
         assertEquals(emptyList(), ioDir.toFile().listFiles()!!.toList(), "the body file is gone")
         assertNull(fake.seen.single().body)
@@ -127,7 +151,20 @@ class LoopbackClientTest {
     @Test
     fun `redirects are followed hop by hop, each one a new request to the host`() {
         fake.reply = {
-            if (it.url.endsWith("/a")) NetReply(302, listOf("Location" to "/b"), it.url, ByteArray(0), null) else NetReply(200, emptyList(), it.url, "done".toByteArray(), null)
+            if (it.url.endsWith(
+                    "/a",
+                )
+            ) {
+                NetReply(
+                    302,
+                    listOf("Location" to "/b"),
+                    it.url,
+                    ByteArray(0),
+                    null,
+                )
+            } else {
+                NetReply(200, emptyList(), it.url, "done".toByteArray(), null)
+            }
         }
         get(client(), "https://a.example.invalid/a").use { assertEquals("done", it.body.string()) }
         assertEquals(listOf("https://a.example.invalid/a", "https://a.example.invalid/b"), fake.seen.map { it.url })
@@ -143,11 +180,27 @@ class LoopbackClientTest {
             }
         }
         val c = client()
-        c.newCall(Request.Builder().url("https://a.example.invalid/302").post("x=1".toRequestBody()).build()).execute().close()
+        c
+            .newCall(
+                Request
+                    .Builder()
+                    .url("https://a.example.invalid/302")
+                    .post("x=1".toRequestBody())
+                    .build(),
+            ).execute()
+            .close()
         assertEquals("GET", fake.seen.last().method)
         assertNull(fake.seen.last().body)
         fake.seen.clear()
-        c.newCall(Request.Builder().url("https://a.example.invalid/307").post("x=1".toRequestBody()).build()).execute().close()
+        c
+            .newCall(
+                Request
+                    .Builder()
+                    .url("https://a.example.invalid/307")
+                    .post("x=1".toRequestBody())
+                    .build(),
+            ).execute()
+            .close()
         assertEquals("POST", fake.seen.last().method)
         assertEquals("x=1", String(fake.seen.last().body!!))
     }
@@ -155,7 +208,20 @@ class LoopbackClientTest {
     @Test
     fun `a redirect to another host drops the Authorization header`() {
         fake.reply = {
-            if (it.url.startsWith("https://a.")) NetReply(302, listOf("Location" to "https://b.example.invalid/y"), it.url, ByteArray(0), null) else NetReply(200, emptyList(), it.url, ByteArray(0), null)
+            if (it.url.startsWith(
+                    "https://a.",
+                )
+            ) {
+                NetReply(
+                    302,
+                    listOf("Location" to "https://b.example.invalid/y"),
+                    it.url,
+                    ByteArray(0),
+                    null,
+                )
+            } else {
+                NetReply(200, emptyList(), it.url, ByteArray(0), null)
+            }
         }
         get(client(), "https://a.example.invalid/x", "Authorization" to "Bearer secret", "X-Keep" to "1").close()
         val hop = fake.seen.last()
@@ -168,7 +234,16 @@ class LoopbackClientTest {
     @Test
     fun `a client that does not follow redirects gets the 302 as it is, and so does a 302 with no Location`() {
         fake.reply = { NetReply(302, listOf("Location" to "/b"), it.url, ByteArray(0), null) }
-        client().newBuilder().followRedirects(false).build().newCall(Request.Builder().url("https://a.example.invalid/a").build()).execute().use { assertEquals(302, it.code) }
+        client()
+            .newBuilder()
+            .followRedirects(
+                false,
+            ).build()
+            .newCall(Request.Builder().url("https://a.example.invalid/a").build())
+            .execute()
+            .use {
+                assertEquals(302, it.code)
+            }
         assertEquals(1, fake.seen.size)
         fake.seen.clear()
         fake.reply = { NetReply(302, emptyList(), it.url, ByteArray(0), null) }
@@ -182,11 +257,27 @@ class LoopbackClientTest {
             client()
                 .newBuilder()
                 .addInterceptor { chain ->
-                    val r = chain.proceed(chain.request().newBuilder().header("X-Added", "yes").build())
+                    val r =
+                        chain.proceed(
+                            chain
+                                .request()
+                                .newBuilder()
+                                .header("X-Added", "yes")
+                                .build(),
+                        )
                     r.newBuilder().header("X-Seen", "yes").build()
                 }.build()
-        derived.newCall(Request.Builder().url("https://a.example.invalid/x").build()).execute().use { assertEquals("yes", it.header("X-Seen")) }
-        assertTrue(fake.seen.single().headers.any { it.first == "X-Added" && it.second == "yes" })
+        derived
+            .newCall(
+                Request.Builder().url("https://a.example.invalid/x").build(),
+            ).execute()
+            .use { assertEquals("yes", it.header("X-Seen")) }
+        assertTrue(
+            fake.seen
+                .single()
+                .headers
+                .any { it.first == "X-Added" && it.second == "yes" },
+        )
     }
 
     @Test
@@ -212,7 +303,11 @@ class LoopbackClientTest {
         val c = client()
         LoopbackNet.transport =
             object : NetTransport {
-                override fun send(req: NetRequest, timeoutMs: Long, cancelled: () -> Boolean): NetReply {
+                override fun send(
+                    req: NetRequest,
+                    timeoutMs: Long,
+                    cancelled: () -> Boolean,
+                ): NetReply {
                     started.countDown()
                     while (!cancelled()) Thread.sleep(10)
                     stopped.countDown()
@@ -220,8 +315,17 @@ class LoopbackClientTest {
                 }
             }
         val call = c.newCall(Request.Builder().url("https://a.example.invalid/x").build())
-        val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
-        val t = Thread { try { call.execute().close() } catch (e: Throwable) { failure.set(e) } }
+        val failure =
+            java.util.concurrent.atomic
+                .AtomicReference<Throwable>()
+        val t =
+            Thread {
+                try {
+                    call.execute().close()
+                } catch (e: Throwable) {
+                    failure.set(e)
+                }
+            }
         t.start()
         assertTrue(started.await(5, TimeUnit.SECONDS))
         call.cancel()
@@ -235,7 +339,11 @@ class LoopbackClientTest {
         val c = client().newBuilder().readTimeout(300, TimeUnit.MILLISECONDS).build()
         LoopbackNet.transport =
             object : NetTransport {
-                override fun send(req: NetRequest, timeoutMs: Long, cancelled: () -> Boolean): NetReply {
+                override fun send(
+                    req: NetRequest,
+                    timeoutMs: Long,
+                    cancelled: () -> Boolean,
+                ): NetReply {
                     Thread.sleep(2000)
                     return NetReply(200, emptyList(), req.url, ByteArray(0), null)
                 }
@@ -246,13 +354,26 @@ class LoopbackClientTest {
     @Test
     fun `headers keep their order and a repeated header stays repeated`() {
         get(client(), "https://a.example.invalid/x", "X-One" to "1", "X-Two" to "2", "X-One" to "3").close()
-        val xs = fake.seen.single().headers.filter { it.first.startsWith("X-") }
+        val xs =
+            fake.seen
+                .single()
+                .headers
+                .filter { it.first.startsWith("X-") }
         assertEquals(listOf("X-One" to "1", "X-Two" to "2", "X-One" to "3"), xs)
     }
 
     @Test
     fun `the reply status and a repeated reply header come through`() {
-        fake.reply = { NetReply(404, listOf("Set-Cookie" to "a=1", "Set-Cookie" to "b=2", "Content-Type" to "text/html"), it.url, "nope".toByteArray(), null) }
+        fake.reply =
+            {
+                NetReply(
+                    404,
+                    listOf("Set-Cookie" to "a=1", "Set-Cookie" to "b=2", "Content-Type" to "text/html"),
+                    it.url,
+                    "nope".toByteArray(),
+                    null,
+                )
+            }
         get(client()).use { r ->
             assertEquals(404, r.code)
             assertEquals(listOf("a=1", "b=2"), r.headers("Set-Cookie"))
@@ -263,11 +384,19 @@ class LoopbackClientTest {
     @Test
     fun `a HEAD request gets its headers and no body`() {
         fake.reply = { NetReply(200, listOf("Content-Length" to "99", "X-A" to "1"), it.url, ByteArray(0), null) }
-        client().newCall(Request.Builder().url("https://a.example.invalid/x").head().build()).execute().use { r ->
-            assertEquals(200, r.code)
-            assertEquals("1", r.header("X-A"))
-            assertEquals("", r.body.string())
-        }
+        client()
+            .newCall(
+                Request
+                    .Builder()
+                    .url("https://a.example.invalid/x")
+                    .head()
+                    .build(),
+            ).execute()
+            .use { r ->
+                assertEquals(200, r.code)
+                assertEquals("1", r.header("X-A"))
+                assertEquals("", r.body.string())
+            }
     }
 
     @Test
@@ -326,9 +455,15 @@ class LoopbackClientTest {
         CallContext.with(CallContext.Ctx("c-async", System.nanoTime() + 5_000_000_000L)) {
             c.newCall(Request.Builder().url("https://a.example.invalid/x").build()).enqueue(
                 object : okhttp3.Callback {
-                    override fun onFailure(call: okhttp3.Call, e: IOException) = done.countDown()
+                    override fun onFailure(
+                        call: okhttp3.Call,
+                        e: IOException,
+                    ) = done.countDown()
 
-                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    override fun onResponse(
+                        call: okhttp3.Call,
+                        response: okhttp3.Response,
+                    ) {
                         response.close()
                         done.countDown()
                     }

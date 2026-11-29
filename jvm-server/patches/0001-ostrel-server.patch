@@ -75,7 +75,7 @@ index 8364aa0..870cbec 100644
      }
  
 diff --git a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
-index 4ffd257..7645355 100644
+index 4ffd257..d8c8a1c 100644
 --- a/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
 +++ b/server/src/main/kotlin/mextensionserver/EmbeddedBridge.kt
 @@ -1,6 +1,10 @@
@@ -89,7 +89,7 @@ index 4ffd257..7645355 100644
  
  /**
   * JNI-friendly entry point for applications which embed the bridge in their
-@@ -10,26 +14,46 @@ import mextensionserver.controller.MExtensionServerController
+@@ -10,26 +14,49 @@ import mextensionserver.controller.MExtensionServerController
  object EmbeddedBridge {
      private val lock = Any()
      private var controller: MExtensionServerController? = null
@@ -134,12 +134,15 @@ index 4ffd257..7645355 100644
 +    }
 +
 +    /** Only a hash is kept, so a restart can be recognised without holding the token itself. */
-+    private fun hash(token: String): ByteArray = java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
++    private fun hash(token: String): ByteArray =
++        java.security.MessageDigest
++            .getInstance("SHA-256")
++            .digest(token.toByteArray(Charsets.UTF_8))
 +
      @JvmStatic
      fun pause() {
          synchronized(lock) {
-@@ -38,6 +62,7 @@ object EmbeddedBridge {
+@@ -38,6 +65,7 @@ object EmbeddedBridge {
              // hook still performs full cleanup when the process exits.
              controller?.pause()
              controller = null
@@ -147,7 +150,7 @@ index 4ffd257..7645355 100644
          }
      }
  
-@@ -46,6 +71,7 @@ object EmbeddedBridge {
+@@ -46,6 +74,7 @@ object EmbeddedBridge {
          synchronized(lock) {
              controller?.stop()
              controller = null

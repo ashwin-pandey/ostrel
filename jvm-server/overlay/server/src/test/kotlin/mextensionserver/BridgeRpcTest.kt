@@ -37,19 +37,37 @@ class BridgeRpcTest {
         val loaded = ConcurrentHashMap<String, ByteArray>()
 
         @Volatile
-        var handler: (String?, RpcMapping.Call) -> JsonNode = { _, _ -> JsonResponses.mapper.readTree("""{"mangas":[],"hasNextPage":false}""") }
+        var handler: (
+            String?,
+            RpcMapping.Call,
+        ) -> JsonNode = { _, _ -> JsonResponses.mapper.readTree("""{"mangas":[],"hasNextPage":false}""") }
 
         override fun load(
             pkg: String,
             apk: ByteArray,
         ): JsonNode {
             loaded[pkg] = apk
-            return JsonResponses.mapper.readTree("""{"name":"X","versionName":"1.0","versionCode":1,"sources":[{"key":"1","name":"S","lang":"en","homeUrl":"https://s.example.invalid"}]}""")
+            return JsonResponses.mapper.readTree(
+                """{"name":"X","versionName":"1.0","versionCode":1,"sources":[{"key":"1","name":"S","lang":"en","homeUrl":"https://s.example.invalid"}]}""",
+            )
         }
 
         override fun unload(pkg: String) {
             loaded.remove(pkg)
         }
+
+        @Volatile
+        var inspector: (
+            java.io.File,
+        ) -> JsonNode = {
+            JsonResponses.mapper.readTree(
+                """{"pkg":"com.example.ext","versionCode":7,"libVersion":15,"signerSha256":"${"ab".repeat(
+                    32,
+                )}","androidPermissions":["android.permission.INTERNET"],"sources":[]}""",
+            )
+        }
+
+        override fun inspect(file: java.io.File): JsonNode = inspector(file)
 
         override fun call(
             pkg: String,
@@ -107,7 +125,8 @@ class BridgeRpcTest {
 
         fun send(json: String) = ws.sendText(json, true).get(5, TimeUnit.SECONDS)
 
-        fun next(seconds: Long = 10): JsonNode = JsonResponses.mapper.readTree(assertNotNull(frames.poll(seconds, TimeUnit.SECONDS), "no frame within $seconds s"))
+        fun next(seconds: Long = 10): JsonNode =
+            JsonResponses.mapper.readTree(assertNotNull(frames.poll(seconds, TimeUnit.SECONDS), "no frame within $seconds s"))
     }
 
     @BeforeTest
@@ -183,6 +202,35 @@ class BridgeRpcTest {
         assertEquals("not_loaded", error(client.next()))
     }
 
+    // ---- apk.inspect: reads an APK without running any of its code
+
+    @Test
+    fun `apk inspect answers with what the host needs to decide trust`() {
+        Files.write(ioDir.resolve("a.apk"), "x".toByteArray())
+        client.send("""{"v":1,"t":"apk.inspect","id":"i1","file":"a.apk"}""")
+        val r = client.next()
+        assertEquals("rpc.result", r["t"].asText())
+        assertEquals("i1", r["id"].asText())
+        assertTrue(r["ok"].asBoolean(), r.toString())
+        assertEquals("com.example.ext", r["value"]["pkg"].asText())
+        assertEquals(64, r["value"]["signerSha256"].asText().length)
+        assertTrue(fake.loaded.isEmpty(), "inspecting never loads the extension")
+    }
+
+    @Test
+    fun `apk inspect refuses a bad file name, a missing file and an APK the inspector rejects`() {
+        client.send("""{"v":1,"t":"apk.inspect","id":"i1","file":"../a.apk"}""")
+        assertEquals("bad_request", error(client.next()))
+        client.send("""{"v":1,"t":"apk.inspect","id":"i2","file":"missing.apk"}""")
+        assertEquals("bad_request", error(client.next()))
+        Files.write(ioDir.resolve("u.apk"), "x".toByteArray())
+        fake.inspector = { throw mextensionserver.controller.ApkInspector.Rejected("unsigned: no signature") }
+        client.send("""{"v":1,"t":"apk.inspect","id":"i3","file":"u.apk"}""")
+        val r = client.next()
+        assertEquals("bad_request", error(r))
+        assertTrue(r["error"]["message"].asText().contains("unsigned"))
+    }
+
     // ---- rpc.call
 
     @Test
@@ -210,7 +258,9 @@ class BridgeRpcTest {
             seen = key
             JsonResponses.mapper.readTree("""{"mangas":[],"hasNextPage":false}""")
         }
-        client.send("""{"v":1,"t":"rpc.call","id":"c1","pkg":"com.example.ext","sourceKey":"42","method":"getPopular","args":[1],"timeoutMs":5000}""")
+        client.send(
+            """{"v":1,"t":"rpc.call","id":"c1","pkg":"com.example.ext","sourceKey":"42","method":"getPopular","args":[1],"timeoutMs":5000}""",
+        )
         assertTrue(client.next()["ok"].asBoolean())
         assertEquals("42", seen)
     }
@@ -319,7 +369,13 @@ class BridgeRpcTest {
     @Test
     fun `a null assertion inside the extension is an unexpected page and other failures keep their message cut to 512`() {
         load()
-        fake.handler = { _, _ -> throw NullPointerException("x").also { it.stackTrace = arrayOf(StackTraceElement("keiyoushi.source.Generated", "b", null, -1)) } }
+        fake.handler =
+            { _, _ ->
+                throw NullPointerException("x").also {
+                    it.stackTrace =
+                        arrayOf(StackTraceElement("keiyoushi.source.Generated", "b", null, -1))
+                }
+            }
         call("c1", "getPopular", "[1]")
         val r = client.next()
         assertEquals("unexpected_page", error(r))

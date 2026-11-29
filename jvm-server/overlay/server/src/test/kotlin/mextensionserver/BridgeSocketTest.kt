@@ -58,7 +58,12 @@ class BridgeSocketTest {
                 }
             s.getOutputStream().write(req.toByteArray())
             s.getOutputStream().flush()
-            return s.getInputStream().bufferedReader().readLine().split(" ")[1].toInt()
+            return s
+                .getInputStream()
+                .bufferedReader()
+                .readLine()
+                .split(" ")[1]
+                .toInt()
         }
     }
 
@@ -166,7 +171,13 @@ class BridgeSocketTest {
         assertTrue(pong.contains("\"t\":\"pong\"") && pong.contains("\"id\":\"p1\""), pong)
         c.send("""{"v":1,"t":"status.get","id":"s1"}""")
         val status = c.next()
-        assertTrue(status.contains("\"t\":\"status\"") && status.contains("heapUsedMB") && status.contains("heapMaxMB") && status.contains("activeCalls"), status)
+        assertTrue(
+            status.contains("\"t\":\"status\"") &&
+                status.contains("heapUsedMB") &&
+                status.contains("heapMaxMB") &&
+                status.contains("activeCalls"),
+            status,
+        )
     }
 
     @Test

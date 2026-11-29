@@ -27,9 +27,15 @@ internal object PassthroughTls {
 
     val trustManager =
         object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkClientTrusted(
+                chain: Array<out X509Certificate>?,
+                authType: String?,
+            ) {}
 
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(
+                chain: Array<out X509Certificate>?,
+                authType: String?,
+            ) {}
 
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
@@ -40,20 +46,41 @@ internal object PassthroughTls {
 
             override fun getSupportedCipherSuites(): Array<String> = suites.clone()
 
-            override fun createSocket(s: Socket, host: String?, port: Int, autoClose: Boolean): Socket {
+            override fun createSocket(
+                s: Socket,
+                host: String?,
+                port: Int,
+                autoClose: Boolean,
+            ): Socket {
                 require(s is MemorySocket) { "only in-memory sockets can be secured here" }
                 return PassthroughSocket(s, host ?: "")
             }
 
             private fun refuse(): Nothing = throw UnknownHostException("direct connections are not allowed")
 
-            override fun createSocket(host: String?, port: Int): Socket = refuse()
+            override fun createSocket(
+                host: String?,
+                port: Int,
+            ): Socket = refuse()
 
-            override fun createSocket(host: String?, port: Int, local: InetAddress?, localPort: Int): Socket = refuse()
+            override fun createSocket(
+                host: String?,
+                port: Int,
+                local: InetAddress?,
+                localPort: Int,
+            ): Socket = refuse()
 
-            override fun createSocket(host: InetAddress?, port: Int): Socket = refuse()
+            override fun createSocket(
+                host: InetAddress?,
+                port: Int,
+            ): Socket = refuse()
 
-            override fun createSocket(address: InetAddress?, port: Int, local: InetAddress?, localPort: Int): Socket = refuse()
+            override fun createSocket(
+                address: InetAddress?,
+                port: Int,
+                local: InetAddress?,
+                localPort: Int,
+            ): Socket = refuse()
         }
 
     private class FakeSession(
@@ -73,7 +100,10 @@ internal object PassthroughTls {
 
         override fun isValid() = true
 
-        override fun putValue(name: String, value: Any) {
+        override fun putValue(
+            name: String,
+            value: Any,
+        ) {
             values[name] = value
         }
 

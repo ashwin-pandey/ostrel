@@ -71,7 +71,13 @@ internal class BytePipe {
         var c = current
         if (c == null || pos >= c.size) {
             val next =
-                if (timeoutMs > 0) chunks.poll(timeoutMs.toLong(), TimeUnit.MILLISECONDS) ?: throw SocketTimeoutException("Read timed out") else chunks.take()
+                if (timeoutMs >
+                    0
+                ) {
+                    chunks.poll(timeoutMs.toLong(), TimeUnit.MILLISECONDS) ?: throw SocketTimeoutException("Read timed out")
+                } else {
+                    chunks.take()
+                }
             if (next === EOF) {
                 chunks.offer(EOF)
                 failure?.let { throw it }
@@ -210,18 +216,35 @@ internal object MemorySocketFactory : SocketFactory() {
 
     private fun refuse(): Nothing = throw UnknownHostException("direct connections are not allowed")
 
-    override fun createSocket(host: String?, port: Int): Socket = refuse()
+    override fun createSocket(
+        host: String?,
+        port: Int,
+    ): Socket = refuse()
 
-    override fun createSocket(host: String?, port: Int, local: InetAddress?, localPort: Int): Socket = refuse()
+    override fun createSocket(
+        host: String?,
+        port: Int,
+        local: InetAddress?,
+        localPort: Int,
+    ): Socket = refuse()
 
-    override fun createSocket(host: InetAddress?, port: Int): Socket = refuse()
+    override fun createSocket(
+        host: InetAddress?,
+        port: Int,
+    ): Socket = refuse()
 
-    override fun createSocket(address: InetAddress?, port: Int, local: InetAddress?, localPort: Int): Socket = refuse()
+    override fun createSocket(
+        address: InetAddress?,
+        port: Int,
+        local: InetAddress?,
+        localPort: Int,
+    ): Socket = refuse()
 }
 
 /** Reads one HTTP/1.1 exchange from a [MemorySocket], gives it to the host as a `net.request`, and writes the answer back. */
 internal object HttpExchange {
-    private val hopByHop = setOf("host", "connection", "content-length", "transfer-encoding", "keep-alive", "proxy-connection", "te", "upgrade", "expect")
+    private val hopByHop =
+        setOf("host", "connection", "content-length", "transfer-encoding", "keep-alive", "proxy-connection", "te", "upgrade", "expect")
     private const val MAX_INLINE_BODY = 64 * 1024
     private const val DEFAULT_TIMEOUT_MS = 30_000L
     private const val MAX_TIMEOUT_MS = 120_000L
@@ -249,7 +272,15 @@ internal object HttpExchange {
                 }
             }
             val scheme = if (sock.tls) "https" else "http"
-            val net = NetRequest(call?.callId ?: "", request.method, "$scheme://${request.host}${request.target}", request.headers, inline, bodyFile)
+            val net =
+                NetRequest(
+                    call?.callId ?: "",
+                    request.method,
+                    "$scheme://${request.host}${request.target}",
+                    request.headers,
+                    inline,
+                    bodyFile,
+                )
             val reply =
                 try {
                     transport.send(net, minOf(remainingMs, MAX_TIMEOUT_MS)) { sock.isGone }
@@ -377,7 +408,11 @@ internal object HttpExchange {
                 if (ln == "content-length" && method == "HEAD") head.append("Content-Length: ").append(v.trim()).append("\r\n")
                 continue
             }
-            head.append(n).append(": ").append(v).append("\r\n")
+            head
+                .append(n)
+                .append(": ")
+                .append(v)
+                .append("\r\n")
         }
         if (!noBody) head.append("Content-Length: ").append(length).append("\r\n")
         head.append("Connection: close\r\n\r\n")

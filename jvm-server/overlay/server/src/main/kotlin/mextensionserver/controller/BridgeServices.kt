@@ -21,6 +21,9 @@ interface ExtensionHost {
 
     fun unload(pkg: String)
 
+    /** Reads an APK without running any of its code (the signer only from a verified signature) and describes it. */
+    fun inspect(file: File): JsonNode = ApkInspector.toJson(ApkInspector.inspect(file))
+
     /** Runs one translated call and returns the extension's own answer. Unknown packages throw [PackageNotLoadedException]. */
     fun call(
         pkg: String,
@@ -78,7 +81,11 @@ class LoaderExtensionHost : ExtensionHost {
             o.put("key", s.path("id").asText(""))
             o.put("name", s.path("name").asText(""))
             o.put("lang", s.path("lang").asText(""))
-            s.path("baseUrl").asText("").takeIf { it.isNotEmpty() }?.let { o.put("homeUrl", it) }
+            s
+                .path("baseUrl")
+                .asText("")
+                .takeIf { it.isNotEmpty() }
+                ?.let { o.put("homeUrl", it) }
         }
         return out
     }

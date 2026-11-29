@@ -7,14 +7,6 @@ import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoWSD
 import io.github.oshai.kotlinlogging.KotlinLogging
 import mextensionserver.BuildConfig
-import java.io.File
-import java.io.IOException
-import java.nio.file.Files
-import java.security.MessageDigest
-import java.util.concurrent.CancellationException
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import mextensionserver.net.CallContext
 import mextensionserver.net.LoopbackNet
 import mextensionserver.net.NetException
@@ -22,8 +14,16 @@ import mextensionserver.net.NetReply
 import mextensionserver.net.NetRequest
 import mextensionserver.net.NetTransport
 import ostrel.jvmserver.calls.CallRunner
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -57,7 +57,14 @@ internal class BridgeSocket(
     ) {
         logger.info { "loopback socket closed" }
         if (LoopbackNet.transport === this) LoopbackNet.transport = null
-        val gone = JsonResponses.mapper.createObjectNode().put("t", "net.err").put("code", "network").put("message", "the host connection closed")
+        val gone =
+            JsonResponses.mapper
+                .createObjectNode()
+                .put(
+                    "t",
+                    "net.err",
+                ).put("code", "network")
+                .put("message", "the host connection closed")
         pending.values.forEach { it.complete(gone) }
     }
 
@@ -110,7 +117,11 @@ internal class BridgeSocket(
     private fun abort(requestId: String) = reply("net.abort", "a${netCounter.incrementAndGet()}") { put("target", requestId) }
 
     private fun toReply(frame: JsonNode): NetReply {
-        if (frame.path("t").asText() == "net.err") throw NetException(frame.path("code").asText("network"), frame.path("message").asText(""))
+        if (frame.path("t").asText() ==
+            "net.err"
+        ) {
+            throw NetException(frame.path("code").asText("network"), frame.path("message").asText(""))
+        }
         val headers = frame.path("headers").mapNotNull { h -> if (h.isArray && h.size() == 2) h[0].asText() to h[1].asText() else null }
         val body = frame.path("body")
         var bytes: ByteArray? = null
@@ -170,6 +181,7 @@ internal class BridgeSocket(
             "rpc.cancel" -> services.runner.cancel(frame.path("target").asText("")) // the call itself answers `aborted`
             "apk.load" -> apkLoad(frame, id)
             "apk.unload" -> apkUnload(frame, id)
+            "apk.inspect" -> apkInspect(frame, id)
             else -> unsupported(id, "unsupported type")
         }
     }
@@ -186,7 +198,11 @@ internal class BridgeSocket(
         val timeout = frame.path("timeoutMs")
         if (!PKG_PATTERN.matches(pkg) || method.isEmpty()) return resultError(id, "bad_request", "pkg and method are required")
         if (!args.isArray) return resultError(id, "bad_request", "args must be an array")
-        if (!timeout.isIntegralNumber || timeout.asLong() !in 1..MAX_TIMEOUT_MS) return resultError(id, "bad_request", "timeoutMs must be 1 to $MAX_TIMEOUT_MS")
+        if (!timeout.isIntegralNumber ||
+            timeout.asLong() !in 1..MAX_TIMEOUT_MS
+        ) {
+            return resultError(id, "bad_request", "timeoutMs must be 1 to $MAX_TIMEOUT_MS")
+        }
         val sourceKey = frame.path("sourceKey").takeIf { it.isTextual }?.asText()
         val plan =
             try {
@@ -218,6 +234,16 @@ internal class BridgeSocket(
             if (!actual.equals(sha, ignoreCase = true)) throw BadRequest("sha256 does not match the file")
             services.host.load(pkg, bytes)
         }
+    }
+
+    private fun apkInspect(
+        frame: JsonNode,
+        id: String,
+    ) {
+        val file = ioFile(frame.path("file").asText("")) ?: return resultError(id, "bad_request", "bad file name")
+        if (!file.isFile) return resultError(id, "bad_request", "no such file")
+        if (file.length() > MAX_APK_BYTES) return resultError(id, "bad_request", "file too large")
+        runAsync(id, MAX_TIMEOUT_MS) { services.host.inspect(file) }
     }
 
     private fun apkUnload(
@@ -276,6 +302,7 @@ internal class BridgeSocket(
             is TimeoutException -> "timeout" to "the call timed out"
             is CancellationException -> "aborted" to "the call was cancelled"
             is BadRequest -> "bad_request" to (e.message ?: "bad request")
+            is ApkInspector.Rejected -> "bad_request" to (e.message ?: "rejected")
             is PackageNotLoadedException -> "not_loaded" to (e.message ?: "not loaded")
             is RpcMapping.BadResult -> "source_error" to (e.message ?: "unexpected answer")
             else -> ErrorKinds.classify(e).let { it.kind to it.message }

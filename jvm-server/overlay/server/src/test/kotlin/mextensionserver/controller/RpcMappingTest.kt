@@ -13,7 +13,10 @@ class RpcMappingTest {
     private fun call(
         method: String,
         args: String,
-    ): RpcMapping.Call = assertTrue(RpcMapping.plan(method, json(args)) is RpcMapping.Call).let { RpcMapping.plan(method, json(args)) as RpcMapping.Call }
+    ): RpcMapping.Call =
+        assertTrue(RpcMapping.plan(method, json(args)) is RpcMapping.Call).let {
+            RpcMapping.plan(method, json(args)) as RpcMapping.Call
+        }
 
     @Test
     fun `popular and latest map to the extension methods with the page`() {
@@ -75,7 +78,12 @@ class RpcMappingTest {
         assertEquals("Action, Drama", d.genre)
         assertEquals(2, d.status)
         assertEquals("https://img.example.invalid/1.jpg", d.thumbnail_url)
-        val out = c.convert(json("""{"url":"/m/1","title":"One!","artist":null,"author":null,"description":null,"genre":null,"status":0,"thumbnail_url":null,"initialized":true}"""))
+        val out =
+            c.convert(
+                json(
+                    """{"url":"/m/1","title":"One!","artist":null,"author":null,"description":null,"genre":null,"status":0,"thumbnail_url":null,"initialized":true}""",
+                ),
+            )
         assertEquals("One!", out["title"].asText())
         assertEquals("unknown", out["status"].asText())
         assertTrue(!out.has("genres") && !out.has("coverUrl"))
@@ -122,7 +130,10 @@ class RpcMappingTest {
     fun `urls for sharing pass through as strings`() {
         assertEquals("getMangaUrl", call("getMangaUrl", """[{"key":"/m/1","title":"One"}]""").extensionMethod)
         assertEquals("getChapterUrl", call("getChapterUrl", """[{"key":"/c/1","name":"Ch 1"}]""").extensionMethod)
-        assertEquals("https://x.example.invalid/m/1", call("getMangaUrl", """[{"key":"/m/1","title":"One"}]""").convert(json("\"https://x.example.invalid/m/1\"")).asText())
+        assertEquals(
+            "https://x.example.invalid/m/1",
+            call("getMangaUrl", """[{"key":"/m/1","title":"One"}]""").convert(json("\"https://x.example.invalid/m/1\"")).asText(),
+        )
     }
 
     @Test
@@ -160,7 +171,17 @@ class RpcMappingTest {
         val many = (1..600).joinToString(",") { """{"url":"/m/$it","title":"T$it"}""" }
         val out = call("getPopular", "[1]").convert(json("""{"mangas":[$many],"hasNextPage":true}"""))
         assertEquals(500, out["items"].size())
-        val d = call("getPopular", "[1]").convert(json("""{"mangas":[{"url":"/m","title":"T","author":"${"a".repeat(300)}","description":"$long","genre":"${(1..150).joinToString(",") { "g$it" }}"}],"hasNextPage":false}"""))
+        val d =
+            call(
+                "getPopular",
+                "[1]",
+            ).convert(
+                json(
+                    """{"mangas":[{"url":"/m","title":"T","author":"${"a".repeat(
+                        300,
+                    )}","description":"$long","genre":"${(1..150).joinToString(",") { "g$it" }}"}],"hasNextPage":false}""",
+                ),
+            )
         val m = d["items"][0]
         assertEquals(10_000, m["description"].asText().length)
         assertEquals(200, m["author"].asText().length)
