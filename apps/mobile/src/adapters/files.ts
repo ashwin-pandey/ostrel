@@ -89,8 +89,13 @@ export function createIosFiles(opts: IosFilesOptions = {}): FilePort {
     if (clean === '') throw new PathEscapeError(original);
   };
 
+  /** Creates a folder and its parents. The plugin refuses a folder that already exists even with `recursive`, so that is not an error. */
   async function mkdirp(clean: string): Promise<void> {
-    await fs.mkdir({ path: at(clean), directory, recursive: true });
+    try {
+      await fs.mkdir({ path: at(clean), directory, recursive: true });
+    } catch (e) {
+      if (!/already exists/i.test(String((e as { message?: unknown } | null)?.message ?? ''))) throw e;
+    }
   }
 
   return {
@@ -142,12 +147,7 @@ export function createIosFiles(opts: IosFilesOptions = {}): FilePort {
 
     async mkdir(path) {
       const clean = normalizePath(path);
-      if (clean === '') return mkdirp('');
-      try {
-        await mkdirp(clean);
-      } catch (e) {
-        if (!/already exists/i.test(String((e as { message?: unknown } | null)?.message ?? ''))) throw e;
-      }
+      await mkdirp(clean);
     },
 
     async stat(path) {
