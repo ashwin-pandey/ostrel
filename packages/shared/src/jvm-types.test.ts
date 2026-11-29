@@ -36,3 +36,16 @@ describe('J1.4 shared schema additions', () => {
     expect(ApkRepoEntrySchema.safeParse({ ...row, sources: [] }).success).toBe(false);
   });
 });
+
+describe('J4 relaxed output schemas for APK sources', () => {
+  it('accept plain http addresses where the JS schemas require https', async () => {
+    const { SMangaSchema, SMangaJvmSchema, PageSchema, PageJvmSchema, MangaPageJvmSchema } = await import('./index');
+    const manga = { key: 'k', title: 't', coverUrl: 'http://img.example.invalid/c.jpg' };
+    expect(SMangaSchema.safeParse(manga).success).toBe(false);
+    expect(SMangaJvmSchema.safeParse(manga).success).toBe(true);
+    expect(SMangaJvmSchema.safeParse({ ...manga, coverUrl: 'javascript:1' }).success).toBe(false);
+    expect(PageSchema.safeParse({ url: 'http://i.example.invalid/1.jpg' }).success).toBe(false);
+    expect(PageJvmSchema.safeParse({ url: 'http://i.example.invalid/1.jpg', imageUrl: 'http://i.example.invalid/2.jpg' }).success).toBe(true);
+    expect(MangaPageJvmSchema.safeParse({ items: [manga], hasNext: false }).success).toBe(true);
+  });
+});
