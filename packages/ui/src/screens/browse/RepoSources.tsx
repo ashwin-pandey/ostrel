@@ -178,11 +178,11 @@ export function RepoSources() {
             }
             action={
               pkg.state === 'available' ? (
-                <button type="button" className="btn btn--primary btn--sm" aria-label={`Install ${pkg.name}`} onClick={() => setInstallTarget(pkg.pkgId)}>
+                <button type="button" className="btn btn--primary btn--sm btn--touch" aria-label={`Install ${pkg.name}`} onClick={() => setInstallTarget(pkg.pkgId)}>
                   Install
                 </button>
               ) : pkg.state === 'update' ? (
-                <button type="button" className="btn btn--primary btn--sm" aria-label={`Review update of ${pkg.name}`} onClick={() => review(pkg)}>
+                <button type="button" className="btn btn--primary btn--sm btn--touch" aria-label={`Review update of ${pkg.name}`} onClick={() => review(pkg)}>
                   Review
                 </button>
               ) : null

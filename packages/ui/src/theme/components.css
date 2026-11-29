@@ -763,3 +763,39 @@ h2.sh,
     transition: none;
   }
 }
+
+/* ---------- Source and package rows: no overlap on a narrow phone ---------- */
+.row--source {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.row__main {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: inherit;
+  text-decoration: none;
+  min-height: 44px;
+}
+.row--source .t {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.row__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.btn--touch {
+  min-height: 44px;
+}

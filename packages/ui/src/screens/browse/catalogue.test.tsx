@@ -345,8 +345,9 @@ describe('Browse entry points', () => {
   it('each installed source has Latest and Popular buttons that open its catalogue', async () => {
     renderApp('/browse');
     const row = (await screen.findByText('Example Source')).closest('li')!;
-    expect(within(row).getByRole('link', { name: 'Popular' })).toHaveAttribute('href', '/browse/source/70?tab=popular');
-    expect(within(row).getByRole('link', { name: 'Latest' })).toHaveAttribute('href', '/browse/source/70?tab=latest');
+    expect(within(row).getByRole('link', { name: 'Popular of Example Source' })).toHaveAttribute('href', '/browse/source/70?tab=popular');
+    expect(within(row).getByRole('link', { name: 'Latest of Example Source' })).toHaveAttribute('href', '/browse/source/70?tab=latest');
+    expect(within(row).getByRole('link', { name: 'Open Example Source' })).toHaveAttribute('href', '/browse/source/70?tab=popular');
   });
 
   it('sources are grouped under their language', async () => {

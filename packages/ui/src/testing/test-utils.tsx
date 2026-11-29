@@ -6,10 +6,10 @@ import { noPlatform, PlatformProvider, type InstallStatusInfo, type Platform } f
 import { CoreProvider } from '../shell/CoreProvider';
 
 /** Renders a screen with a stub Core (only the methods given in `overrides` work) inside a memory router. */
-export function renderWithCore(ui: ReactElement, opts: { core?: Core; overrides?: CoreOverrides; path?: string; platform?: Partial<Platform> } = {}): RenderResult & { core: Core } {
+export function renderWithCore(ui: ReactElement, opts: { core?: Core; overrides?: CoreOverrides; /** One start address, or a whole history stack (then `index` is the entry shown first; default the last). */ path?: string | string[]; index?: number; platform?: Partial<Platform> } = {}): RenderResult & { core: Core } {
   const core = opts.core ?? createStubCore(opts.overrides);
   const result = render(
-    <MemoryRouter initialEntries={[opts.path ?? '/']}>
+    <MemoryRouter initialEntries={Array.isArray(opts.path) ? opts.path : [opts.path ?? '/']} {...(opts.index !== undefined ? { initialIndex: opts.index } : {})}>
       <CoreProvider core={core}>
         <PlatformProvider platform={{ ...noPlatform, ...opts.platform }}>{ui}</PlatformProvider>
       </CoreProvider>

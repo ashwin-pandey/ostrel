@@ -55,6 +55,7 @@ export function SourcesList() {
             <SourceRow
               key={source.id}
               name={source.name}
+              {...(source.enabled ? { to: browseRoutes.source(source.id, 'popular') } : {})}
               subtitle={<span>{languageTag(source.lang)}</span>}
               chips={
                 <>
@@ -68,16 +69,16 @@ export function SourcesList() {
                 <>
                   {source.enabled ? (
                     <>
-                      <Link to={browseRoutes.source(source.id, 'latest')} className="btn btn--sm">
+                      <Link to={browseRoutes.source(source.id, 'latest')} className="btn btn--sm btn--touch" aria-label={`Latest of ${source.name}`}>
                         Latest
                       </Link>
-                      <Link to={browseRoutes.source(source.id, 'popular')} className="btn btn--primary btn--sm">
+                      <Link to={browseRoutes.source(source.id, 'popular')} className="btn btn--primary btn--sm btn--touch" aria-label={`Popular of ${source.name}`}>
                         Popular
                       </Link>
                     </>
                   ) : null}
                   {update ? (
-                    <button type="button" className="btn btn--primary btn--sm" aria-label={`Review update of ${source.name}`} onClick={() => setTarget(source.pkgRowId)}>
+                    <button type="button" className="btn btn--primary btn--sm btn--touch" aria-label={`Review update of ${source.name}`} onClick={() => setTarget(source.pkgRowId)}>
                       Review
                     </button>
                   ) : null}
