@@ -45,11 +45,11 @@ public final class CallRunnerTest {
                 release.countDown();
             }
         });
-        test("rejects new calls once too many threads are abandoned", () -> {
+        test("rejects new calls once too many threads are abandoned, as overloaded and not busy", () -> {
             CountDownLatch release = new CountDownLatch(1);
             try (CallRunner r = new CallRunner(4, 1)) {
                 try { r.run("s1", 50, () -> { while (release.getCount() > 0) { try { release.await(); } catch (InterruptedException ignored) {} } return 0; }); } catch (TimeoutException expected) {}
-                try { r.run("b", 1000, () -> "x"); fail("expected rejection"); } catch (RejectedExecutionException expected) {}
+                try { r.run("b", 1000, () -> "x"); fail("expected rejection"); } catch (CallRunner.OverloadedException expected) {}
                 release.countDown();
             }
         });
@@ -71,8 +71,24 @@ public final class CallRunnerTest {
                 ExecutorService ex = Executors.newSingleThreadExecutor();
                 ex.submit(() -> r.run("one", 5000, () -> { hold.await(); return 1; }));
                 Thread.sleep(100);
-                try { r.run("two", 1000, () -> 2); fail("expected rejection"); } catch (RejectedExecutionException expected) {}
+                try { r.run("two", 1000, () -> 2); fail("expected rejection"); } catch (CallRunner.BusyException expected) {}
                 hold.countDown();
+                ex.shutdownNow();
+            }
+        });
+        test("counts the calls that are running", () -> {
+            CountDownLatch hold = new CountDownLatch(1);
+            try (CallRunner r = new CallRunner(2, 1)) {
+                eq(0, r.activeCount());
+                ExecutorService ex = Executors.newSingleThreadExecutor();
+                ex.submit(() -> r.run("one", 5000, () -> { hold.await(); return 1; }));
+                long end = System.currentTimeMillis() + 2000;
+                while (r.activeCount() == 0 && System.currentTimeMillis() < end) Thread.sleep(10);
+                eq(1, r.activeCount());
+                hold.countDown();
+                end = System.currentTimeMillis() + 2000;
+                while (r.activeCount() != 0 && System.currentTimeMillis() < end) Thread.sleep(10);
+                eq(0, r.activeCount());
                 ex.shutdownNow();
             }
         });
