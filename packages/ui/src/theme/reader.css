@@ -5,7 +5,7 @@
   background: #0b0b0d;
   color: #f5f4f0;
   overflow: hidden;
-  z-index: 100;
+  z-index: var(--z-reader);
 }
 .reader--note {
   display: flex;

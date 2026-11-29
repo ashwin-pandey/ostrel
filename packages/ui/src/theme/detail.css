@@ -204,7 +204,7 @@
   background: var(--bg-inverse);
   color: var(--fg-on-inverse);
   box-shadow: var(--shadow-lg);
-  z-index: 41;
+  z-index: var(--z-actbar);
 }
 .actbar button {
   display: flex;

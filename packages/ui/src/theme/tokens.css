@@ -61,6 +61,12 @@
   --rust-500: #D9522B;   /* warning */
   --rust-600: #B23F1E;
 
+  /* ---------- Layers, lowest to highest ---------- */
+  --z-tabbar: 40;
+  --z-actbar: 41;
+  --z-reader: 100;
+  --z-sheet: 200;
+
   /* ---------- Brand: the Ostrel logo scheme (rust, sun, paper). The only brand colour of the UI. ---------- */
   --brand-fill:         var(--rust-500);   /* the exact logo rust: fills with large bold white text (4.04:1) */
   --brand-fill-strong:  var(--rust-600);   /* fills under small white text (5.8:1) */
