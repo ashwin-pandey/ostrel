@@ -16,7 +16,7 @@ import { createChapterService } from './manga/chapter-service';
 import { createMangaService } from './manga/manga-service';
 import { trackRefreshes } from './updates/refresh-tracker';
 import { createUpdateService } from './updates/update-service';
-import type { Ports } from './ports';
+import type { JvmStatus, Ports } from './ports';
 import { createSettingsService } from './settings/settings-service';
 import { createRepoManager } from './sources/repo-manager';
 import { createSourceInstaller, recoverInstalls, type InstallerOptions } from './sources/installer';
@@ -63,6 +63,7 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     ...createUpdateChecker(ports, repos),
     ...invoker,
     ...createSourcePreferences(ports, { invoke: invoker.invoke }),
+    jvmStatus: (): Promise<JvmStatus> => (ports.jvm ? ports.jvm.status() : Promise.resolve({ state: 'unavailable', detail: 'This device cannot run Android extensions.' })),
     contactedDomains: hostPolicy.contactedDomains,
     approveHost: hostPolicy.approveHost,
     revokeHost: hostPolicy.revokeHost,
