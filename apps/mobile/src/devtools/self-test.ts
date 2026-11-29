@@ -1,5 +1,7 @@
 import { runDbPortContract, runFilePortContract, runHttpPortContract, runSecretPortContract, type FixtureOverride, type HttpContractEnv } from '@ostrel/core/testing/contracts';
 import type { DbPort, FilePort, HttpPort, SecretPort } from '@ostrel/core';
+import type { Runner } from '@ostrel/source-runtime';
+import { runSandboxChecks } from './sandbox-checks';
 import { createTestRunner, type TestResult } from './test-runner';
 
 export type SelfTestOptions = {
@@ -7,6 +9,8 @@ export type SelfTestOptions = {
   makeDb: () => Promise<DbPort>;
   /** Returns a fresh, empty secret store for every test. Omitted: the secret suite is skipped. */
   makeSecrets?: () => Promise<SecretPort>;
+  /** Returns a fresh sandbox runner (the app's own worker factory on device). Omitted: the sandbox checks are skipped. */
+  makeRunner?: () => Runner;
   /** Returns a fresh, empty file store for every test. Omitted: the file suite is skipped. */
   makeFiles?: () => Promise<FilePort>;
   /**
@@ -23,6 +27,7 @@ export type SelfTestOptions = {
 export async function runSelfTest(options: SelfTestOptions): Promise<TestResult[]> {
   const { api, run } = createTestRunner();
   runDbPortContract(options.makeDb, api);
+  if (options.makeRunner) runSandboxChecks(options.makeRunner, api);
   if (options.makeSecrets) runSecretPortContract(options.makeSecrets, api);
   if (options.makeFiles) runFilePortContract(options.makeFiles, api);
   if (options.http) runHttpPortContract(options.http.make, api, options.http.env);

@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { SecretPort } from '@ostrel/core';
 import { createIosDb } from '../adapters/db';
+import { createRunner } from '@ostrel/source-runtime';
 import { createIosSecrets } from '../adapters/secrets';
+import { createWorkerFactory } from '../worker/worker-factory';
 import { Device } from '../adapters/device';
 import { createIosFiles } from '../adapters/files';
 import { createIosHttp, parseFixtureArgument } from '../adapters/http';
@@ -43,6 +45,8 @@ async function execute(): Promise<TestResult[]> {
       names.push(name);
       return createIosDb({ name });
     },
+    // The app's own Web Worker sandbox, the same factory the app uses.
+    makeRunner: () => createRunner(createWorkerFactory(), { maxWorkers: 2 }),
     // Real Keychain, one key namespace per test so tests cannot see each other's values; cleaned up below.
     makeSecrets: async () => namespaced(secrets, `selftest-${runId}-${secretKeys.length}-`, secretKeys),
     // Real Filesystem and Device plugin, one folder per test below the self-test directory; removed below.
