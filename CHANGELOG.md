@@ -20,6 +20,7 @@ set by `scripts/ios-install.sh`.
 - iOS: images for Android extensions can come through the extension itself (so extensions that rearrange images work), and large network answers are handed over as files.
 - iOS: the page no longer zooms in when a text field is focused (fields are 16 px), text-size inflation is off, and the filter sheet no longer shows a scroll bar.
 - iOS: strict mode for Android extensions, per-extension approved hosts, a list of contacted hosts and a memory limit for the Java runtime (the settings screen for these comes next).
+- iOS: the About screen shows the build information (version, build number, commit, build date and type, device, and the Android extension runtime state) with a button that copies it for bug reports; the same block heads the startup error screen.
 
 ## 0.4.0 (2026-11-29) - Android extensions
 
