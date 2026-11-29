@@ -362,6 +362,17 @@ describe('update', () => {
     });
   });
 
+  // S1-06 (security review, Phase 1): sources of a key-changed repository stayed listed with no sign of the problem.
+  it('sources of a key-changed repository stay listed but are marked blocked, and are unblocked when the original key returns', async () => {
+    const { core, repo, serve } = await setup();
+    await planAndInstall(core, repo.id);
+    expect((await core.sources.listSources()).map((s) => s.blocked)).toEqual([undefined]);
+    expect(await serve([pkg(ID, { version: 2 })], { keys: KEY_B })).toBe('key-changed');
+    expect((await core.sources.listSources()).map((s) => s.blocked)).toEqual(['key-changed']);
+    await serve([pkg(ID, { version: 1 })], { keys: KEY_A });
+    expect((await core.sources.listSources()).map((s) => s.blocked)).toEqual([undefined]);
+  });
+
   it('planUpdate rejects a version that is not newer', async () => {
     const { core, repo } = await setup();
     const v1 = await planAndInstall(core, repo.id);

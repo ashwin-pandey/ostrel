@@ -50,6 +50,11 @@ export type SourceInfo = {
   contentType: ContentType;
   contentWarning: ContentWarning;
   enabled: boolean;
+  /**
+   * Set when the source cannot be used right now: its repository's signing key changed and the user has not trusted
+   * the new key (SOURCE_SPEC section 4). Such a source stays listed so the UI can explain, but every call is refused.
+   */
+  blocked?: 'key-changed';
 };
 
 export type AvailablePackage = {

@@ -3,7 +3,7 @@ import { SandboxTimeout } from '@ostrel/source-runtime';
 import { createCore } from '../core';
 import { createFakePorts } from '../testing/fakes';
 import { createSourceHarness, httpExampleManifest, type SourceHarness } from '../testing/source-harness';
-import { NoRunnerError, SourceDisabledError, SourceError, SourceNotFoundError, SourceResultError, WrongContentTypeError } from './errors';
+import { NoRunnerError, RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError, SourceResultError, WrongContentTypeError } from './errors';
 
 // Every test starts real worker threads and a WASM engine; on a loaded machine that takes a while.
 vi.setConfig({ testTimeout: 30_000 });
@@ -111,6 +111,17 @@ describe('invoke: who may be called, and how', () => {
     await expect(h.invoke('getPopular', [1])).rejects.toBeInstanceOf(SourceDisabledError);
     await h.ports.db.exec('UPDATE source_pkg SET enabled = 1');
     await expect(h.invoke('getPopular', [1])).rejects.toBeInstanceOf(SourceDisabledError); // enabled but no trust
+  });
+
+  it('a source of a key-changed repository is not called until the repository key is trusted again (S1-06)', async () => {
+    const h = await harness();
+    await h.ports.db.exec('UPDATE repo SET key_changed = 1');
+    const before = h.site.log.length;
+    const err = await h.invoke('getPopular', [1]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RepoKeyChangedError);
+    expect(h.site.log.length).toBe(before); // nothing reached the network
+    await h.ports.db.exec('UPDATE repo SET key_changed = 0');
+    expect((await h.invoke<{ items: unknown[] }>('getPopular', [1])).items.length).toBe(2);
   });
 
   it('revoke makes the next call fail and an in-flight call is not corrupted', async () => {
