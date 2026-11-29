@@ -1095,3 +1095,12 @@ h2.sh,
   color: var(--fg-3);
   cursor: pointer;
 }
+
+/* ---------- Language filter ---------- */
+.chip-btn--icon {
+  gap: 6px;
+  min-height: 36px;
+}
+.toolbar--split {
+  justify-content: space-between;
+}

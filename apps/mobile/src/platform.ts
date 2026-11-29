@@ -50,6 +50,7 @@ export function createIosPlatform(opts: {
   const system = createSystem();
   return {
     appVersion: __APP_VERSION__,
+    preferredLanguages: [...(navigator.languages ?? [navigator.language])].filter(Boolean),
     buildInfo: __BUILD_INFO__,
     async deviceInfo() {
       const model = await (opts.system ?? system).deviceModel().catch(() => 'unknown');

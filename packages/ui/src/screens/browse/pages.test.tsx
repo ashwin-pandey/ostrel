@@ -145,10 +145,14 @@ describe('RepoSources', () => {
   it('filters by language and by the search box', async () => {
     renderRepoSources(base());
     await screen.findByText('Example Source');
-    await userEvent.click(screen.getByRole('button', { name: 'Spanish' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Languages/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Spanish/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByText('Example Source')).toBeNull();
     expect(screen.getByText('Demo Catalogue')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Spanish' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Languages/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Spanish/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search sources' }), 'archive');
     expect(screen.getByText('Test Archive')).toBeInTheDocument();
     expect(screen.queryByText('Example Source')).toBeNull();

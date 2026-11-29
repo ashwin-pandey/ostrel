@@ -1,6 +1,9 @@
 import { Loading } from '../../components/Loading';
 import { Check, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
+import { LanguageFilter } from './LanguageFilter';
+import { usePlatform } from '../../platform/Platform';
+import { defaultLanguages, matchesLanguages, readRepoLanguages, writeRepoLanguages } from '../../lib/language-filter';
 import type { AvailablePackage } from '@ostrel/core';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Chip, ContentTypeChip, ContentWarningChip } from '../../components/Chip';
@@ -9,7 +12,7 @@ import { PullToRefresh } from '../../components/PullToRefresh';
 import { SearchField } from '../../components/SearchField';
 import { ScreenBar } from '../../components/ScreenBar';
 import { Loader } from '../../brand/Loader';
-import { languageName, languageTag } from '../../lib/format';
+import { languageTag } from '../../lib/format';
 import { browseRoutes } from '../../routes';
 import { describeError } from './errors';
 import { InstallSheet } from './InstallSheet';
@@ -39,7 +42,9 @@ export function RepoSources() {
   const refresh = useRefreshRepos();
 
   const [query, setQuery] = useState('');
-  const [lang, setLang] = useState<string | null>(null);
+  const platform = usePlatform();
+  // The chosen languages ([] shows everything), remembered per repository; until one is chosen the phone's languages are used.
+  const [chosen, setChosen] = useState<{ repoId: number; languages: string[] } | null>(null);
   const [installTarget, setInstallTarget] = useState<string | null>(null);
   const [updateTarget, setUpdateTarget] = useState<number | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -75,13 +80,20 @@ export function RepoSources() {
   }
 
   const all = available.data ?? [];
-  const languages = [...new Set(all.flatMap(langsOf))].sort();
+  const counts = new Map<string, number>();
+  for (const pkg of all) for (const l of langsOf(pkg)) counts.set(l, (counts.get(l) ?? 0) + 1);
+  const offered = [...counts.keys()];
+  const languages = chosen?.repoId === repoId ? chosen.languages : (readRepoLanguages(repoId) ?? defaultLanguages(offered, platform.preferredLanguages));
+  const chooseLanguages = (next: string[]) => {
+    setChosen({ repoId, languages: next });
+    writeRepoLanguages(repoId, next);
+  };
   const q = query.trim().toLowerCase();
   const hide = hideNsfw.value === true;
   const shown = all.filter(
     (pkg) =>
       (!hide || pkg.contentWarning === 'safe') &&
-      (lang === null || langsOf(pkg).includes(lang)) &&
+      matchesLanguages(languages, langsOf(pkg)) &&
       (q === '' || pkg.name.toLowerCase().includes(q) || pkg.domains.some((d) => d.toLowerCase().includes(q))),
   );
 
@@ -128,14 +140,7 @@ export function RepoSources() {
       {refresh.isError ? <InlineError message={describeError(refresh.error)} /> : null}
       <SearchField label="Search sources" value={query} onChange={setQuery} />
       <div className="chips chips--filters">
-        <button type="button" className="chip-btn" aria-pressed={lang === null} onClick={() => setLang(null)}>
-          All languages
-        </button>
-        {languages.map((code) => (
-          <button key={code} type="button" className="chip-btn" aria-pressed={lang === code} onClick={() => setLang(lang === code ? null : code)}>
-            {languageName(code)}
-          </button>
-        ))}
+        <LanguageFilter counts={counts} selected={languages} onChange={chooseLanguages} />
         <button type="button" className="chip-btn" aria-pressed={hide} disabled={!hideNsfw.ready} onClick={() => hideNsfw.set(!hide)}>
           Hide NSFW
         </button>
