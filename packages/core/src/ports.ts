@@ -174,6 +174,32 @@ export interface JvmPort {
   onWebViewEvent(listener: (event: JvmWebViewEvent) => void | Promise<void>): () => void;
 }
 
+// ---- database encryption (optional, decision D9) --------------------------------------------------------------
+
+export type DbInspection =
+  | { kind: 'missing' }
+  /** A file that does not open: no key, a wrong key, or damage. */
+  | { kind: 'unreadable' }
+  /** `integrity` is the answer of `PRAGMA integrity_check`; `tables` the row count of every table; `userVersion` the `user_version`. */
+  | { kind: 'plain' | 'encrypted'; integrity: string; tables: Record<string, number>; userVersion: number };
+
+/**
+ * Everything about the database file and its key that needs native code. **The key never crosses this interface**: the
+ * adapter generates it, keeps it in the Keychain and uses it itself. Core decides what to do (see `db/encrypt.ts`).
+ */
+export interface DbCryptoPort {
+  /** Whether a database key is stored. */
+  keyState(): Promise<'present' | 'absent'>;
+  /** Makes a new random key and stores it, replacing any old one. */
+  createKey(): Promise<void>;
+  /** Forgets the key. */
+  deleteKey(): Promise<void>;
+  /** What is at `path` (app-relative); an encrypted file is opened with the stored key. */
+  inspect(path: string): Promise<DbInspection>;
+  /** Writes an encrypted copy of the plain database at `from` to `to` with the stored key. `to` must not exist. */
+  exportEncrypted(from: string, to: string): Promise<void>;
+}
+
 export type Ports = {
   http: HttpPort;
   db: DbPort;
@@ -182,6 +208,8 @@ export type Ports = {
   clock: ClockPort;
   /** Present only on platforms that can run Android extensions. */
   jvm?: JvmPort;
+  /** Present only where the database file is encrypted with a key held by the platform. */
+  dbCrypto?: DbCryptoPort;
 };
 
 // ---- errors adapters must throw -------------------------------------------------------------------------------
