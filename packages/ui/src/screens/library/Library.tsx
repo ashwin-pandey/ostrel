@@ -7,6 +7,7 @@ import type { CoverItem } from '../../components/Cover';
 import { CoverGrid } from '../../components/CoverGrid';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
+import { PullToRefresh } from '../../components/PullToRefresh';
 import { browseRoutes, moreRoutes } from '../../routes';
 import { describeError } from '../browse/errors';
 import { useHideNsfw, usePkgRows, useSourceEntries } from '../browse/queries';
@@ -64,6 +65,7 @@ export function Library() {
   const visibleCategories = (categories.data ?? []).filter((c) => !c.hidden).sort((a, b) => a.sort - b.sort);
   return (
     <main className="screen">
+      <PullToRefresh onRefresh={() => library.refetch()}>
       <div className="large-row">
         <h1 className="large-title">Library</h1>
         <div className="large-row__actions">
@@ -131,6 +133,7 @@ export function Library() {
           onClose={() => setSheetOpen(false)}
         />
       ) : null}
+    </PullToRefresh>
     </main>
   );
 }

@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 import { Loader } from '../../brand/Loader';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
+import { PullToRefresh } from '../../components/PullToRefresh';
 import { Sheet } from '../../components/Sheet';
 import { formatDate } from '../../lib/format';
 import { mangaRoutes } from '../../routes';
@@ -71,6 +72,7 @@ export function History() {
 
   return (
     <main className="screen">
+      <PullToRefresh onRefresh={() => list.refetch()}>
       <div className="large-row">
         <h1 className="large-title">History</h1>
         <div className="large-row__actions">
@@ -139,6 +141,7 @@ export function History() {
           </div>
         </Sheet>
       ) : null}
+    </PullToRefresh>
     </main>
   );
 }

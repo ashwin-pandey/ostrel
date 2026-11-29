@@ -4,6 +4,7 @@ import type { AvailablePackage } from '@ostrel/core';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Chip, ContentTypeChip, ContentWarningChip } from '../../components/Chip';
 import { InlineError } from '../../components/InlineError';
+import { PullToRefresh } from '../../components/PullToRefresh';
 import { ScreenBar } from '../../components/ScreenBar';
 import { Loader } from '../../brand/Loader';
 import { languageName, languageTag } from '../../lib/format';
@@ -103,6 +104,7 @@ export function RepoSources() {
 
   return (
     <main className="screen">
+      <PullToRefresh onRefresh={() => refresh.mutateAsync([repo.id])}>
       <ScreenBar
         title={repo.name}
         back={{ to: browseRoutes.repositories, label: 'Back' }}
@@ -217,6 +219,7 @@ export function RepoSources() {
           onApprove={() => applyUpdate.mutate(updatePlan.data, { onSuccess: closeUpdate })}
         />
       ) : null}
+    </PullToRefresh>
     </main>
   );
 }

@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { Chip, ContentTypeChip, ContentWarningChip } from '../../components/Chip';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
+import { PullToRefresh } from '../../components/PullToRefresh';
 import { languageName, languageTag } from '../../lib/format';
 import { browseRoutes } from '../../routes';
 import { describeError } from './errors';
@@ -40,7 +41,7 @@ export function SourcesList() {
     setTarget(null);
   };
   return (
-    <>
+    <PullToRefresh onRefresh={() => Promise.all([entries.refetch(), updates.refetch()])}>
       {plan.isError ? <InlineError message={describeError(plan.error)} /> : null}
       {groups.map(([lang, sources]) => (
         <section key={lang} aria-labelledby={`lang-${lang}`}>
@@ -97,6 +98,6 @@ export function SourcesList() {
           onApprove={() => apply.mutate(plan.data, { onSuccess: close })}
         />
       ) : null}
-    </>
+    </PullToRefresh>
   );
 }
