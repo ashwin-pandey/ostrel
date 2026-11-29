@@ -1,6 +1,7 @@
 import type { SChapter } from '@ostrel/shared';
 import type { ChapterService, SettingsService, SourceService } from '../core-api';
 import { downloadDir } from '../downloads/paths';
+import { REASON } from '../downloads/reasons';
 import type { Ports } from '../ports';
 import { ChapterNotFoundError, InvalidValueError, NoPagesError } from '../library/errors';
 import type { ChapterRow } from '../library/rows';
@@ -91,7 +92,7 @@ export function createChapterService(ports: Pick<Ports, 'db' | 'files'>, options
         }
         // The chapter claims to be downloaded but its files are not all there: say so and read it remotely.
         await db.transaction(async (tx) => {
-          if (d) await tx.exec("UPDATE download SET state = 'failed', error = 'MISSING_FILES' WHERE id = ?", [d.id]);
+          if (d) await tx.exec("UPDATE download SET state = 'failed', error = ? WHERE id = ?", [REASON.FILES_MISSING, d.id]);
           await tx.exec('UPDATE chapter SET downloaded = 0 WHERE id = ?', [chapterId]);
         });
       }

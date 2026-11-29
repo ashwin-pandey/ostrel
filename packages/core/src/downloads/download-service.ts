@@ -6,6 +6,7 @@ import { ImageError } from '../images/errors';
 import type { ImageLoader } from '../images/image-loader';
 import { StorageFullError, type DbPort, type DbTx, type Ports } from '../ports';
 import { BadPageError, classifyFailure, DownloadFailure } from './errors';
+import { REASON } from './reasons';
 import { DOWNLOADS_ROOT, downloadDir, pageBase } from './paths';
 import { pickNext, type QueuedRow } from './scheduler';
 import type { SourceLookup } from './source-lookup';
@@ -20,6 +21,8 @@ export type DownloadDeps = {
   sources: SourceLookup;
   /** For jitter in later tasks; unused by the queue itself. */
   rng?: () => number;
+  /** Technical detail of failures (the raw error text), for the shell's error log. Never shown to the person. */
+  log?: (message: string) => void;
 };
 
 const MAX_RETRIES = 3;
@@ -158,14 +161,14 @@ export function createDownloadService(deps: DownloadDeps): DownloadQueue {
   async function downloadOnce(r: Running): Promise<void> {
     const signal = r.controller.signal;
     if (signal.aborted) throw abortError();
-    if (!(await sources.isUsable(r.sourceId))) throw new DownloadFailure('source disabled');
+    if (!(await sources.isUsable(r.sourceId))) throw new DownloadFailure(REASON.SOURCE_DISABLED);
     await guardSpace(signal);
 
     const raw = await chapters.pages(r.chapterId);
     if (signal.aborted) throw abortError();
-    if (raw.length === 0) throw new DownloadFailure('no pages');
+    if (raw.length === 0) throw new DownloadFailure(REASON.NO_PAGES);
     const parsed = PageSchema.array().safeParse(raw); // untrusted output: validated before any file is written
-    if (!parsed.success) throw new DownloadFailure('invalid pages');
+    if (!parsed.success) throw new DownloadFailure(REASON.BAD_PAGE_LIST, false, parsed.error);
     const pages: Page[] = parsed.data;
 
     const [d] = await db.query<{ id: number; page_count: number | null; pages_key: string | null }>('SELECT id, page_count, pages_key FROM download WHERE chapter_id = ?', [r.chapterId]);
@@ -240,7 +243,7 @@ export function createDownloadService(deps: DownloadDeps): DownloadQueue {
         await tx.exec('UPDATE chapter SET downloaded = 1 WHERE id = ?', [r.chapterId]);
       });
     } catch (e) {
-      throw new DownloadFailure('could not save', false, e);
+      throw new DownloadFailure(REASON.NOT_SAVED, false, e);
     }
   }
 
@@ -265,6 +268,14 @@ export function createDownloadService(deps: DownloadDeps): DownloadQueue {
       outcome = { kind: 'done' };
     } catch (e) {
       outcome = r.stop ? { kind: 'stopped' } : { kind: 'failed', text: classifyFailure(e).text };
+      if (!r.stop) {
+        const detail = e instanceof Error ? `${e.name}: ${e.message}${e.cause instanceof Error ? ` (${e.cause.message})` : ''}` : String(e);
+        try {
+          deps.log?.(`download of chapter ${r.chapterId} failed: ${detail}`);
+        } catch {
+          // logging must never change the outcome
+        }
+      }
     }
 
     try {

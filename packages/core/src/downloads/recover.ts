@@ -1,5 +1,6 @@
 import type { DbPort, FilePort } from '../ports';
 import { DOWNLOADS_ROOT, downloadDir } from './paths';
+import { REASON } from './reasons';
 
 export type RecoveryResult = { removedFiles: number; fixedRows: number };
 
@@ -21,7 +22,7 @@ async function countFiles(files: FilePort, dir: string): Promise<number> {
  * - every `.partial` temp file and every page file without a `download_page` row is deleted;
  * - directories under `downloads/` with no `download` row are deleted;
  * - for each `done` row every page file is `stat`ed: a missing file (or a page row count that does not match) turns the
- *   row into `failed` (`MISSING_FILES`) and sets `chapter.downloaded = 0`;
+ *   row into `failed` ("Downloaded files are missing") and sets `chapter.downloaded = 0`;
  * - a chapter flagged `downloaded` without a finished download row is reset to 0.
  * `active` names chapters the queue is working on right now; they are left alone (reconcile while the queue runs).
  * Idempotent: a second run changes nothing.
@@ -59,7 +60,7 @@ export async function recoverDownloads(deps: { db: DbPort; files: FilePort }, op
       for (const p of pages) if (intact && !(await files.stat(`${dir}/${p.file}`))) intact = false;
       if (!intact) {
         await db.transaction(async (tx) => {
-          await tx.exec("UPDATE download SET state = 'failed', error = 'MISSING_FILES' WHERE id = ?", [r.id]);
+          await tx.exec("UPDATE download SET state = 'failed', error = ? WHERE id = ?", [REASON.FILES_MISSING, r.id]);
           await tx.exec('UPDATE chapter SET downloaded = 0 WHERE id = ?', [r.chapter_id]);
         });
         fixedRows++;

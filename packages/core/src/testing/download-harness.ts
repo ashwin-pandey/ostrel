@@ -26,6 +26,8 @@ export type DownloadHarnessOptions = {
   wrapDb?: (db: DbPort) => DbPort;
   /** Wraps the files the service and its image loader use; the scripted http answers keep writing to the real ones. */
   wrapFiles?: (files: FilePort) => FilePort;
+  /** Receives the technical detail of failed downloads. */
+  log?: (message: string) => void;
 };
 
 export async function setupDownloads(opts: DownloadHarnessOptions = {}) {
@@ -129,6 +131,7 @@ export async function setupDownloads(opts: DownloadHarnessOptions = {}) {
       },
       sources: createSourceLookup(ports.db),
       rng: () => 0,
+      ...(opts.log ? { log: opts.log } : {}),
     });
     service.subscribe((e) => events.push(e));
     return service;
