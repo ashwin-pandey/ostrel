@@ -90,6 +90,8 @@ export type JvmStatus = {
   state: 'unavailable' | 'stopped' | 'starting' | 'running' | 'error';
   /** Heap limit the VM was started with, when running. */
   heapLimitMb?: number;
+  /** Changes with every launch of the VM; core uses it to send stored extension preferences again after a restart. */
+  launchId?: string;
   /** Plain-language reason for `unavailable` or `error`. No addresses, no ports, no tokens. */
   detail?: string;
 };
@@ -146,7 +148,8 @@ export type JvmWebViewEvent = { kind: 'solved'; pkg: string; sourceKey?: string;
  */
 export interface JvmPort {
   status(): Promise<JvmStatus>;
-  start(): Promise<void>;
+  /** `heapLimitMb` is the user's setting (128 to 1024); the adapter clamps it again. */
+  start(opts?: { heapLimitMb?: number }): Promise<void>;
   stop(): Promise<void>;
   /**
    * Reads an APK in app storage (`path` is app-relative) and reports what it is: package, versionCode, the signer

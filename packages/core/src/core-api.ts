@@ -137,6 +137,12 @@ export type SourceUpdateInfo = { pkgRowId: number; pkgId: string; name: string; 
 
 export type SourceHealth = { pkgRowId: number; name: string; errors24h: number; lastError: string | null; lastErrorAt: number | null };
 
+export type HostState = 'seen' | 'allowed' | 'pending';
+export type ContactedDomain = { host: string; count: number; lastAt: number; state: HostState };
+export const JVM_HEAP_MIN_MB = 128;
+export const JVM_HEAP_DEFAULT_MB = 512;
+export const JVM_HEAP_MAX_MB = 1024;
+
 export type SettingValue = string | boolean | string[];
 export type SourcePreferences = { defs: SettingDef[]; values: Record<string, SettingValue> };
 
@@ -161,6 +167,23 @@ export interface SourceService {
   setPinned(sourceId: number, pinned: boolean): Promise<void>;
   /** State of the on-device JVM that runs APK sources; `unavailable` on platforms without one. */
   jvmStatus(): Promise<JvmStatus>;
+  /**
+   * Hosts an Android package's sources have contacted (or, in strict mode, tried to), across all its sources. `seen`: contacted,
+   * not on any list; `allowed`: in the package's allowed set (the home hosts from the index and their registrable domains, or
+   * approved by the user); `pending`: refused in strict mode and waiting for the user.
+   */
+  contactedDomains(pkgRowId: number): Promise<ContactedDomain[]>;
+  /** Allows a host for one package (strict mode). Needs a plain host name; the package must be an Android extension. */
+  approveHost(pkgRowId: number, host: string): Promise<void>;
+  /** Takes back an approval the user gave. Hosts of the built-in allowed set cannot be revoked. */
+  revokeHost(pkgRowId: number, host: string): Promise<void>;
+  /** Strict mode (default off): Android packages may only reach their allowed set; other hosts are refused and listed as pending. */
+  jvmStrictMode(): Promise<boolean>;
+  setJvmStrictMode(on: boolean): Promise<void>;
+  /** Heap limit of the on-device JVM in MB, 128 to 1024, default 512. */
+  jvmHeapLimitMb(): Promise<number>;
+  /** `restartNeeded` is true when the JVM is running with another limit: the new one applies at its next start. */
+  setJvmHeapLimitMb(mb: number): Promise<{ restartNeeded: boolean }>;
   /** The source's own settings (for APK sources, the extension's preference screen) with their current values. */
   preferences(sourceId: number): Promise<SourcePreferences>;
   /** Validated against the definition the source supplied; an unknown key or a wrong type is refused. */
@@ -509,7 +532,7 @@ type Surface = { [N in keyof Core]: readonly (keyof Core[N] & string)[] };
 /** Every method of every service. A compile-time check below fails if this list misses one. */
 export const CORE_API_SURFACE = {
   repos: ['list', 'preview', 'add', 'refresh', 'remove'],
-  sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'preferences', 'setPreference', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
+  sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'preferences', 'setPreference', 'contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
   browse: ['popular', 'latest', 'search', 'filters', 'globalSearch'],
   library: ['upsertFromSource', 'setInLibrary', 'list'],
   categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],

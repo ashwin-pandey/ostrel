@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createCore } from './core';
-import { CORE_API_SURFACE, createStubCore, type InstallPlan, type SourceInfo, type UpdatePlan } from './core-api';
+import { CORE_API_SURFACE, JVM_HEAP_DEFAULT_MB, JVM_HEAP_MAX_MB, JVM_HEAP_MIN_MB, createStubCore, type ContactedDomain, type InstallPlan, type SourceInfo, type UpdatePlan } from './core-api';
+import type { GatewayErrorCode } from './net/errors';
 import type { JvmCall, JvmNetHandler, JvmPort, JvmStatus, Ports } from './ports';
 import { createFakePorts } from './testing/fakes';
 
@@ -53,5 +54,23 @@ describe('J1 interface: JvmPort and the core API additions (ITT-98)', () => {
     const add: typeof core.repos.add = core.repos.add;
     expect(typeof add).toBe('function');
     expect((await core.repos.list()).every((r) => r.kind === undefined)).toBe(true);
+  });
+
+  it('L16: contacted-domain, host approval, strict mode and heap methods exist on SourceService, as stubs until implemented', () => {
+    expect(CORE_API_SURFACE.sources).toEqual(expect.arrayContaining(['contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb']));
+    const core = createStubCore();
+    for (const name of ['contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb'] as const) {
+      expect(() => (core.sources[name] as (...a: unknown[]) => unknown)(1, 'a.example.invalid'), name).toThrow(`core.sources.${name}`);
+    }
+    const row: ContactedDomain = { host: 'a.example.invalid', count: 2, lastAt: 5, state: 'pending' };
+    expect(row.state).toBe('pending');
+    expect([JVM_HEAP_MIN_MB, JVM_HEAP_DEFAULT_MB, JVM_HEAP_MAX_MB]).toEqual([128, 512, 1024]);
+  });
+
+  it('the port can be started with a heap limit and reports a launch id, and the gateway has a strict-mode error code', () => {
+    const status: JvmStatus = { state: 'running', launchId: 'l1', heapLimitMb: 512 };
+    const start: JvmPort['start'] = async (opts) => void opts?.heapLimitMb;
+    const code: GatewayErrorCode = 'BLOCKED_STRICT';
+    expect([status.launchId, typeof start, code]).toEqual(['l1', 'function', 'BLOCKED_STRICT']);
   });
 });
