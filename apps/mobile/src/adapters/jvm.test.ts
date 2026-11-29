@@ -143,7 +143,7 @@ describe('contract: nothing for this channel takes a url, port or token', () => 
 
   it('the JvmPort surface has no method that accepts a connection target', () => {
     const jvm = createIosJvm(plugin().p);
-    expect(Object.keys(jvm).sort()).toEqual(['call', 'inspectApk', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
+    expect(Object.keys(jvm).sort()).toEqual(['call', 'fetchImage', 'inspectApk', 'installApk', 'onWebViewEvent', 'setNetworkHandler', 'start', 'status', 'stop', 'uninstallApk']);
   });
 });
 

@@ -240,6 +240,10 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     async stop() {
       await plugin.stop();
     },
+    // The jar side (J3.7) and the plugin do not do image calls yet; core falls back to the gateway on `unsupported`.
+    async fetchImage() {
+      throw coded('fetching images through the extension is not supported by the native side yet', 'unsupported');
+    },
     async inspectApk() {
       throw new Error('inspecting APKs is not supported by the native side yet');
     },

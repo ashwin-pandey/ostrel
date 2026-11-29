@@ -118,7 +118,17 @@ export type JvmCall = {
 
 /** A request the JVM wants made. Core answers it through the gateway; the JVM never opens its own connection. */
 export type JvmNetRequest = { callId?: string; sourceKey?: string; pkg: string; method: string; url: string; headers: Record<string, string>; body?: Uint8Array };
-export type JvmNetResponse = { status: number; headers: Record<string, string[]>; body?: Uint8Array; /** App-relative path holding the body (large bodies, images). */ bodyPath?: string };
+/**
+ * `body` holds responses up to 64 KiB. A larger body is written by core to an app-relative file (`jvm-net/<name>`) and
+ * returned as `bodyPath` with an empty `body`; the adapter hands the file to the JVM and deletes it, and core removes
+ * leftovers when it starts.
+ */
+export type JvmNetResponse = { status: number; headers: Record<string, string[]>; body?: Uint8Array; bodyPath?: string };
+
+/** Fetch one image through the extension, so that its interceptors (rewrite, descramble) run. */
+export type JvmImageRequest = { pkg: string; sourceKey?: string; callId?: string; url: string; headers: Record<string, string>; budgetMs?: number };
+/** `path` is app-relative: the adapter turns the jar's file name into a path core's FilePort can read. Core takes the file over. `mime` is a claim; core checks the bytes. */
+export type JvmImageResult = { path: string; mime: string };
 export type JvmNetHandler = (req: JvmNetRequest, opts: { signal: AbortSignal }) => Promise<JvmNetResponse>;
 
 export type JvmCookie = { name: string; value: string; domain: string; path: string; secure: boolean; httpOnly?: boolean; /** Milliseconds since the epoch, or null for a session cookie. */ expires: number | null };
@@ -147,6 +157,11 @@ export interface JvmPort {
   /** Reads and installs an APK that is already in app storage (`path` is app-relative). Does not decide trust. */
   installApk(req: { path: string; sha256: string; /** The package id from the index; the adapter cannot derive it from the file. */ pkg: string }): Promise<JvmInstalled>;
   uninstallApk(pkg: string): Promise<void>;
+  /**
+   * Rejects with an error whose `code` is `'unsupported'` when the runtime has no image call; core then falls back to
+   * fetching the image through the gateway.
+   */
+  fetchImage(req: JvmImageRequest, opts?: { signal?: AbortSignal }): Promise<JvmImageResult>;
   call(req: JvmCall, opts?: { signal?: AbortSignal }): Promise<unknown>;
   /** Core installs the handler that answers the JVM's network requests; `null` removes it. */
   setNetworkHandler(handler: JvmNetHandler | null): void;

@@ -1,4 +1,4 @@
-import type { JvmCall, JvmInstalled, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '../ports';
+import type { JvmCall, JvmImageRequest, JvmImageResult, JvmInstalled, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '../ports';
 
 export type FakeJvmCall = JvmCall & { signal?: AbortSignal };
 
@@ -13,6 +13,10 @@ export type FakeJvm = JvmPort & {
   /** What `inspectApk` and `installApk` report for a path. Default: a package named after the path with a made-up signer. */
   inspect: (path: string) => JvmInstalled | Promise<JvmInstalled>;
   inspected: string[];
+  /** Every `fetchImage` request, in order. */
+  imageCalls: JvmImageRequest[];
+  /** Answers `fetchImage`. Default: unsupported. */
+  onFetchImage: (req: JvmImageRequest) => Promise<JvmImageResult>;
   /** Every `installApk` request, in order. */
   installs: { path: string; sha256: string; pkg: string }[];
   networkHandler: JvmNetHandler | null;
@@ -30,6 +34,10 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
     starts: 0,
     installed: new Map(),
     inspected: [],
+    imageCalls: [],
+    onFetchImage: async () => {
+      throw Object.assign(new Error('fetchImage is not supported'), { code: 'unsupported' });
+    },
     installs: [],
     inspect: (path) => ({ pkg: path, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] }),
     networkHandler: null,
@@ -57,6 +65,10 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
       const info = await fake.inspect(req.path);
       fake.installed.set(info.pkg, info);
       return info;
+    },
+    async fetchImage(req) {
+      fake.imageCalls.push(req);
+      return fake.onFetchImage(req);
     },
     async uninstallApk(pkg) {
       fake.installed.delete(pkg);
