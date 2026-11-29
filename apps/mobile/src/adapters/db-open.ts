@@ -52,9 +52,25 @@ export async function openDatabase(deps: OpenDatabaseDeps): Promise<DbPort> {
       path: deps.path,
       onStep: () => setSecuring(true),
     });
+  } catch (error) {
+    // A native step that fails (the export, the key) must never take the app down: look at what the file is now. A plain file
+    // is opened as such this time (and the conversion is tried again at the next start); a file that is already encrypted is
+    // opened encrypted; anything else (or no way to tell) stops the start with the original error and opens nothing.
+    result = await settleAfterFailure(deps, error);
   } finally {
     setSecuring(false);
   }
   if (result === 'unreadable') throw new DatabaseUnreadableError();
   return deps.open({ name: deps.name, encrypted: result !== 'cannot-convert' });
+}
+
+async function settleAfterFailure(deps: OpenDatabaseDeps, error: unknown): Promise<PrepareResult> {
+  try {
+    const info = await deps.crypto.inspect(deps.path);
+    if (info.kind === 'plain') return 'cannot-convert';
+    if (info.kind === 'encrypted') return 'ready';
+  } catch {
+    // fall through: the state cannot be read
+  }
+  throw error;
 }

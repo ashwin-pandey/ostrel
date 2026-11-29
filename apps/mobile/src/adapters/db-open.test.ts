@@ -34,6 +34,29 @@ describe('openDatabase (decision D9)', () => {
     expect(opened).toEqual([]);
   });
 
+  it('a failing native step with a plain file: the app opens the plain file this time instead of going down', async () => {
+    const { deps, opened } = setup(new Error('the export failed'));
+    const inspect = vi.fn(async () => ({ kind: 'plain', integrity: 'ok', tables: {}, userVersion: 0 }));
+    await openDatabase({ ...deps, crypto: { inspect } as unknown as DbCryptoPort });
+    expect(opened).toEqual([{ name: 'ostrel', encrypted: false }]);
+  });
+
+  it('a failing step after the swap, with an encrypted file: it is opened encrypted', async () => {
+    const { deps, opened } = setup(new Error('cleanup failed'));
+    const inspect = vi.fn(async () => ({ kind: 'encrypted', integrity: 'ok', tables: {}, userVersion: 0 }));
+    await openDatabase({ ...deps, crypto: { inspect } as unknown as DbCryptoPort });
+    expect(opened).toEqual([{ name: 'ostrel', encrypted: true }]);
+  });
+
+  it('a failing step with an unreadable file or no way to inspect: the start stops with the original error and nothing is opened', async () => {
+    const { deps, opened } = setup(new Error('boom'));
+    const inspect = vi.fn(async () => 'unreadable');
+    await expect(openDatabase({ ...deps, crypto: { inspect } as unknown as DbCryptoPort })).rejects.toThrow('boom');
+    const failing = vi.fn(async () => { throw new Error('cannot inspect'); });
+    await expect(openDatabase({ ...deps, crypto: { inspect: failing } as unknown as DbCryptoPort })).rejects.toThrow('boom');
+    expect(opened).toEqual([]);
+  });
+
   it('a failure in the preparation stops the start and opens nothing', async () => {
     const { deps, opened } = setup(new Error('keychain failed'));
     await expect(openDatabase(deps)).rejects.toThrow('keychain failed');
