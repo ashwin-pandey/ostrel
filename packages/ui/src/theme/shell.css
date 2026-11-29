@@ -8,10 +8,15 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --logo-left: #e8764f;
+    /* White on this rust is 2.94:1, so fills carry dark text. */
+    --brand-fill: #e8764f;
+    --fg-on-brand: var(--ink-800);
   }
 }
 :root[data-theme='dark'] {
   --logo-left: #e8764f;
+  --brand-fill: #e8764f;
+  --fg-on-brand: var(--ink-800);
 }
 
 * {
@@ -106,12 +111,12 @@ body {
   text-decoration: none;
 }
 .tab--on {
-  color: var(--blue-600);
-  background: var(--blue-50);
+  color: var(--brand-text);
+  background: var(--brand-tint);
 }
 .tab:focus-visible,
 .btn:focus-visible {
-  outline: 2px solid var(--blue-500);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -131,8 +136,15 @@ body {
   cursor: pointer;
 }
 .btn--primary {
-  background: var(--blue-500);
-  color: #fff;
+  /* The exact logo rust under white text is 4.04:1: fine for large bold text (18.66px bold), which is what a primary
+     button is. Small buttons use the darker rust (components.css). */
+  background: var(--brand-fill);
+  color: var(--fg-on-brand);
+  font-size: 18.66px;
+  font-weight: 700;
+}
+.btn--primary:active:not(:disabled) {
+  background: var(--brand-fill-pressed);
 }
 .btn--block {
   width: 100%;
@@ -152,8 +164,8 @@ body {
   width: 84px;
   height: 84px;
   border-radius: 28px;
-  background: var(--blue-50);
-  color: var(--blue-600);
+  background: var(--brand-tint);
+  color: var(--brand-text);
   display: grid;
   place-items: center;
   margin-bottom: 8px;

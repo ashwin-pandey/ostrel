@@ -224,5 +224,5 @@
   width: 44px;
   height: 26px;
   flex: none;
-  accent-color: var(--blue-600);
+  accent-color: var(--brand-fill);
 }

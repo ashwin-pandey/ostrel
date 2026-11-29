@@ -28,17 +28,6 @@
   /* ---------- Raw scales ---------- */
 
   /* Solar Blue — primary (sky → ink) */
-  --blue-50:  #EEF4FF;
-  --blue-100: #D9E5FF;
-  --blue-200: #B3CBFF;
-  --blue-300: #7FA8FF;
-  --blue-400: #4F86FF;
-  --blue-500: #2A66F2;   /* brand */
-  --blue-600: #1E4FCC;
-  --blue-700: #173E9E;
-  --blue-800: #112C72;
-  --blue-900: #0B1D4D;
-  --blue-950: #060F2A;
 
   /* Sun Yellow — secondary (cream → amber) */
   --sun-50:   #FFF9E5;
@@ -71,14 +60,22 @@
   --leaf-600: #1E8537;
   --rust-500: #D9522B;   /* warning */
   --rust-600: #B23F1E;
-  --grid-500: #6B5BD2;   /* grid / tariff */
+
+  /* ---------- Brand: the Ostrel logo scheme (rust, sun, paper). The only brand colour of the UI. ---------- */
+  --brand-fill:         var(--rust-500);   /* the exact logo rust: fills with large bold white text (4.04:1) */
+  --brand-fill-strong:  var(--rust-600);   /* fills under small white text (5.8:1) */
+  --brand-fill-pressed: #C4471F;           /* pressed primary button (white 4.92:1) */
+  --brand-text:         var(--rust-600);   /* rust text, links and thin icons on paper (at least 4.5:1) */
+  --brand-tint:         #FBE6DF;           /* selected and active backgrounds */
+  --brand-tint-border:  #F4C3B3;
+  --focus-ring:         var(--rust-500);   /* 3:1 or more on paper */
 
   /* ---------- Semantic ---------- */
   --bg-page:       var(--ink-25);
   --bg-surface:    var(--ink-0);
   --bg-sunken:     var(--ink-50);
-  --bg-inverse:    var(--blue-950);
-  --bg-brand:      var(--blue-500);
+  --bg-inverse:    var(--ink-900);
+  --bg-brand:      var(--brand-fill);
   --bg-accent:     var(--sun-400);
 
   --fg-1:          var(--ink-900);   /* primary text */
@@ -88,17 +85,17 @@
   --fg-on-brand:   #FFFFFF;
   --fg-on-accent:  var(--ink-900);
   --fg-on-inverse: var(--ink-25);
-  --fg-link:       var(--blue-600);
+  --fg-link:       var(--brand-text);
 
   --border-1:      var(--ink-200);
   --border-2:      var(--ink-100);
   --border-strong: var(--ink-300);
-  --border-brand:  var(--blue-500);
+  --border-brand:  var(--brand-fill);
 
   --status-good:    var(--leaf-500);
   --status-warning: var(--sun-500);
   --status-error:   var(--rust-500);
-  --status-info:    var(--blue-500);
+  --status-info:    var(--brand-text);
 
   /* ---------- Type ---------- */
   --font-sans:    "Noto Sans", system-ui, -apple-system, sans-serif;
@@ -151,14 +148,14 @@
   --radius-2xl: 28px;
   --radius-pill: 999px;
 
-  --shadow-xs: 0 1px 1px rgba(11, 29, 77, 0.04);
-  --shadow-sm: 0 1px 2px rgba(11, 29, 77, 0.06), 0 1px 1px rgba(11, 29, 77, 0.04);
-  --shadow-md: 0 4px 12px rgba(11, 29, 77, 0.08), 0 1px 2px rgba(11, 29, 77, 0.05);
-  --shadow-lg: 0 12px 32px rgba(11, 29, 77, 0.12), 0 2px 6px rgba(11, 29, 77, 0.06);
-  --shadow-xl: 0 24px 60px rgba(11, 29, 77, 0.18);
+  --shadow-xs: 0 1px 1px rgba(14, 13, 11, 0.04);
+  --shadow-sm: 0 1px 2px rgba(14, 13, 11, 0.06), 0 1px 1px rgba(14, 13, 11, 0.04);
+  --shadow-md: 0 4px 12px rgba(14, 13, 11, 0.08), 0 1px 2px rgba(14, 13, 11, 0.05);
+  --shadow-lg: 0 12px 32px rgba(14, 13, 11, 0.12), 0 2px 6px rgba(14, 13, 11, 0.06);
+  --shadow-xl: 0 24px 60px rgba(14, 13, 11, 0.18);
   --shadow-glow-sun: 0 0 0 6px rgba(255, 193, 31, 0.18);
-  --shadow-glow-blue: 0 0 0 6px rgba(42, 102, 242, 0.18);
-  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -1px 0 rgba(11, 29, 77, 0.06);
+  --shadow-glow-brand: 0 0 0 6px rgba(217, 82, 43, 0.18);
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -1px 0 rgba(14, 13, 11, 0.06);
 
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
@@ -223,7 +220,7 @@ small, .caption {
   font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: var(--tracking-caps);
-  color: var(--blue-600);
+  color: var(--fg-link);
   font-weight: 600;
 }
 .display {

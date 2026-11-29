@@ -5,6 +5,9 @@ a.row {
   text-decoration: none;
   color: inherit;
 }
+.btn--primary.btn--sm {
+  background: var(--brand-fill-strong); /* small white text needs the darker rust (5.8:1) */
+}
 .btn--sm {
   height: 32px;
   font-size: 13px;
@@ -66,7 +69,7 @@ a.row {
 }
 .bar__back,
 .bar__actions {
-  color: var(--blue-600);
+  color: var(--brand-text);
   display: flex;
   align-items: center;
   gap: 2px;
@@ -134,8 +137,8 @@ a.row {
 .field:focus,
 .search:focus {
   outline: none;
-  border-color: var(--blue-500);
-  box-shadow: var(--shadow-glow-blue);
+  border-color: var(--focus-ring);
+  box-shadow: var(--shadow-glow-brand);
 }
 .sh {
   display: block;
@@ -164,9 +167,9 @@ a.row {
   color: var(--fg-2);
   white-space: nowrap;
 }
-.chip--blue {
-  background: var(--blue-50);
-  color: var(--blue-700);
+.chip--brand {
+  background: var(--brand-tint);
+  color: var(--brand-text);
 }
 .chip--sun {
   background: var(--sun-100);
@@ -181,8 +184,8 @@ a.row {
   color: var(--rust-600);
 }
 .chip--grid {
-  background: #ece9fa;
-  color: #4a3da8;
+  background: var(--ink-100);
+  color: var(--ink-700);
 }
 .chip-btn {
   display: inline-flex;
@@ -198,7 +201,7 @@ a.row {
   cursor: pointer;
 }
 .chip-btn[aria-pressed='true'] {
-  background: var(--blue-500);
+  background: var(--brand-fill-strong);
   color: #fff;
 }
 .chip-btn:disabled {
@@ -262,8 +265,8 @@ ul.list > li:not(.row):not(.kv) {
   display: grid;
   place-items: center;
   flex: none;
-  background: var(--blue-50);
-  color: var(--blue-600);
+  background: var(--brand-tint);
+  color: var(--brand-text);
 }
 .kv {
   display: flex;
@@ -345,9 +348,9 @@ ul.list > li:not(.row):not(.kv) {
   border: 1px solid #f4c3b3;
 }
 .note--info {
-  background: var(--blue-50);
-  color: var(--blue-800);
-  border: 1px solid var(--blue-100);
+  background: var(--sun-50);
+  color: var(--sun-800);
+  border: 1px solid var(--sun-200);
 }
 .check {
   display: flex;
@@ -363,14 +366,14 @@ ul.list > li:not(.row):not(.kv) {
 .check input {
   width: 22px;
   height: 22px;
-  accent-color: var(--blue-500);
+  accent-color: var(--brand-fill);
 }
 
 /* ---------- Bottom sheet ---------- */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(11, 29, 77, 0.35);
+  background: rgba(14, 13, 11, 0.35);
   display: flex;
   align-items: flex-end;
   z-index: 50;
@@ -424,7 +427,7 @@ ul.list > li:not(.row):not(.kv) {
   height: 176px;
   margin: 12px auto 16px;
   border-radius: 50%;
-  border: 10px solid var(--blue-100);
+  border: 10px solid var(--brand-tint-border);
   display: grid;
   place-items: center;
   text-align: center;
@@ -465,7 +468,7 @@ ul.list > li:not(.row):not(.kv) {
   transition: transform 0.15s;
 }
 .switch:checked {
-  background: var(--blue-500);
+  background: var(--brand-fill);
 }
 .switch:checked::after {
   transform: translateX(20px);
@@ -475,7 +478,7 @@ ul.list > li:not(.row):not(.kv) {
   cursor: default;
 }
 .switch:focus-visible {
-  outline: 2px solid var(--blue-500);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .expiry-banner {
@@ -533,7 +536,7 @@ ul.list > li:not(.row):not(.kv) {
   display: flex;
   gap: 4px;
   padding-right: 12px;
-  color: var(--blue-600);
+  color: var(--brand-text);
 }
 .icon-btn {
   display: inline-grid;
@@ -553,7 +556,7 @@ ul.list > li:not(.row):not(.kv) {
 }
 .icon-btn:focus-visible,
 .chip-btn:focus-visible {
-  outline: 2px solid var(--blue-500);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .chips--scroll {
@@ -607,12 +610,12 @@ ul.list > li:not(.row):not(.kv) {
   display: grid;
   place-items: center;
   color: rgba(255, 255, 255, 0.92);
-  background: var(--blue-500);
+  background: var(--brand-fill);
 }
 .cv--c1 { background: var(--sun-500); }
 .cv--c2 { background: var(--rust-500); }
-.cv--c3 { background: #4a3da8; }
-.cv--c4 { background: var(--blue-700); }
+.cv--c3 { background: var(--ink-700); }
+.cv--c4 { background: var(--brand-text); }
 .cv--c5 { background: #2f8f5b; }
 .cv img {
   position: absolute;
@@ -639,7 +642,7 @@ ul.list > li:not(.row):not(.kv) {
 .cv .ub {
   top: 6px;
   left: 6px;
-  background: var(--blue-500);
+  background: var(--brand-fill-strong);
   color: #fff;
   padding: 1px 7px;
   border-radius: 999px;
@@ -721,7 +724,7 @@ h2.sh,
   margin: 12px 20px;
 }
 .chip-btn--included {
-  background: var(--blue-500);
+  background: var(--brand-fill-strong);
   color: #fff;
 }
 .chip-btn--excluded {

@@ -169,7 +169,7 @@ export function RepoSources() {
                 <ContentTypeChip type={pkg.contentType} />
                 {pkg.state === 'installed' ? (
                   <>
-                    <Chip tone="blue">Installed</Chip>
+                    <Chip tone="brand">Installed</Chip>
                     <Check size={18} strokeWidth={1.5} aria-hidden="true" />
                   </>
                 ) : null}
