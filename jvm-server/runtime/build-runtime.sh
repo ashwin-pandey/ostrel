@@ -110,6 +110,10 @@ cp "$WORK/image/lib/modules" "$F/lib/lib/modules"
 cp "$IOS/jdk/lib/tzdb.dat" "$F/lib/lib/tzdb.dat"
 cp "$IOS/jdk/lib/security/cacerts" "$IOS/jdk/lib/security/public_suffix_list.dat" "$IOS/jdk/lib/security/blocked.certs" "$F/lib/lib/security/"
 sed "s/@MIN_IOS@/$MIN_IOS/" "$HERE/Info.plist.in" > "$F/Info.plist"
+mkdir -p "$F/legal"
+for f in "$HERE"/licences/*.txt; do cp "$f" "$F/legal/$(basename "$f" | sed 's/\.txt$//').txt"; done
+cp "$HERE/NOTICES.md" "$F/legal/NOTICES.md"
+cp "$WORK/libffi-src/LICENSE" "$F/legal/LIBFFI_LICENSE.txt"
 
 echo "== 8. manifest (fixed timestamps, per-file hashes, one hash of the whole)"
 find "$F" -exec touch -h -t "$STAMP" {} +

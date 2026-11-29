@@ -116,6 +116,25 @@ index 87a4460a9..539702ddb 100644
      LIBS_windows := advapi32.lib comctl32.lib user32.lib, \
      STATIC_LIB_EXCLUDE_OBJS := $(LIBJLI_STATIC_EXCLUDE_OBJS), \
  ))
+diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.cpp
+index 91a881bca..6a6a473cc 100644
+--- a/src/hotspot/os/posix/os_posix.cpp
++++ b/src/hotspot/os/posix/os_posix.cpp
+@@ -821,7 +821,13 @@ size_t os::reserve_memory_limit() {
+ }
+ 
+ void* os::get_default_process_handle() {
+-#ifdef __APPLE__
++#ifdef __IOS__
++  // The runtime is a dynamic framework linked into the app. dlopen(nullptr, RTLD_FIRST) looks only in the main
++  // executable, so the static natives (Java_java_lang_System_registerNatives and the rest) are never found and the
++  // VM falls back to a Java upcall (ClassLoader.findNative) before java.lang.Class is linked. RTLD_DEFAULT searches
++  // every image of the process.
++  return RTLD_DEFAULT;
++#elif defined(__APPLE__)
+   // MacOS X needs to use RTLD_FIRST instead of RTLD_LAZY
+   // to avoid finding unexpected symbols on second (or later)
+   // loads of a library.
 diff --git a/src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp b/src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp
 index 94d3260c4..724516055 100644
 --- a/src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp
@@ -164,3 +183,20 @@ index 4946e645c..0f1e4f5d2 100644
       assert(ZipInflateFully != NULL && "ZIP decompressor not found.");
          _decompressors_num = 2;
          _decompressors = new ImageDecompressor*[_decompressors_num];
+diff --git a/src/java.base/unix/native/libjava/jni_util_md.c b/src/java.base/unix/native/libjava/jni_util_md.c
+index 7195b3def..370c9fd68 100644
+--- a/src/java.base/unix/native/libjava/jni_util_md.c
++++ b/src/java.base/unix/native/libjava/jni_util_md.c
+@@ -43,7 +43,11 @@ void* getProcessHandle() {
+     if (procHandle != NULL) {
+         return procHandle;
+     }
+-#ifdef __APPLE__
++#ifdef __IOS__
++    // The runtime is a framework linked into the app: RTLD_FIRST would only look in the main executable, and the
++    // static JNI_OnLoad_<library> entries of the runtime would not be found.
++    procHandle = RTLD_DEFAULT;
++#elif defined(__APPLE__)
+     procHandle = (void*)dlopen(NULL, RTLD_FIRST);
+ #else
+     procHandle = (void*)dlopen(NULL, RTLD_LAZY);
