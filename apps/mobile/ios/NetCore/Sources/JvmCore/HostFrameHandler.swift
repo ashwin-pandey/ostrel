@@ -53,10 +53,13 @@ public struct WebHooks {
     public let cancel: (String) -> Void
     /// Hands the cookies to core; the closure passed in is called when core has stored them.
     public let solved: (WebSolved, @escaping () -> Void) -> Void
+    /// Runs the closure once after the given seconds (on the handler's queue). The plugin supplies a real timer.
+    public let afterDelay: (Double, @escaping () -> Void) -> Void
 
     public init(expectedUserAgent: String, open: @escaping (WebOpenRequest, @escaping (WebSolveResult) -> Void) -> Void,
-                cancel: @escaping (String) -> Void, solved: @escaping (WebSolved, @escaping () -> Void) -> Void) {
-        self.expectedUserAgent = expectedUserAgent; self.open = open; self.cancel = cancel; self.solved = solved
+                cancel: @escaping (String) -> Void, solved: @escaping (WebSolved, @escaping () -> Void) -> Void,
+                afterDelay: @escaping (Double, @escaping () -> Void) -> Void) {
+        self.expectedUserAgent = expectedUserAgent; self.open = open; self.cancel = cancel; self.solved = solved; self.afterDelay = afterDelay
     }
 }
 
@@ -65,6 +68,8 @@ public struct WebHooks {
 /// supplies `send`, `close` and `net`. Not thread-safe by itself: the plugin calls it on one serial queue.
 public final class HostFrameHandler {
     public static let maxTimeoutMs = 120_000
+    /// How long core has to store a solve's cookies and ack before the solve is failed (`internal`).
+    public static let solvedAckTimeoutSeconds = 10.0
     public static let allowedMethods: Set<String> = ["GET", "POST", "HEAD"]
 
     private let send: (Data) -> Void
@@ -255,6 +260,12 @@ public final class HostFrameHandler {
                 views[viewId] = nil
                 _ = coordinator.event(.navigationFailed, forCall: v.callId)
                 return done(false, "internal")
+            }
+            web.afterDelay(Self.solvedAckTimeoutSeconds) { [weak self] in
+                guard let self, self.views[viewId] != nil else { return }
+                self.views[viewId] = nil
+                _ = self.coordinator.event(.navigationFailed, forCall: v.callId)
+                done(false, "internal")
             }
             web.solved(WebSolved(callId: request.callId, sourceKey: request.sourceKey, url: url, cookies: kept)) { [weak self] in
                 guard let self, self.views[viewId] != nil else { return }

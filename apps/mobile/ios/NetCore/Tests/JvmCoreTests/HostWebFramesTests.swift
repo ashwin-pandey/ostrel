@@ -9,10 +9,11 @@ final class HostWebFramesTests: XCTestCase {
     var cancelled: [String] = []
     var solvedEvents: [WebSolved] = []
     var solvedDone: (() -> Void)?
+    var timers: [(seconds: Double, fire: () -> Void)] = []
     var handler: HostFrameHandler!
 
     override func setUp() {
-        sent = []; opened = []; finishSolve = [:]; cancelled = []; solvedEvents = []; solvedDone = nil
+        sent = []; opened = []; finishSolve = [:]; cancelled = []; solvedEvents = []; solvedDone = nil; timers = []
         handler = HostFrameHandler(
             send: { [unowned self] d in sent.append(try! JSONSerialization.jsonObject(with: d) as! [String: Any]) },
             close: { _ in },
@@ -21,7 +22,8 @@ final class HostWebFramesTests: XCTestCase {
                 expectedUserAgent: Self.ua,
                 open: { [unowned self] req, done in opened.append(req); finishSolve[req.viewId] = done },
                 cancel: { [unowned self] id in cancelled.append(id) },
-                solved: { [unowned self] s, done in solvedEvents.append(s); solvedDone = done }))
+                solved: { [unowned self] s, done in solvedEvents.append(s); solvedDone = done },
+                afterDelay: { [unowned self] secs, fire in timers.append((secs, fire)) }))
         handler.start()
         feed(["v": 1, "t": "ready", "id": "r", "server": "1", "libs": [], "maxCalls": 4])
         sent = []
@@ -86,6 +88,35 @@ final class HostWebFramesTests: XCTestCase {
         XCTAssertEqual(sent.first?["t"] as? String, "web.done")
         XCTAssertEqual(sent.first?["ok"] as? Bool, true)
         XCTAssertEqual(sent.first?["viewId"] as? String, viewId)
+    }
+
+    func testMissingAckFailsTheSolveAfterTheTimeoutAndALateAckIsIgnored() throws {
+        XCTAssertEqual(HostFrameHandler.solvedAckTimeoutSeconds, 10)
+        open()
+        let viewId = try XCTUnwrap(opened.first?.viewId)
+        sent = []
+        finishSolve[viewId]?(.solved(url: "https://example.invalid/a", cookies: [cookie("cf_clearance", "example.invalid")]))
+        XCTAssertEqual(timers.map(\.seconds), [HostFrameHandler.solvedAckTimeoutSeconds])
+        XCTAssertTrue(sent.isEmpty)
+        timers[0].fire()
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent[0]["ok"] as? Bool, false)
+        XCTAssertEqual(sent[0]["code"] as? String, "internal")
+        solvedDone?()
+        timers[0].fire()
+        XCTAssertEqual(sent.count, 1, "a late ack, or the timer firing again, sends nothing more")
+        open(id: "w2", call: "c2")
+        XCTAssertEqual(opened.count, 2, "the host is free again")
+    }
+
+    func testAckInTimeMakesTheTimerHarmless() throws {
+        open()
+        let viewId = try XCTUnwrap(opened.first?.viewId)
+        finishSolve[viewId]?(.solved(url: "https://example.invalid/a", cookies: [cookie("cf_clearance", "example.invalid")]))
+        solvedDone?()
+        sent = []
+        timers[0].fire()
+        XCTAssertTrue(sent.isEmpty)
     }
 
     func testSolveWithoutAClearanceCookieAfterFilteringFails() throws {

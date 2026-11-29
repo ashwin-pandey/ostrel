@@ -163,7 +163,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let self else { return }
                 self.solvedWaiting[solved.callId] = done
                 self.notifyListeners(Surface.webSolvedEvent, data: Surface.solved(solved))
-            })
+            },
+            afterDelay: { [weak self] seconds, fire in self?.queue.asyncAfter(deadline: .now() + seconds) { fire() } })
     }
 
     private func presentWebView(_ request: WebOpenRequest, done: @escaping (WebSolveResult) -> Void) {
