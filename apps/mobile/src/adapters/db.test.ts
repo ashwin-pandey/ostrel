@@ -136,4 +136,24 @@ describe('createIosDb', () => {
     await createIosDb({ ...o, name: `other-${++n}` });
     expect(opened).toBe(2);
   });
+
+  it('sends data-changing statements without parameters through run, not execute (the plugin ignores a bare DELETE in execute on iOS)', async () => {
+    const m = mockConnection();
+    const db = await createIosDb({ name: 'dml-bare', open: async () => m.conn });
+    m.calls.length = 0;
+    await db.exec('DELETE FROM history');
+    await db.exec('UPDATE t SET a = 1');
+    await db.exec('  insert into t(a) values (1)');
+    expect(m.calls.map((c) => c.method)).toEqual(['run', 'run', 'run']);
+    expect(m.calls.every((c) => c.transaction === false)).toBe(true);
+  });
+
+  it('keeps schema and transaction statements on execute', async () => {
+    const m = mockConnection();
+    const db = await createIosDb({ name: 'ddl-bare', open: async () => m.conn });
+    m.calls.length = 0;
+    await db.exec('CREATE TABLE x (a INTEGER)');
+    await db.exec('PRAGMA foreign_keys = ON');
+    expect(m.calls.map((c) => c.method)).toEqual(['execute', 'execute']);
+  });
 });

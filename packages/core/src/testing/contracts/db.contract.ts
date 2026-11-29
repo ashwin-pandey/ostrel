@@ -26,6 +26,24 @@ export function runDbPortContract(make: () => Promise<DbPort>, t: TestApi, optio
       expect(await db.query('SELECT a, b FROM t')).toEqual([{ a: 1, b: 'x' }]);
     });
 
+    it('a DELETE without parameters removes the rows and they stay removed (clear history does exactly this)', async () => {
+      const db = await withTable();
+      await db.exec('INSERT INTO t(a, b) VALUES (?, ?)', [1, 'x']);
+      await db.exec('INSERT INTO t(a, b) VALUES (?, ?)', [2, 'y']);
+      await db.exec('DELETE FROM t');
+      expect(await db.query('SELECT a FROM t')).toEqual([]);
+      await db.exec('INSERT INTO t(a, b) VALUES (?, ?)', [3, 'z']);
+      expect(await db.query('SELECT a FROM t')).toEqual([{ a: 3 }]);
+    });
+
+    it('a DELETE with a bound parameter removes only that row', async () => {
+      const db = await withTable();
+      await db.exec('INSERT INTO t(a, b) VALUES (?, ?)', [1, 'x']);
+      await db.exec('INSERT INTO t(a, b) VALUES (?, ?)', [2, 'y']);
+      await db.exec('DELETE FROM t WHERE a = ?', [1]);
+      expect(await db.query('SELECT a FROM t')).toEqual([{ a: 2 }]);
+    });
+
     it('transaction commits on success', async () => {
       const db = await withTable();
       await db.transaction(async (tx) => {

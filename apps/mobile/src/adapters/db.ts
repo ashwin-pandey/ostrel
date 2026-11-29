@@ -44,6 +44,8 @@ const cache = new Map<string, Promise<DbPort>>();
  * transactions are explicit BEGIN/COMMIT/ROLLBACK with SAVEPOINT for nesting; and an unrelated write issued while a
  * transaction is open would join it, so a mutex serialises everything.
  */
+const DML = /^\s*(delete|update|insert|replace)\b/i;
+
 export function createIosDb(opts: IosDbOptions): Promise<DbPort> {
   const existing = cache.get(opts.name);
   if (existing) return existing;
@@ -55,6 +57,9 @@ export function createIosDb(opts: IosDbOptions): Promise<DbPort> {
     const raw = {
       exec: async (sql: string, params?: readonly unknown[]): Promise<void> => {
         if (params && params.length > 0) await conn.run(sql, [...params], false);
+        // Found on a real iPhone: the plugin's execute() silently ignores a bare `DELETE FROM x` (clear history did
+        // nothing). Single data-changing statements go through run(); schema, pragma and transaction statements stay on execute().
+        else if (DML.test(sql)) await conn.run(sql, [], false);
         else await conn.execute(sql, false);
       },
       query: async <T>(sql: string, params?: readonly unknown[]): Promise<T[]> => {
