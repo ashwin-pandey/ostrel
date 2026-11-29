@@ -1,6 +1,28 @@
 import XCTest
 @testable import NetCore
 
+/// Just enough gzip to make a response a real server would send: stored (uncompressed) deflate blocks inside a gzip frame.
+enum Gzip {
+    static let sample = String(repeating: "A readable page of text. ", count: 40)
+    static func encode(_ data: Data) -> Data {
+        var out = Data([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff])
+        var offset = 0
+        repeat {
+            let n = min(65535, data.count - offset)
+            let last: UInt8 = offset + n >= data.count ? 1 : 0
+            out.append(contentsOf: [last, UInt8(n & 0xff), UInt8(n >> 8), UInt8(~n & 0xff), UInt8((~n >> 8) & 0xff)])
+            out.append(data[offset..<offset + n])
+            offset += n
+        } while offset < data.count
+        var crc = UInt32.max
+        for b in data { crc ^= UInt32(b); for _ in 0..<8 { crc = (crc >> 1) ^ (0xEDB88320 & (0 &- (crc & 1))) } }
+        crc = ~crc
+        out.append(contentsOf: (0..<4).map { UInt8((crc >> (8 * UInt32($0))) & 0xff) })
+        out.append(contentsOf: (0..<4).map { UInt8((UInt32(data.count) >> (8 * UInt32($0))) & 0xff) })
+        return out
+    }
+}
+
 /// A tiny HTTP/1.1 server on 127.0.0.1 (POSIX sockets) so the real URLSession transport is exercised end to end.
 final class LocalServer: @unchecked Sendable {
     private var fd: Int32 = -1
@@ -93,6 +115,7 @@ final class LocalServer: @unchecked Sendable {
         case "/echo": send("200 OK", [], Data(text.utf8))
         case "/echo-body": send("200 OK", [], data[bodyStart...])
         case "/bytes": send("200 OK", [], Data((0..<256).map { UInt8($0) }))
+        case "/gzip": send("200 OK", ["Content-Type: text/plain", "Content-Encoding: gzip"], Gzip.encode(Data(Gzip.sample.utf8)))
         case "/big": send("200 OK", [], Data(count: 11 * 1024 * 1024))
         case "/slow": Thread.sleep(forTimeInterval: 1.5); send("200 OK", [], Data("late".utf8))
         default: send("404 Not Found", [], Data("nope".utf8))
@@ -140,6 +163,35 @@ final class URLSessionTransportTests: XCTestCase {
     func testSeveralSetCookieHeadersStaySeparateValues() async throws {
         let res = try await client.request(req("/cookies"))
         XCTAssertEqual(res.headers["set-cookie"], ["a=1; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "b=2; Secure; HttpOnly"])
+    }
+
+    // The jar sends `Accept-Encoding: gzip, deflate, br, zstd`. URLSession decodes a response only when it chose the header itself, so a
+    // caller's header made the body arrive still compressed (the host strips Content-Encoding), and the extension read binary.
+    func testACallerSetAcceptEncodingNeverReachesTheServerAndTheBodyArrivesDecoded() async throws {
+        let res = try await client.request(req("/gzip", headers: ["Accept-Encoding": "gzip, deflate, br, zstd"]))
+        XCTAssertEqual(String(decoding: res.body, as: UTF8.self), Gzip.sample)
+        let seen = server.requests.last!.lowercased()
+        XCTAssertFalse(seen.contains("zstd"), seen) // the caller's header did not go through, URLSession's own did
+        XCTAssertTrue(seen.contains("accept-encoding: gzip"), seen)
+    }
+
+    func testTheHeaderIsDroppedWhateverItsCase() async throws {
+        for name in ["accept-encoding", "ACCEPT-ENCODING", "Accept-encoding"] {
+            let res = try await client.request(req("/gzip", id: UUID().uuidString, headers: [name: "zstd"]))
+            XCTAssertEqual(String(decoding: res.body, as: UTF8.self), Gzip.sample, name)
+        }
+        XCTAssertFalse(server.requests.contains { $0.lowercased().contains("zstd") })
+    }
+
+    func testADownloadToAFileIsDecodedToo() async throws {
+        let res = try await client.request(req("/gzip", headers: ["Accept-Encoding": "br, zstd"], saveTo: "cache/images/gz1"))
+        XCTAssertEqual(res.body.count, 0)
+        XCTAssertEqual(String(decoding: try Data(contentsOf: root.appendingPathComponent("cache/images/gz1")), as: UTF8.self), Gzip.sample)
+    }
+
+    func testTheEncodingHeadersOfTheReplyAreStillReportedForTheHostToStrip() async throws {
+        let res = try await client.request(req("/gzip"))
+        XCTAssertEqual(String(decoding: res.body, as: UTF8.self), Gzip.sample)
     }
 
     func testTheServerSeesTheFixtureHostAndTheCookieCoreSetButNeverACallerHost() async throws {
