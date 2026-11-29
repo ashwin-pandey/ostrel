@@ -10,6 +10,9 @@ export type FakeJvm = JvmPort & {
   onCall: (req: FakeJvmCall) => Promise<unknown> | unknown;
   setState(state: JvmStatus['state'], detail?: string): void;
   installed: Map<string, JvmInstalled>;
+  /** What `inspectApk` and `installApk` report for a path. Default: a package named after the path with a made-up signer. */
+  inspect: (path: string) => JvmInstalled | Promise<JvmInstalled>;
+  inspected: string[];
   networkHandler: JvmNetHandler | null;
   emitWebView(event: JvmWebViewEvent): void;
 };
@@ -22,6 +25,8 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
     calls: [],
     starts: 0,
     installed: new Map(),
+    inspected: [],
+    inspect: (path) => ({ pkg: path, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] }),
     networkHandler: null,
     onCall: () => null,
     setState(state, detail) {
@@ -38,8 +43,12 @@ export function createFakeJvm(initial: JvmStatus['state'] = 'stopped'): FakeJvm 
     async stop() {
       status = { state: 'stopped' };
     },
+    async inspectApk(req) {
+      fake.inspected.push(req.path);
+      return fake.inspect(req.path);
+    },
     async installApk(req) {
-      const info: JvmInstalled = { pkg: req.path, versionCode: 1, libVersion: 15, signerSha256: 'a'.repeat(64), sources: [] };
+      const info = await fake.inspect(req.path);
       fake.installed.set(info.pkg, info);
       return info;
     },

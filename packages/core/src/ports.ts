@@ -129,6 +129,12 @@ export interface JvmPort {
   status(): Promise<JvmStatus>;
   start(): Promise<void>;
   stop(): Promise<void>;
+  /**
+   * Reads an APK in app storage (`path` is app-relative) and reports what it is: package, versionCode, the signer
+   * certificate and the Android permissions it declares. Runs none of its code and installs nothing; core calls it
+   * before the user decides, and again before installing.
+   */
+  inspectApk(req: { path: string }): Promise<JvmInstalled>;
   /** Reads and installs an APK that is already in app storage (`path` is app-relative). Does not decide trust. */
   installApk(req: { path: string; sha256: string }): Promise<JvmInstalled>;
   uninstallApk(pkg: string): Promise<void>;
