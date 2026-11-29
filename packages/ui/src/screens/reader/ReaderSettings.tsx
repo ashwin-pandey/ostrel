@@ -9,11 +9,12 @@ const MODES: { mode: ReadingMode; label: string }[] = [
   { mode: 'webtoon', label: 'Webtoon' },
 ];
 
-type Toggle = { key: 'showPageNumber' | 'keepAwake' | 'cropBorders'; label: string; hint?: string };
+type Toggle = { key: 'showPageNumber' | 'keepAwake' | 'cropBorders' | 'doubleTapZoom'; label: string; hint?: string };
 const TOGGLES: Toggle[] = [
   { key: 'showPageNumber', label: 'Show page number' },
   { key: 'keepAwake', label: 'Keep screen on' },
   { key: 'cropBorders', label: 'Crop borders', hint: 'Cuts blank margins off each page' },
+  { key: 'doubleTapZoom', label: 'Zoom with double tap', hint: 'Two quick taps zoom a page; single taps then wait a moment' },
 ];
 
 type Props = {

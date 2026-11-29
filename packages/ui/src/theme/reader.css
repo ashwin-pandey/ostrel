@@ -262,3 +262,11 @@
   display: block;
   max-width: none;
 }
+
+/* ---------- Zoom with double tap ---------- */
+.reader__paged[data-zoomed='true'] {
+  touch-action: none;
+}
+.reader__paged[data-zoomed='true'] .reader__page {
+  transform-origin: center;
+}

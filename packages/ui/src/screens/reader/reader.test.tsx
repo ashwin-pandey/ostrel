@@ -5,11 +5,12 @@ import type { Chapter, ReaderDefaults } from '@ostrel/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { Platform } from '../../platform/Platform';
 import { chapter, manga, renderWithCore } from '../../testing/test-utils';
+import { DOUBLE_TAP_MS } from './PagedView';
 import { Reader } from './Reader';
 
 const run = async (container: HTMLElement) => (await axe.run(container, { rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } })).violations.map((v) => v.id);
 
-const DEFAULTS: ReaderDefaults = { mode: 'paged-ltr', showPageNumber: true, keepAwake: false, cropBorders: false, doubleTapZoom: true };
+const DEFAULTS: ReaderDefaults = { mode: 'paged-ltr', showPageNumber: true, keepAwake: false, cropBorders: false, doubleTapZoom: false };
 const pagesOf = (n: number) => Array.from({ length: n }, (_, i) => ({ url: `https://example.invalid/p/${i + 1}` }));
 const CHAPTERS: Chapter[] = [chapter({ id: 3, name: 'Chapter 3', position: 0 }), chapter({ id: 2, name: 'Chapter 2', position: 1 }), chapter({ id: 1, name: 'Chapter 1', position: 2 })];
 
@@ -497,5 +498,193 @@ describe('Reader: crop borders', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Reader settings' }));
     expect(screen.queryByText(/no effect yet/i)).toBeNull();
     expect(screen.getByText('Cuts blank margins off each page')).toBeInTheDocument();
+  });
+});
+
+describe('Reader: zoom with double tap', () => {
+  const counter = () => screen.queryByText(/^\d+ \/ \d+$/);
+  const page = () => document.querySelector('.reader__page') as HTMLElement;
+  const paged = () => document.querySelector('.reader__paged') as HTMLElement;
+  const tap = (z: 'left' | 'center' | 'right', at = { x: 200, y: 300 }, detail = 1) => fireEvent.click(zone(z), { detail, clientX: at.x, clientY: at.y });
+  const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  const currentPage = () => Number(/^(\d+)/.exec(document.querySelector('.reader__counter')?.textContent ?? '')?.[1] ?? 0);
+
+  /** Loads a paged reader, waits for page 1, then switches to fake time so taps and their waits are exact. */
+  async function ready(doubleTapZoom: boolean) {
+    const view = setup({ defaults: { doubleTapZoom }, pageCount: 6, startPage: 0 });
+    await waitFor(() => expect(pageImgs()).toHaveLength(1));
+    await waitFor(() => expect(currentPage()).toBe(1));
+    vi.useFakeTimers();
+    return view;
+  }
+  const done = () => vi.useRealTimers();
+
+  it('with the setting off a single tap turns the page at once, with no waiting', async () => {
+    await ready(false);
+    tap('right');
+    expect(currentPage()).toBe(2); // no timer needed
+    done();
+  });
+
+  it('with the setting on a single tap waits one double-tap window, then acts', async () => {
+    await ready(true);
+    tap('right');
+    expect(currentPage()).toBe(1);
+    advance(DOUBLE_TAP_MS - 1);
+    expect(currentPage()).toBe(1);
+    advance(2);
+    expect(currentPage()).toBe(2);
+    done();
+  });
+
+  it('two quick taps in one place zoom the page in around the tap, and turn nothing', async () => {
+    await ready(true);
+    tap('right', { x: 300, y: 200 });
+    advance(100);
+    tap('right', { x: 304, y: 203 });
+    advance(1000);
+    expect(paged()).toHaveAttribute('data-zoomed', 'true');
+    expect(page().style.transform).toMatch(/scale\(2\.5\)/);
+    expect(currentPage()).toBe(1);
+    done();
+  });
+
+  it('a second double tap zooms back out', async () => {
+    await ready(true);
+    tap('center');
+    advance(50);
+    tap('center');
+    expect(paged()).toHaveAttribute('data-zoomed', 'true');
+    advance(500);
+    tap('left');
+    advance(50);
+    tap('left');
+    expect(paged()).not.toHaveAttribute('data-zoomed');
+    expect(page().style.transform).toBe('');
+    advance(1000);
+    expect(currentPage()).toBe(1);
+    done();
+  });
+
+  it('a slow second tap is two single taps, not a double tap', async () => {
+    await ready(true);
+    tap('right');
+    advance(DOUBLE_TAP_MS + 20);
+    expect(currentPage()).toBe(2);
+    tap('right');
+    advance(DOUBLE_TAP_MS + 20);
+    expect(currentPage()).toBe(3);
+    expect(paged()).not.toHaveAttribute('data-zoomed');
+    done();
+  });
+
+  it('two taps far apart are not a double tap', async () => {
+    await ready(true);
+    tap('right', { x: 350, y: 100 });
+    advance(100);
+    tap('right', { x: 350, y: 400 });
+    advance(DOUBLE_TAP_MS + 20);
+    expect(paged()).not.toHaveAttribute('data-zoomed');
+    expect(currentPage()).toBe(2); // the second tap's action ran once; the first was replaced by it
+    done();
+  });
+
+  it('while zoomed a single tap does nothing, and neither does a swipe', async () => {
+    await ready(true);
+    tap('center');
+    advance(50);
+    tap('center');
+    advance(500);
+    tap('right');
+    advance(1000);
+    expect(currentPage()).toBe(1);
+    fireEvent.pointerDown(paged(), { clientX: 300, clientY: 300 });
+    fireEvent.pointerUp(paged(), { clientX: 100, clientY: 300 });
+    expect(currentPage()).toBe(1);
+    done();
+  });
+
+  it('dragging a zoomed page pans it, never past the edges', async () => {
+    await ready(true);
+    tap('center', { x: 195, y: 350 });
+    advance(50);
+    tap('center', { x: 195, y: 350 });
+    const before = page().style.transform;
+    fireEvent.pointerDown(paged(), { clientX: 200, clientY: 300 });
+    fireEvent.pointerMove(paged(), { clientX: 170, clientY: 300 });
+    fireEvent.pointerMove(paged(), { clientX: 140, clientY: 300 });
+    fireEvent.pointerUp(paged(), { clientX: 140, clientY: 300 });
+    expect(page().style.transform).not.toBe(before);
+    // a huge drag is held at the edge: the translation cannot exceed (zoom - 1) / 2 of the screen (390 px wide in jsdom)
+    fireEvent.pointerDown(paged(), { clientX: 200, clientY: 300 });
+    fireEvent.pointerMove(paged(), { clientX: 5000, clientY: 300 });
+    fireEvent.pointerUp(paged(), { clientX: 5000, clientY: 300 });
+    const x = parseFloat(/translate\((-?[\d.]+)px/.exec(page().style.transform)?.[1] ?? '0');
+    expect(x).toBeCloseTo(((2.5 - 1) * 390) / 2, 0);
+    // the click that ends a drag is not a tap
+    tap('right');
+    advance(1000);
+    expect(currentPage()).toBe(1);
+    done();
+  });
+
+  it('turning the page by keyboard resets the zoom', async () => {
+    await ready(true);
+    tap('center');
+    advance(50);
+    tap('center');
+    expect(paged()).toHaveAttribute('data-zoomed', 'true');
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    expect(currentPage()).toBe(2);
+    expect(paged()).not.toHaveAttribute('data-zoomed');
+    done();
+  });
+
+  it('a click from a keyboard or a screen reader (detail 0) acts at once even with the setting on', async () => {
+    await ready(true);
+    tap('right', { x: 0, y: 0 }, 0);
+    expect(currentPage()).toBe(2);
+    done();
+  });
+
+  it('the centre tap that shows the controls also waits when the setting is on', async () => {
+    await ready(true);
+    tap('center');
+    expect(counter()).not.toBeNull(); // the page counter is still showing: controls are not up yet
+    advance(DOUBLE_TAP_MS + 10);
+    expect(screen.getByRole('button', { name: 'Reader settings' })).toBeInTheDocument();
+    done();
+  });
+
+  it('turning the setting off while zoomed puts the page back', async () => {
+    const view = await ready(true);
+    tap('center');
+    advance(50);
+    tap('center');
+    expect(paged()).toHaveAttribute('data-zoomed', 'true');
+    done();
+    // open settings (centre tap, real time) and switch the toggle off
+    fireEvent.click(zone('center'), { detail: 0 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Reader settings' }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Zoom with double tap' }));
+    await waitFor(() => expect(paged()).not.toHaveAttribute('data-zoomed'));
+    expect(view.settings.set).toHaveBeenCalledWith('readerDefaults', expect.objectContaining({ doubleTapZoom: false }));
+  });
+
+  it('webtoon has no double-tap zoom: taps toggle the controls at once', async () => {
+    setup({ defaults: { mode: 'webtoon', doubleTapZoom: true }, readingMode: 'webtoon', pageCount: 3 });
+    const root = await webtoonRoot();
+    fireEvent.click(root, { detail: 1 });
+    expect(await screen.findByRole('button', { name: 'Reader settings' })).toBeInTheDocument();
+  });
+
+  it('the settings sheet has the toggle, off by default for the reader tests, and saves a change', async () => {
+    const view = setup({ defaults: { doubleTapZoom: false } });
+    await showControls();
+    await userEvent.click(screen.getByRole('button', { name: 'Reader settings' }));
+    const sw = screen.getByRole('switch', { name: 'Zoom with double tap' });
+    expect(sw).not.toBeChecked();
+    await userEvent.click(sw);
+    expect(view.settings.set).toHaveBeenCalledWith('readerDefaults', expect.objectContaining({ doubleTapZoom: true }));
   });
 });

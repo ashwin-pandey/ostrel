@@ -158,7 +158,7 @@ describe('screens offline', () => {
       overrides: {
         images: { load, prefetch: vi.fn() },
         chapters: { pages: async () => [{ url: 'https://example.invalid/p/1' }, { url: 'https://example.invalid/p/2' }], saveProgress: async () => undefined },
-        settings: { get: async () => ({ mode: 'paged-ltr', showPageNumber: true, keepAwake: false, cropBorders: false, doubleTapZoom: true }), set: async () => undefined },
+        settings: { get: async () => ({ mode: 'paged-ltr', showPageNumber: true, keepAwake: false, cropBorders: false, doubleTapZoom: false }), set: async () => undefined },
         manga: { get: async () => ({ manga: manga({ id: 1, sourceId: 70 }), chapters: [chapter({ id: 2, name: 'Chapter 2', position: 0 })] }), setReadingMode: async () => undefined },
         history: { record: async () => undefined },
       } as never,
