@@ -1,6 +1,7 @@
 import { RotateCcw, Share2, ShieldCheck } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { Link } from 'react-router';
+import { Loader } from '../../brand/Loader';
 import { ScreenBar } from '../../components/ScreenBar';
 import { usePlatform } from '../../platform/Platform';
 import { browseRoutes, moreRoutes } from '../../routes';
@@ -35,8 +36,8 @@ export function Backup() {
       <ScreenBar title="Backup and restore" back={{ to: moreRoutes.root, label: 'More' }} />
       <ul className="list">
         <li>
-          <button type="button" className="row row--button" disabled={create.isPending} onClick={() => create.mutate()}>
-            <Share2 size={22} strokeWidth={1.5} aria-hidden="true" />
+          <button type="button" className="row row--button" disabled={create.isPending} aria-busy={create.isPending ? true : undefined} onClick={() => create.mutate()}>
+            {create.isPending ? <Loader size={22} decorative /> : <Share2 size={22} strokeWidth={1.5} aria-hidden="true" />}
             <span className="grow">
               <span className="t">Create backup</span>
               <span className="s">Save to Files or share</span>
@@ -44,8 +45,8 @@ export function Backup() {
           </button>
         </li>
         <li>
-          <button type="button" className="row row--button" disabled={restore.isPending} onClick={() => restore.mutate()}>
-            <RotateCcw size={22} strokeWidth={1.5} aria-hidden="true" />
+          <button type="button" className="row row--button" disabled={restore.isPending} aria-busy={restore.isPending ? true : undefined} onClick={() => restore.mutate()}>
+            {restore.isPending ? <Loader size={22} decorative /> : <RotateCcw size={22} strokeWidth={1.5} aria-hidden="true" />}
             <span className="grow">
               <span className="t">Restore backup</span>
               <span className="s">Choose a backup file</span>
