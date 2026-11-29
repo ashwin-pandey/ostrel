@@ -260,15 +260,27 @@ describe('Reader: controls and settings', () => {
     expect(screen.queryByText('1 / 10')).toBeNull();
   });
 
-  it('changing the reading mode is saved for the series and restored on the next open', async () => {
+  it('a picked mode becomes the default for every series (see reading-mode.test.tsx for the real-core cases)', async () => {
     const a = setup();
     await showControls();
     await userEvent.click(screen.getByRole('button', { name: 'Reader settings' }));
     const dialog = screen.getByRole('dialog', { name: 'Reader' });
     expect(within(dialog).getByRole('button', { name: 'Left to right' })).toHaveAttribute('aria-pressed', 'true');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Right to left' }));
-    await waitFor(() => expect(a.mangaSvc.setReadingMode).toHaveBeenCalledWith(1, 'paged-rtl'));
+    await waitFor(() => expect(a.settings.set).toHaveBeenCalledWith('readerDefaults', { ...DEFAULTS, mode: 'paged-rtl' }));
+    expect(a.mangaSvc.setReadingMode).not.toHaveBeenCalled(); // this series had no override of its own to clear
     expect(within(dialog).getByRole('button', { name: 'Right to left' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('with Use for all series off, the pick is only this series\' own mode, restored on the next open', async () => {
+    const a = setup();
+    await showControls();
+    await userEvent.click(screen.getByRole('button', { name: 'Reader settings' }));
+    const dialog = screen.getByRole('dialog', { name: 'Reader' });
+    await userEvent.click(within(dialog).getByRole('switch', { name: 'Use for all series' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Right to left' }));
+    await waitFor(() => expect(a.mangaSvc.setReadingMode).toHaveBeenCalledWith(1, 'paged-rtl'));
+    expect(a.settings.set).not.toHaveBeenCalled();
     a.unmount();
     setup({ readingMode: 'webtoon' });
     await waitFor(() => expect(document.querySelector('[data-mode="webtoon"]')).not.toBeNull());

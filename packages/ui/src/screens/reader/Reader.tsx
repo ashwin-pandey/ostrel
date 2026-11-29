@@ -148,16 +148,31 @@ function ReaderBody({ manga, chapters, chapter, pages, defaults, startPage }: { 
     return () => document.removeEventListener('keydown', onKey);
   }, [state.mode, settingsOpen, ended]);
 
-  const changeMode = (mode: ReadingMode) => {
-    store.setMode(mode);
-    core.manga.setReadingMode(manga.id, mode).then(() => client.invalidateQueries({ queryKey: mangaKeys.one(manga.id) }), () => undefined);
-  };
+  const refreshManga = () => client.invalidateQueries({ queryKey: mangaKeys.one(manga.id) });
   const saveDefaults = useMutation({
     mutationFn: (next: ReaderDefaults) => core.settings.set('readerDefaults', next),
     onError: () => void client.invalidateQueries({ queryKey: settingsKey }),
   });
+  /** The newest defaults, so two quick changes cannot overwrite each other with a stale copy. */
+  const currentDefaults = () => client.getQueryData<ReaderDefaults>(settingsKey) ?? defaults;
+  const changeMode = (mode: ReadingMode, forAll: boolean) => {
+    store.setMode(mode);
+    if (forAll) {
+      // The default for every series; this series follows it, so its own override (if any) goes.
+      const next = { ...currentDefaults(), mode };
+      client.setQueryData(settingsKey, next);
+      saveDefaults.mutate(next);
+      if (manga.readingMode !== null) core.manga.setReadingMode(manga.id, null).then(refreshManga, () => undefined);
+    } else {
+      core.manga.setReadingMode(manga.id, mode).then(refreshManga, () => undefined);
+    }
+  };
+  const useDefaultMode = () => {
+    store.setMode(currentDefaults().mode);
+    core.manga.setReadingMode(manga.id, null).then(refreshManga, () => undefined);
+  };
   const toggle = (key: 'showPageNumber' | 'keepAwake' | 'cropBorders', value: boolean) => {
-    const nextDefaults = { ...defaults, [key]: value };
+    const nextDefaults = { ...currentDefaults(), [key]: value };
     client.setQueryData(settingsKey, nextDefaults);
     saveDefaults.mutate(nextDefaults);
   };
@@ -177,7 +192,7 @@ function ReaderBody({ manga, chapters, chapter, pages, defaults, startPage }: { 
       ) : null}
       {state.controlsVisible ? <ReaderControls mangaId={manga.id} mangaTitle={manga.title} chapter={chapter} prev={prev} next={next} state={state} onGoto={(i) => store.goto(i)} onSettings={() => setSettingsOpen(true)} /> : null}
       {!state.controlsVisible && defaults.showPageNumber ? <div className="reader__counter">{`${state.index + 1} / ${total}`}</div> : null}
-      {settingsOpen ? <ReaderSettings mode={state.mode} defaults={defaults} onMode={changeMode} onToggle={toggle} onClose={() => setSettingsOpen(false)} /> : null}
+      {settingsOpen ? <ReaderSettings mode={state.mode} ownMode={manga.readingMode !== null} defaults={defaults} onMode={changeMode} onUseDefault={useDefaultMode} onToggle={toggle} onClose={() => setSettingsOpen(false)} /> : null}
     </div>
   );
 }
