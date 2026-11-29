@@ -149,9 +149,13 @@ describe('removing a repository from the list', () => {
     expect(s.remove).toHaveBeenCalledWith(2);
   });
 
-  it('every row also has a visible Remove button, because a long press is not discoverable', async () => {
+  it('a swipe to the left reveals a Remove button, because a long press is not discoverable', async () => {
     const s = state();
     list(s);
+    const row = await screen.findByRole('link', { name: /Community Mirror/ });
+    fireEvent.touchStart(row, { touches: [{ clientX: 300, clientY: 100 }] });
+    fireEvent.touchMove(row, { touches: [{ clientX: 190, clientY: 100 }] });
+    fireEvent.touchEnd(row, { changedTouches: [{ clientX: 190, clientY: 100 }] });
     await userEvent.click(await screen.findByRole('button', { name: 'Remove Community Mirror' }));
     expect(screen.getByRole('dialog', { name: /Remove Community Mirror\?/ })).toBeInTheDocument();
   });
