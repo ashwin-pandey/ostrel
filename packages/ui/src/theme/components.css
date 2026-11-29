@@ -1154,3 +1154,22 @@ h2.sh,
   flex: none;
   color: var(--fg-3);
 }
+
+/* ---------- Expandable text ---------- */
+.expandable__text {
+  white-space: pre-line; /* keep the line breaks of the text */
+  overflow-wrap: anywhere;
+}
+.expandable__text--clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: var(--expandable-lines, 3);
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.expandable__toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0 20px;
+  padding: 0;
+}
