@@ -1,4 +1,4 @@
-import type { HistoryItem, HistoryService, SettingsService } from '../core-api';
+import type { HistoryItem, HistorySeries, HistoryService, SettingsService } from '../core-api';
 import type { Ports } from '../ports';
 import { ChapterNotFoundError, InvalidValueError } from '../library/errors';
 
@@ -33,6 +33,19 @@ const toItem = (r: Row): HistoryItem => ({
   readAt: r.read_at,
   durationS: r.duration_s,
 });
+
+type SeriesRow = {
+  manga_id: number;
+  source_id: number;
+  title: string;
+  cover_url: string | null;
+  chapter_id: number;
+  chapter_name: string;
+  last_page_read: number;
+  read_at: number;
+  chapters_read: number;
+  duration_s: number;
+};
 
 const escapeLike = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
@@ -82,6 +95,39 @@ export function createHistoryService(ports: Pick<Ports, 'db' | 'clock'>, options
         [...params, limit],
       );
       return rows.map(toItem);
+    },
+
+    async listBySeries(opts) {
+      // The row that counts for a series is its newest history row: the chapter read last.
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (opts.before !== undefined) {
+        where.push('h.read_at < ?');
+        params.push(opts.before);
+      }
+      if (opts.search && opts.search !== '') {
+        where.push("lower(m.title) LIKE ? ESCAPE '\\'");
+        params.push(`%${escapeLike(opts.search.toLowerCase())}%`);
+      }
+      const limit = Math.min(Math.max(Math.trunc(Number.isFinite(opts.limit) ? opts.limit : 50), 1), MAX_LIMIT);
+      const rows = await db.query<SeriesRow>(
+        `SELECT m.id AS manga_id, m.source_id AS source_id, m.title AS title, m.cover_url AS cover_url,
+                c.id AS chapter_id, c.name AS chapter_name, c.last_page_read AS last_page_read, h.read_at AS read_at,
+                (SELECT COUNT(DISTINCT h2.chapter_id) FROM history h2 JOIN chapter c2 ON c2.id = h2.chapter_id WHERE c2.manga_id = m.id) AS chapters_read,
+                (SELECT COALESCE(SUM(h4.duration_s), 0) FROM history h4 JOIN chapter c4 ON c4.id = h4.chapter_id WHERE c4.manga_id = m.id) AS duration_s
+         FROM history h JOIN chapter c ON c.id = h.chapter_id JOIN manga m ON m.id = c.manga_id
+         WHERE h.id = (SELECT h3.id FROM history h3 JOIN chapter c3 ON c3.id = h3.chapter_id WHERE c3.manga_id = m.id ORDER BY h3.read_at DESC, h3.id DESC LIMIT 1)
+         ${where.length ? `AND ${where.join(' AND ')}` : ''}
+         ORDER BY h.read_at DESC, h.id DESC LIMIT ?`,
+        [...params, limit],
+      );
+      return rows.map(
+        (r): HistorySeries => ({ mangaId: r.manga_id, sourceId: r.source_id, mangaTitle: r.title, coverUrl: r.cover_url, chapterId: r.chapter_id, chapterName: r.chapter_name, lastPage: r.last_page_read, readAt: r.read_at, chaptersRead: r.chapters_read, durationS: r.duration_s }),
+      );
+    },
+
+    async removeSeries(mangaId) {
+      await db.exec('DELETE FROM history WHERE chapter_id IN (SELECT id FROM chapter WHERE manga_id = ?)', [mangaId]);
     },
 
     async remove(historyId) {

@@ -70,6 +70,8 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
     ...invoker,
     ...createSourcePreferences(ports, { invoke: invoker.invoke }),
     jvmStatus: (): Promise<JvmStatus> => (ports.jvm ? ports.jvm.status() : Promise.resolve({ state: 'unavailable', detail: 'This device cannot run Android extensions.' })),
+    subscribeCallState: (listener: Parameters<NonNullable<typeof jvmBridge>['onCallState']>[0]) => jvmBridge?.onCallState(listener) ?? (() => undefined),
+    verifyingSources: async () => jvmBridge?.verifyingSources() ?? [],
     contactedDomains: hostPolicy.contactedDomains,
     approveHost: hostPolicy.approveHost,
     revokeHost: hostPolicy.revokeHost,

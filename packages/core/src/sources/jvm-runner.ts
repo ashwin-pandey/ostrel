@@ -14,6 +14,8 @@ export type JvmRunnerOptions = {
   gate?: JvmCallGate;
   /** Sleeps between the retries of a `busy` answer (default: a real timer). Core passes its clock's. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Longest one challenge solve may last, in ms, while the call's own clock is stopped (default 120 s). */
+  solveMs?: number;
   /** Longest the start of the JVM plus the load of a package may take, before the call's own clock starts (default 10 minutes, the jar's cap). */
   prepareMs?: number;
 };
@@ -34,6 +36,9 @@ export class JvmBusyError extends SandboxError {
   }
 }
 
+/** Solves per call that stop its clock (a third one does not), each at most `solveMs`. */
+export const MAX_SOLVES = 2;
+export const SOLVE_MS = 120_000;
 export const BUSY_RETRIES = 3;
 export const BUSY_RETRY_MS = 250;
 
@@ -48,6 +53,12 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
   const watchdogMs = opts.watchdogMs ?? 45_000;
   let disposed = false;
   let starting: Promise<void> | undefined;
+  /** The pausable clocks of the calls that are running, by core's call id, so a solve event can stop the right one. */
+  const clocks = new Map<string, { start(): void; end(): void }>();
+  const solveMs = opts.solveMs ?? SOLVE_MS;
+  const unsubscribe = jvm.onWebViewEvent((event) => {
+    if (event.kind === 'solve' && 'state' in event) clocks.get(event.callId)?.[event.state === 'started' ? 'start' : 'end']();
+  });
 
   async function ensureRunning(): Promise<void> {
     const status = await jvm.status();
@@ -117,11 +128,43 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
     // Settles first: the JVM answer, the budget, or the caller's abort. Either of the last two also stops the work in the JVM.
+    let solveTimer: ReturnType<typeof setTimeout> | undefined;
     const ended = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        inner.abort();
-        reject(new SandboxTimeout(`source call exceeded its wall-clock budget of ${budgetMs} ms`, { fatal: true }));
-      }, budgetMs);
+      // The call's own clock: it stops while the host solves a challenge for this call (at most MAX_SOLVES times, each at most
+      // `solveMs`), so the time spent waiting for the person's site check is not charged to the source.
+      let remaining = budgetMs;
+      let armedAt = 0;
+      let solving = false;
+      let solves = 0;
+      const arm = () => {
+        armedAt = performance.now();
+        timer = setTimeout(() => {
+          inner.abort();
+          reject(new SandboxTimeout(`source call exceeded its wall-clock budget of ${budgetMs} ms`, { fatal: true }));
+        }, remaining);
+      };
+      arm();
+      if (req.callId !== undefined) {
+        clocks.set(req.callId, {
+          start() {
+            if (solving || solves >= MAX_SOLVES) return;
+            solves++;
+            solving = true;
+            if (timer !== undefined) clearTimeout(timer);
+            remaining = Math.max(1, remaining - (performance.now() - armedAt));
+            solveTimer = setTimeout(() => {
+              inner.abort();
+              reject(new SandboxTimeout(`the site verification took longer than ${Math.round(solveMs / 1000)} s`, { fatal: true }));
+            }, solveMs);
+          },
+          end() {
+            if (!solving) return;
+            solving = false;
+            if (solveTimer !== undefined) clearTimeout(solveTimer);
+            arm();
+          },
+        });
+      }
       onAbort = () => {
         inner.abort();
         reject(aborted());
@@ -140,6 +183,8 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
       throw err;
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      if (solveTimer !== undefined) clearTimeout(solveTimer);
+      if (req.callId !== undefined) clocks.delete(req.callId);
       if (onAbort) req.signal?.removeEventListener('abort', onAbort);
     }
   }
@@ -197,6 +242,7 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
     },
     dispose() {
       disposed = true;
+      unsubscribe();
     },
   };
 }
