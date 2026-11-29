@@ -9,12 +9,21 @@ import { MAX_INDEX_BYTES, RepoIndexError, gunzipCapped } from './repo-index';
 
 export type ApkIndexErrorCode = 'INVALID' | 'TOO_LARGE' | 'BAD_KEY';
 
+const USER_MESSAGES: Record<ApkIndexErrorCode, string> = {
+  INVALID: 'This address is not a repository index. Try the address that ends in index.min.json.',
+  TOO_LARGE: 'This repository index is too large to read.',
+  BAD_KEY: 'This repository does not carry a valid signing key, so it cannot be added.',
+};
+
 export class ApkIndexError extends Error {
   readonly code: ApkIndexErrorCode;
+  /** A short sentence for the person using the app; `message` keeps the technical text for the log. */
+  readonly userMessage: string;
   constructor(code: ApkIndexErrorCode, message: string) {
     super(message);
     this.name = 'ApkIndexError';
     this.code = code;
+    this.userMessage = USER_MESSAGES[code];
   }
 }
 

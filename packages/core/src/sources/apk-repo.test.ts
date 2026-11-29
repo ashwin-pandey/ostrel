@@ -90,9 +90,9 @@ describe('APK repositories: preview and add (ITT-98 J5.1)', () => {
     ports.http.route((r) => r.url.pathAndQuery === '/main/index.min.json', () => ({ status: 200, headers: {}, body: list }));
     const legacyUrl = `${APK_BASE}/index.min.json`;
     expect(await core.repos.preview(legacyUrl, { kind: 'apk' })).toMatchObject({ name: 'Old', sourceCount: 1, signingKey: APK_SIGNER });
-    // a store served at an address that is not index.min.json is not read as a legacy repository
+    // a legacy repo.json at any other address derives its sibling index.min.json (ITT-98 L17)
     ports.http.route((r) => r.url.pathAndQuery === '/main/other.json', () => ({ status: 200, headers: {}, body: meta }));
-    await expect(core.repos.preview(`${APK_BASE}/other.json`, { kind: 'apk' })).rejects.toBeInstanceOf(ApkIndexError);
+    expect(await core.repos.preview(`${APK_BASE}/other.json`, { kind: 'apk' })).toMatchObject({ name: 'Old', sourceCount: 1 });
     const repo = await core.repos.add(legacyUrl, ACK, { kind: 'apk' });
     expect(repo.kind).toBe('apk');
   });
