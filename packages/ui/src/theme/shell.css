@@ -5,18 +5,21 @@
   --logo-left: var(--rust-500);
   --logo-right: var(--sun-400);
 }
+/* Fills carry white text in both schemes (decision D7). The logo rust is too light for small white text, so in the dark scheme the
+   primary fill is the darker rust (white 5.8:1) and its pressed state is darker still, never lighter. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --logo-left: #e8764f;
-    /* White on this rust is 2.94:1, so fills carry dark text. */
-    --brand-fill: #e8764f;
-    --fg-on-brand: var(--ink-800);
+    --brand-fill: var(--rust-600);
+    --brand-fill-pressed: #9a3418;
+    --fg-on-brand: #fff;
   }
 }
 :root[data-theme='dark'] {
   --logo-left: #e8764f;
-  --brand-fill: #e8764f;
-  --fg-on-brand: var(--ink-800);
+  --brand-fill: var(--rust-600);
+  --brand-fill-pressed: #9a3418;
+  --fg-on-brand: #fff;
 }
 
 * {

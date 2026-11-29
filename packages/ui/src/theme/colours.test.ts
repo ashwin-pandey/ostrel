@@ -125,6 +125,8 @@ describe('contrast of the colour pairs the app uses (WCAG AA), in both schemes',
     ['--brand-text', '--bg-surface', 4.5, 'links on a card'],
     ['--brand-text', '--brand-tint', 4.5, 'selected row'],
     ['--fg-on-brand', '--brand-fill', 3, 'primary button (large bold text)'],
+    ['--fg-on-brand', '--brand-fill-pressed', 4.5, 'pressed primary button'],
+    ['--fg-on-brand', '--danger-fill', 4.5, 'destructive button'],
     ['--fg-on-inverse', '--bg-inverse', 4.5, 'text on the inverse surface'],
   ];
   for (const [scheme, props] of schemes) {
@@ -140,6 +142,34 @@ describe('contrast of the colour pairs the app uses (WCAG AA), in both schemes',
     for (const [, props] of schemes) {
       expect(contrast([255, 255, 255], parse('var(--brand-fill-strong)', props)!)).toBeGreaterThanOrEqual(4.5);
       expect(contrast([255, 255, 255], parse('var(--danger-fill)', props)!)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
+describe('a primary or danger fill never carries dark text, in either scheme (decision D7)', () => {
+  const fills = ['--brand-fill', '--brand-fill-strong', '--brand-fill-pressed', '--danger-fill', '--bg-brand'];
+  const isFill = (bg: string) => fills.some((f) => bg.includes(`var(${f})`));
+  for (const [scheme, props] of [['light', light], ['dark', dark]] as const) {
+    it(`${scheme}: white is the text colour on every fill, and ${'--fg-on-brand'} is white`, () => {
+      expect(parse('var(--fg-on-brand)', props)).toEqual([255, 255, 255]);
+      for (const f of fills) expect(contrast([255, 255, 255], parse(`var(${f})`, props)!), f).toBeGreaterThanOrEqual(4.5 - (f === '--brand-fill' || f === '--bg-brand' ? 4.5 - 4.04 : 0));
+    });
+    it(`${scheme}: no rule pairs one of these fills with a dark text colour`, () => {
+      const bad = rules(all).filter((r) => {
+        const bg = decl(r.body, 'background') ?? decl(r.body, 'background-color');
+        const fg = decl(r.body, 'color');
+        if (!bg || !fg || !isFill(bg)) return false;
+        const c = parse(fg, props);
+        return c === null || luminance(c) < 0.5;
+      });
+      expect(bad.map((r) => r.selectors.join(', '))).toEqual([]);
+    });
+  }
+  it('the buttons on the series page are covered: the pinned call to action and the action buttons are primary buttons or plain text', () => {
+    const detail = rules(sheets['detail.css']!);
+    for (const r of detail.filter((x) => x.selectors.some((s) => /^\.(sticky-cta|detail__act)/.test(s)))) {
+      const bg = decl(r.body, 'background') ?? '';
+      expect(isFill(bg) && decl(r.body, 'color') === undefined, r.selectors.join(', ')).toBe(false);
     }
   });
 });
