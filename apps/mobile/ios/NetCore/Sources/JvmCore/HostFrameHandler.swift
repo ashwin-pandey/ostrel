@@ -97,6 +97,8 @@ public final class HostFrameHandler {
     private var nextId = 0
     /// Net requests in flight, by request id, with the call each belongs to (S-03).
     private var netCallOf: [String: String] = [:]
+    /// The package of each call in flight, to check the package a request says it belongs to.
+    private var callPackage: [String: String] = [:]
     public static let maxNetInFlightPerCall = 8
     public static let maxNetInFlightTotal = 32
     public var netInFlightCount: Int { netInFlight.count }
@@ -167,6 +169,7 @@ public final class HostFrameHandler {
         }
         let id = newRequestId()
         pending[id] = completion
+        callPackage[id] = pkg
         var frame: [String: Any] = ["v": 1, "t": "rpc.call", "id": id, "pkg": pkg, "method": method, "args": args, "timeoutMs": timeoutMs]
         if let sourceKey { frame["sourceKey"] = sourceKey }
         emit(frame)
@@ -230,15 +233,32 @@ public final class HostFrameHandler {
         for id in inFlight { netAbort?(id) }
         let all = pending
         pending = [:]
+        callPackage = [:]
         for (_, done) in all { done(.failure(RpcError(code: "internal", message: "connection closed"))) }
     }
 
     public func receive(_ data: Data) {
         switch FrameEnvelope.parse(data) {
-        case .failure(.tooLarge): close(4413)
+        case .failure(.tooLarge): refuseOversized(data)
         case .failure: close(4400)
         case .success(let frame): handle(frame)
         }
+    }
+
+    /// A frame over the limit used to close the whole channel, so one oversized request from one extension ended every extension's
+    /// calls. A `net.request` is now answered with `net.err` (too_large) and the channel stays; anything else, or a frame whose header
+    /// cannot be read from its first bytes, still closes it.
+    private func refuseOversized(_ data: Data) {
+        let head = String(decoding: data.prefix(1024), as: UTF8.self)
+        func match(_ pattern: String) -> String? {
+            guard let r = head.range(of: pattern, options: .regularExpression) else { return nil }
+            return String(head[r])
+        }
+        guard match("\"t\"\\s*:\\s*\"net\\.request\"") != nil,
+              let found = match("\"id\"\\s*:\\s*\"[A-Za-z0-9_-]{1,64}\""),
+              let id = found.split(separator: "\"").dropFirst(2).first.map(String.init) else { return close(4413) }
+        flow("[JvmServer] <- net.request too large id=\(id)")
+        netErr(id, "too_large", "the request frame is over 1 MiB")
     }
 
     private func handle(_ frame: FrameEnvelope) {
@@ -280,6 +300,7 @@ public final class HostFrameHandler {
 
     private func finish(_ id: String, _ obj: [String: Any]) {
         guard let done = pending.removeValue(forKey: id) else { return }
+        callPackage[id] = nil
         for (viewId, v) in views where v.callId == id { closeView(viewId) }
         coordinator.finish(callId: id)
         if (obj["ok"] as? Bool) == true {
@@ -297,6 +318,10 @@ public final class HostFrameHandler {
     private func handleNet(_ id: String, _ obj: [String: Any]) {
         guard let callId = obj["callId"] as? String, let method = obj["method"] as? String, let url = obj["url"] as? String else { return close(4400) }
         guard Self.allowedMethods.contains(method) else { return netErr(id, "unsupported_method", "only GET, POST and HEAD") }
+        // The jar says which package a request belongs to; it has to be the package of the call the host knows under that id.
+        if let claimed = obj["package"] {
+            guard let pkg = claimed as? String, Self.isSafePkg(pkg), callPackage[callId] == pkg else { return netErr(id, "blocked", "the request does not belong to that call's package") }
+        }
         let body = obj["body"] as? [String: Any]
         let file = body?["file"] as? String
         if let file, !FrameEnvelope.isSafeFileName(file) { return netErr(id, "blocked", "bad body file name") }
