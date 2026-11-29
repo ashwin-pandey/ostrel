@@ -46,3 +46,12 @@ export function hostOf(url: string): string {
 
 /** Only an https address with a host passes; core validates strictly again. */
 export const looksLikeHttpsUrl = (value: string): boolean => /^https:\/\/[^\s/?#]+\S*$/i.test(value.trim());
+
+const KIB = 1024;
+/** Sizes as the app counts them (binary units, shown as KB, MB, GB): "5 GB", "1.2 GB", "320 MB". */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  if (bytes >= KIB ** 3) return `${String(Math.round((bytes / KIB ** 3) * 10) / 10)} GB`;
+  if (bytes >= KIB ** 2) return `${Math.round(bytes / KIB ** 2)} MB`;
+  return `${Math.max(1, Math.round(bytes / KIB))} KB`;
+}

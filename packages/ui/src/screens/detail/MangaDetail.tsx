@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpDown, CheckCheck, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
+import { ArrowUpDown, CheckCheck, Download, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Category, Manga } from '@ostrel/core';
 import { useLocation, useNavigate, useParams } from 'react-router';
@@ -17,12 +17,15 @@ import { describeError } from '../browse/errors';
 import { useSourceEntries } from '../browse/queries';
 import { libraryKeys } from '../library/queries';
 import { FROM_SERIES } from '../reader/navigation';
+import { DownloadSheet } from '../downloads/DownloadSheet';
+import { useOffline } from '../../offline/types';
+import { useDownloads, useRefreshOnDownloaded } from '../downloads/useDownloads';
 import { CategoryPickerSheet } from './CategoryPickerSheet';
 import { availableSorts, sortChapters, useChapterSort } from './chapter-sort';
 import { ChapterList } from './ChapterList';
 import { ChapterSortSheet } from './ChapterSortSheet';
 import { ChapterSelectionBar } from './ChapterSelectionBar';
-import { resumeTarget, useChapterActions, useManga, useRefreshManga, useSetInLibrary } from './queries';
+import { mangaKeys, resumeTarget, useChapterActions, useManga, useRefreshManga, useSetInLibrary } from './queries';
 
 const STATUS: Record<Manga['status'], { label: string; tone: ChipTone }> = {
   unknown: { label: 'Unknown', tone: 'ink' },
@@ -70,6 +73,11 @@ export function MangaDetail() {
   const [picker, setPicker] = useState<Category[] | null>(null);
   const [chapterSort, setChapterSort] = useChapterSort(mangaId);
   const [sortOpen, setSortOpen] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
+  const downloads = useDownloads();
+  useRefreshOnDownloaded(mangaId, mangaKeys.one);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const offline = useOffline();
 
   const openInBrowser = useMutation({
     mutationFn: async () => {
@@ -107,6 +115,9 @@ export function MangaDetail() {
   const sortOptions = availableSorts(chapters);
   const sortInUse = sortOptions.includes(chapterSort) ? chapterSort : 'source';
   const sorted = sortChapters(chapters, sortInUse);
+  const activity = new Map<number, 'queued' | 'running' | 'failed'>();
+  for (const i of downloads.items) if (i.state !== 'done') activity.set(i.chapterId, i.state);
+  const inQueue = new Set([...activity].filter(([, state]) => state !== 'failed').map(([id]) => id));
   const chapterCount = `${chapters.length} chapter${chapters.length === 1 ? '' : 's'}`;
   const description = manga.description ?? '';
   const long = description.length > DESCRIPTION_CLAMP;
@@ -172,6 +183,10 @@ export function MangaDetail() {
             <button type="button" className={`detail__act${manga.inLibrary ? ' detail__act--on' : ''}`} disabled={setInLibrary.isPending} onClick={() => void toggleLibrary()}>
               <Heart size={22} strokeWidth={1.5} fill={manga.inLibrary ? 'currentColor' : 'none'} aria-hidden="true" />
               {manga.inLibrary ? 'In library' : 'Add to library'}
+            </button>
+            <button type="button" className="detail__act" aria-label="Download chapters" onClick={() => setDownloadOpen(true)}>
+              <Download size={22} strokeWidth={1.5} aria-hidden="true" />
+              Download
             </button>
             <button type="button" className="detail__act" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
               <RefreshCw size={22} strokeWidth={1.5} aria-hidden="true" />
@@ -239,7 +254,7 @@ export function MangaDetail() {
       {refresh.isPending && chapters.length === 0 ? (
         <Loader label="Loading chapters" />
       ) : (
-        <ChapterList chapters={sorted} mangaId={mangaId} selected={selected} onToggle={toggle} onBeginSelection={(id) => setSelected(new Set([id]))} />
+        <ChapterList chapters={sorted} mangaId={mangaId} activity={activity} selected={selected} onToggle={toggle} onBeginSelection={(id) => setSelected(new Set([id]))} />
       )}
 
       {selected ? (
@@ -250,6 +265,13 @@ export function MangaDetail() {
           onRead={() => actions.setRead.mutate({ ids: [...selected], read: true }, finishSelection)}
           onUnread={() => actions.setRead.mutate({ ids: [...selected], read: false }, finishSelection)}
           onBookmark={() => actions.setBookmark.mutate({ ids: [...selected], bookmark: !chosen.every((c) => c.bookmark) }, finishSelection)}
+          onDownload={() => {
+            setDownloadError(null);
+            offline.downloads.enqueue([...selected]).then(
+              () => setSelected(null),
+              (e: unknown) => setDownloadError(describeError(e)),
+            );
+          }}
         />
       ) : target ? (
         <Link to={mangaRoutes.read(mangaId, target.chapter.id)} state={FROM_SERIES} className="btn btn--primary sticky-cta">
@@ -258,6 +280,8 @@ export function MangaDetail() {
         </Link>
       ) : null}
 
+      {downloadError ? <InlineError message={downloadError} /> : null}
+      {downloadOpen ? <DownloadSheet mangaTitle={manga.title} chapters={chapters} inQueue={inQueue} onClose={() => setDownloadOpen(false)} /> : null}
       {sortOpen ? <ChapterSortSheet options={sortOptions} value={sortInUse} onChange={setChapterSort} onClose={() => setSortOpen(false)} /> : null}
 
       {picker ? (

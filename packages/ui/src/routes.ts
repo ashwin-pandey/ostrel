@@ -27,6 +27,8 @@ export const moreRoutes = {
   installStatus: '/more/advanced/install-status',
   about: '/more/about',
   categories: '/more/categories',
+  downloads: '/more/downloads',
+  storage: '/more/storage',
 } as const;
 
 /** A series' own screen, and the reader for one of its chapters (the reader screen is built in the reader task). */

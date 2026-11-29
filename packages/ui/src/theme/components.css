@@ -802,3 +802,115 @@ h2.sh,
 .btn--touch {
   min-height: 44px;
 }
+
+/* ---------- Downloads queue ---------- */
+.dq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 20px 8px;
+}
+.dq-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  position: relative;
+}
+.dq-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-2);
+}
+.dq-row .grow {
+  flex: 1;
+  min-width: 0;
+}
+.dq-row .t {
+  display: block;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dq-row .s {
+  display: block;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+.dq-state {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-3);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dq-state--err {
+  color: var(--rust-600);
+}
+
+/* ---------- Data and storage ---------- */
+.usage-card {
+  margin: 0 16px 12px;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid var(--border-2);
+  border-radius: 14px;
+}
+.usage-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.usage-card__total {
+  margin: 0;
+  font-size: 22px;
+}
+.usage__bar {
+  display: flex;
+  height: 12px;
+  margin: 10px 0;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--ink-100);
+}
+.usage__seg--downloads {
+  background: var(--brand-fill);
+}
+.usage__seg--imageCache {
+  background: var(--sun-400);
+}
+.usage__seg--database {
+  background: var(--ink-500);
+}
+.usage__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.usage__dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+.field--select {
+  height: 40px;
+  min-width: 96px;
+}

@@ -1,10 +1,7 @@
 import { Bookmark, Download, Eye, EyeOff } from 'lucide-react';
 
-/**
- * The dark action bar of selection mode (mock 18). Download is shown but off: downloads are built with offline
- * reading, and a button that does nothing must not look available.
- */
-export function ChapterSelectionBar({ count, allBookmarked, busy, onRead, onUnread, onBookmark }: { count: number; allBookmarked: boolean; busy: boolean; onRead: () => void; onUnread: () => void; onBookmark: () => void }) {
+/** The dark action bar of selection mode (mock 18). Download queues the selected chapters. */
+export function ChapterSelectionBar({ count, allBookmarked, busy, onRead, onUnread, onBookmark, onDownload }: { count: number; allBookmarked: boolean; busy: boolean; onRead: () => void; onUnread: () => void; onBookmark: () => void; onDownload: () => void }) {
   const off = busy || count === 0;
   return (
     <div className="actbar" role="toolbar" aria-label="Chapter actions">
@@ -16,7 +13,7 @@ export function ChapterSelectionBar({ count, allBookmarked, busy, onRead, onUnre
         <EyeOff size={22} strokeWidth={1.5} aria-hidden="true" />
         Unread
       </button>
-      <button type="button" disabled title="Downloads arrive with offline reading">
+      <button type="button" disabled={off} onClick={onDownload}>
         <Download size={22} strokeWidth={1.5} aria-hidden="true" />
         Download
       </button>

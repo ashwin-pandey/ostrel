@@ -23,6 +23,8 @@ describe('More', () => {
     const link = (name: string) => screen.getByRole('link', { name: new RegExp(name) });
     expect(link('Sources')).toHaveAttribute('href', '/browse');
     expect(link('Backup and restore')).toHaveAttribute('href', '/more/backup');
+    expect(link('Downloads')).toHaveAttribute('href', '/more/downloads');
+    expect(link('Data and storage')).toHaveAttribute('href', '/more/storage');
     expect(link('Advanced')).toHaveAttribute('href', '/more/advanced');
     expect(link('About and legal')).toHaveAttribute('href', '/more/about');
   });

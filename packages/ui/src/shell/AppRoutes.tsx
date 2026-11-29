@@ -4,6 +4,8 @@ import { AddRepository } from '../screens/browse/AddRepository';
 import { GlobalSearch } from '../screens/browse/GlobalSearch';
 import { SourceCatalogue } from '../screens/browse/SourceCatalogue';
 import { Categories } from '../screens/library/Categories';
+import { DownloadQueue } from '../screens/downloads/DownloadQueue';
+import { DataAndStorage } from '../screens/storage/DataAndStorage';
 import { MangaDetail } from '../screens/detail/MangaDetail';
 import { History } from '../screens/history/History';
 import { Library } from '../screens/library/Library';
@@ -44,6 +46,8 @@ export function AppRoutes() {
         <Route path={moreRoutes.backup} element={<Backup />} />
         <Route path={moreRoutes.about} element={<About />} />
         <Route path={moreRoutes.categories} element={<Categories />} />
+        <Route path={moreRoutes.downloads} element={<DownloadQueue />} />
+        <Route path={moreRoutes.storage} element={<DataAndStorage />} />
         <Route path={moreRoutes.advanced} element={<Advanced />} />
         <Route path={moreRoutes.installStatus} element={<InstallStatus />} />
         <Route path="*" element={<Navigate to={routes.library} replace />} />

@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { createReaderStore, tapAction, type Chapter, type ImageRequest, type Manga, type ReaderDefaults, type ReadingMode } from '@ostrel/core';
+import { createReaderStore, tapAction, type Chapter, type Core, type ImageRequest, type Manga, type ReaderDefaults, type ReadingMode } from '@ostrel/core';
 import type { Page } from '@ostrel/shared';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { Loader } from '../../brand/Loader';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineError } from '../../components/InlineError';
+import type { OfflineCore, PageRef } from '../../offline/types';
 import { usePlatform } from '../../platform/Platform';
 import { useCore } from '../../shell/CoreProvider';
 import { describeError } from '../browse/errors';
@@ -38,7 +39,7 @@ export function Reader({ mangaId, chapterId, startPage }: { mangaId: number; cha
   const novel = detail.data?.manga.contentType === 'novel';
   const pages = useQuery({
     queryKey: ['pages', chapterId],
-    queryFn: () => core.chapters.pages(chapterId),
+    queryFn: () => loadPages(core, chapterId, detail.data?.manga.sourceId ?? 0),
     enabled: detail.isSuccess && !novel,
     retry: false,
     staleTime: 5 * 60_000,
@@ -80,7 +81,28 @@ export function Reader({ mangaId, chapterId, startPage }: { mangaId: number; cha
         <Loader />
       </div>
     );
-  return <ReaderBody manga={detail.data.manga} chapters={detail.data.chapters} chapter={chapter} pages={pages.data} defaults={defaults.data} startPage={startPage} />;
+  return <ReaderBody manga={detail.data.manga} chapters={detail.data.chapters} chapter={chapter} pages={pages.data.pages} refs={pages.data.refs} defaults={defaults.data} startPage={startPage} />;
+}
+
+type Loaded = { pages: Page[]; refs: PageRef[] };
+
+/**
+ * The pages of a chapter as the reader shows them. `chapters.pageRefs` says where each page is: a downloaded chapter is
+ * local files, anything else is remote (read through the image service). A Core that cannot answer yet falls back to
+ * the remote page list, which is what every chapter used before downloads.
+ */
+async function loadPages(core: Core, chapterId: number, sourceId: number): Promise<Loaded> {
+  const offline = core as unknown as OfflineCore;
+  if (typeof offline.chapters.pageRefs === 'function') {
+    try {
+      const refs = await offline.chapters.pageRefs(chapterId);
+      if (refs.length > 0) return { refs, pages: refs.map((r): Page => (r.kind === 'remote' ? { url: r.url, ...(r.imageUrl ? { imageUrl: r.imageUrl } : {}), ...(r.headers ? { headers: r.headers } : {}) } : { url: `local:${r.path}` })) };
+    } catch (e) {
+      if (!(e instanceof Error && e.name === 'NotImplementedError')) throw e;
+    }
+  }
+  const pages = await core.chapters.pages(chapterId);
+  return { pages, refs: pages.map((p): PageRef => ({ kind: 'remote', sourceId, url: p.url, ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}), ...(p.headers ? { headers: p.headers } : {}) })) };
 }
 
 function neighbours(chapters: Chapter[], current: Chapter): { prev: Chapter | null; next: Chapter | null } {
@@ -94,7 +116,7 @@ function neighbours(chapters: Chapter[], current: Chapter): { prev: Chapter | nu
   return { prev, next };
 }
 
-function ReaderBody({ manga, chapters, chapter, pages, defaults, startPage }: { manga: Manga; chapters: Chapter[]; chapter: Chapter; pages: Page[]; defaults: ReaderDefaults; startPage: number | undefined }) {
+function ReaderBody({ manga, chapters, chapter, pages, refs, defaults, startPage }: { manga: Manga; chapters: Chapter[]; chapter: Chapter; pages: Page[]; refs: PageRef[]; defaults: ReaderDefaults; startPage: number | undefined }) {
   const core = useCore();
   const platform = usePlatform();
   const client = useQueryClient();
@@ -115,16 +137,20 @@ function ReaderBody({ manga, chapters, chapter, pages, defaults, startPage }: { 
 
   useReaderProgress(store, chapter.id, total);
 
-  const request = (i: number): ImageRequest => {
-    const p = pages[i]!;
-    return { sourceId: manga.sourceId, url: p.url, ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}), ...(p.headers ? { headers: p.headers } : {}) };
+  const request = (i: number): PageRef => refs[i]!;
+  /** Only remote pages are warmed in the image cache: a local page is a file already. */
+  const warm = (i: number): ImageRequest[] => {
+    const r = refs[i];
+    if (!r || r.kind !== 'remote') return [];
+    const { kind: _kind, ...image } = r;
+    return [image];
   };
 
   // Warm the cache two pages ahead of what is on screen.
   const reach = state.mode === 'webtoon' ? Math.max(...state.decodedIndices) : state.index;
   useEffect(() => {
-    const ahead = [reach + 1, reach + 2].filter((i) => i < total);
-    if (ahead.length > 0) core.images.prefetch(ahead.map(request));
+    const ahead = [reach + 1, reach + 2].filter((i) => i < total).flatMap(warm);
+    if (ahead.length > 0) core.images.prefetch(ahead);
   }, [core, reach, total]);
 
   useEffect(() => {
