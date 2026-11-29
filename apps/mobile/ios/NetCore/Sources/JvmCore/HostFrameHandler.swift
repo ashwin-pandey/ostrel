@@ -15,10 +15,14 @@ public struct JvmNetRequest: Equatable {
     public let bodyFile: String?
     public let bodyBase64: String?
     public let timeoutMs: Int
+    /// The size the jar declared for a file body, when it said.
+    public let bodyBytes: Int?
 }
 
 public enum NetOutcome {
     case response(status: Int, headers: [[String]], finalUrl: String, bodyFile: String?, bytes: Int)
+    /// A small body carried inside the frame (at most 64 KiB), as base64.
+    case inline(status: Int, headers: [[String]], finalUrl: String, bodyBase64: String)
     case failure(code: String, message: String)
 }
 
@@ -68,6 +72,10 @@ public struct WebHooks {
 /// supplies `send`, `close` and `net`. Not thread-safe by itself: the plugin calls it on one serial queue.
 public final class HostFrameHandler {
     public static let maxTimeoutMs = 120_000
+    /// Largest request body the host forwards to core (protocol section 4.2).
+    public static let maxRequestBodyBytes = 2 * 1024 * 1024
+    /// Bodies carried inside a frame as base64 stay under this; anything larger travels as a file (protocol section 5).
+    public static let maxInlineBodyBytes = 64 * 1024
     /// How long core has to store a solve's cookies and ack before the solve is failed (`internal`).
     public static let solvedAckTimeoutSeconds = 10.0
     public static let allowedMethods: Set<String> = ["GET", "POST", "HEAD"]
@@ -76,6 +84,8 @@ public final class HostFrameHandler {
     private let close: (Int) -> Void
     private let net: (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void
     private let web: WebHooks?
+    private let netAbort: ((String) -> Void)?
+    private var netInFlight: Set<String> = []
     private var coordinator = ChallengeCoordinator()
     private var views: [String: (callId: String, host: String)] = [:]
     private var nextView = 0
@@ -90,8 +100,9 @@ public final class HostFrameHandler {
     public private(set) var lastStatus: [String: Any]?
 
     public init(send: @escaping (Data) -> Void, close: @escaping (Int) -> Void,
-                net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void, web: WebHooks? = nil) {
+                net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void, netAbort: ((String) -> Void)? = nil, web: WebHooks? = nil) {
         self.web = web
+        self.netAbort = netAbort
         self.send = send
         self.close = close
         self.net = net
@@ -129,6 +140,9 @@ public final class HostFrameHandler {
     public func connectionClosed() {
         isReady = false
         for viewId in Array(views.keys) { closeView(viewId) }
+        let inFlight = netInFlight
+        netInFlight = []
+        for id in inFlight { netAbort?(id) }
         let all = pending
         pending = [:]
         for (_, done) in all { done(.failure(RpcError(code: "internal", message: "connection closed"))) }
@@ -157,6 +171,8 @@ public final class HostFrameHandler {
         case "status": lastStatus = obj
         case "rpc.result": finish(frame.id, obj)
         case "net.request": handleNet(frame.id, obj)
+        case "net.abort":
+            if let target = obj["target"] as? String, netInFlight.remove(target) != nil { netAbort?(target) }
         case "web.open": handleWebOpen(frame.id, obj)
         case "web.close": handleWebClose(frame.id, obj)
         case "web.eval": webErr(frame.id, "unsupported", "web.eval is not supported")
@@ -189,22 +205,32 @@ public final class HostFrameHandler {
         let file = body?["file"] as? String
         if let file, !FrameEnvelope.isSafeFileName(file) { return netErr(id, "blocked", "bad body file name") }
         let headers = (obj["headers"] as? [[String]]) ?? []
+        let declared = body?["bytes"] as? Int
+        if let declared, declared > Self.maxRequestBodyBytes { return netErr(id, "too_large", "request body over 2 MiB") }
+        let b64 = body?["b64"] as? String
+        if let b64, b64.utf8.count / 4 * 3 > Self.maxInlineBodyBytes { return netErr(id, "too_large", "inline body over 64 KiB; use a file") }
+        guard !netInFlight.contains(id) else { return netErr(id, "internal", "duplicate request id") }
         let request = JvmNetRequest(id: id, callId: callId, method: method, url: url, headers: headers, bodyFile: file,
-                                 bodyBase64: body?["b64"] as? String, timeoutMs: min((obj["timeoutMs"] as? Int) ?? Self.maxTimeoutMs, Self.maxTimeoutMs))
-        var answered = false
+                                    bodyBase64: b64, timeoutMs: min((obj["timeoutMs"] as? Int) ?? Self.maxTimeoutMs, Self.maxTimeoutMs),
+                                    bodyBytes: declared)
+        netInFlight.insert(id)
         net(request) { [weak self] outcome in
-            guard let self, !answered else { return }
-            answered = true
-            switch outcome {
-            case let .failure(code, message): self.netErr(id, code, message)
-            case let .response(status, headers, finalUrl, bodyFile, bytes):
-                let kept = headers.filter { h in
+            // Dropped when the jar aborted the request, the connection closed, or an answer was already sent.
+            guard let self, self.netInFlight.remove(id) != nil else { return }
+            func keep(_ headers: [[String]]) -> [[String]] {
+                headers.filter { h in
                     guard let name = h.first?.lowercased() else { return false }
                     return name != "content-encoding" && name != "content-length"
                 }
-                var frame: [String: Any] = ["v": 1, "t": "net.response", "id": id, "status": status, "headers": kept, "finalUrl": finalUrl]
+            }
+            switch outcome {
+            case let .failure(code, message): self.netErr(id, code, message)
+            case let .response(status, headers, finalUrl, bodyFile, bytes):
+                var frame: [String: Any] = ["v": 1, "t": "net.response", "id": id, "status": status, "headers": keep(headers), "finalUrl": finalUrl]
                 frame["body"] = bodyFile.map { ["file": $0, "bytes": bytes] as [String: Any] } ?? NSNull()
                 self.emit(frame)
+            case let .inline(status, headers, finalUrl, bodyBase64):
+                self.emit(["v": 1, "t": "net.response", "id": id, "status": status, "headers": keep(headers), "finalUrl": finalUrl, "body": ["b64": bodyBase64]])
             }
         }
     }
