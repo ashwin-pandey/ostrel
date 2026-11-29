@@ -100,13 +100,19 @@ enum RequestPolicy {
         (0x30...0x39).contains(b) || (0x41...0x46).contains(b) || (0x61...0x66).contains(b)
     }
 
-    /// The https URL for these components, rebuilt with `URLComponents` and checked back against the request.
-    static func url(for c: RequestComponents) throws -> URL {
-        guard c.scheme == "https" else { throw NetError(.badUrl, "only https is allowed") }
-        guard c.port == 443 else { throw NetError(.badUrl, "only port 443 is allowed") }
+    /// The URL for these components, rebuilt with `URLComponents` and checked back against the request: https on port 443, and plain
+    /// http on port 80 only when the client has been told to allow it (it is off until the address pinning below is wired for it).
+    static func url(for c: RequestComponents, allowPlainHttp: Bool = false) throws -> URL {
+        switch c.scheme {
+        case "https": guard c.port == 443 else { throw NetError(.badUrl, "only port 443 is allowed") }
+        case "http":
+            guard allowPlainHttp else { throw NetError(.badUrl, "only https is allowed") }
+            guard c.port == 80 else { throw NetError(.badUrl, "only port 80 is allowed for http") }
+        default: throw NetError(.badUrl, "only https is allowed")
+        }
         guard isValidHost(c.host) else { throw NetError(.badUrl, "host is not a valid domain name") }
         let encoded = try encodePathAndQuery(c.pathAndQuery)
-        return try build(scheme: "https", host: c.host, port: nil, encoded: encoded)
+        return try build(scheme: c.scheme, host: c.host, port: nil, encoded: encoded)
     }
 
     /// Shared by the https path and the DEBUG fixture path (which uses plain http and a literal address).
@@ -121,8 +127,10 @@ enum RequestPolicy {
         } else {
             comps.percentEncodedPath = encoded
         }
+        // An IPv6 literal is written in brackets in an address and reported without them by `URL.host`.
+        let bare = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
         guard let url = comps.url, url.user == nil, url.password == nil, url.fragment == nil,
-              url.host?.lowercased() == host.lowercased(), url.scheme == scheme else {
+              url.host?.lowercased() == bare.lowercased(), url.scheme == scheme else {
             throw NetError(.badUrl, "the rebuilt address does not match the request")
         }
         return url

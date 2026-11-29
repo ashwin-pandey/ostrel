@@ -800,3 +800,72 @@ describe('the long first load of an extension', () => {
     expect(seen).toHaveLength(1);
   });
 });
+
+describe('status: how many calls the jar runs at once', () => {
+  const running = (extra: Record<string, unknown>) => createIosJvm(plugin({ status: async () => ({ state: 'running', heapMB: 512, ...extra }) }).p).status();
+  it('is passed on while running, so core sizes its gate to it', async () => {
+    expect((await running({ maxCalls: 6 })).maxCalls).toBe(6);
+  });
+  it('is clamped to 1 through 8, and ignored when it is not a whole number', async () => {
+    expect((await running({ maxCalls: 500 })).maxCalls).toBe(8);
+    expect((await running({ maxCalls: 0 })).maxCalls).toBe(1);
+    expect((await running({ maxCalls: 2.5 })).maxCalls).toBeUndefined();
+    expect((await running({ maxCalls: 'many' })).maxCalls).toBeUndefined();
+    expect((await running({})).maxCalls).toBeUndefined();
+  });
+  it('is not reported while the runtime is not running', async () => {
+    expect((await createIosJvm(plugin({ status: async () => ({ state: 'stopped', maxCalls: 4 }) }).p).status()).maxCalls).toBeUndefined();
+  });
+});
+
+describe('what the runtime says about an APK is bounded (S-06)', () => {
+  const answer = (over: Record<string, unknown>) => ({ ...installedFromJar, ...over });
+  const inspect = (over: Record<string, unknown>) => createIosJvm(plugin({ inspectApk: async () => ({ value: answer(over) }) } as never).p).inspectApk({ path: 'a.apk' });
+  const refused = (over: Record<string, unknown>) => expect(inspect(over)).rejects.toMatchObject({ code: 'internal' });
+
+  it.each([[Number.NaN], [Number.POSITIVE_INFINITY], [-1], [1.5], [2 ** 31], [Number.MAX_SAFE_INTEGER + 2]])('versionCode %s is refused', async (n) => {
+    await refused({ versionCode: n });
+  });
+  it.each([[Number.NaN], [-4], [3.5], [100_000]])('libVersion %s is refused', async (n) => {
+    await refused({ libVersion: n });
+  });
+  it('the largest Android version code and zero are fine', async () => {
+    expect((await inspect({ versionCode: 2_147_483_647 })).versionCode).toBe(2_147_483_647);
+    expect((await inspect({ versionCode: 0 })).versionCode).toBe(0);
+  });
+  it('a source key that is empty or too long is refused (a cut key would name another source), a long name is cut', async () => {
+    await refused({ sources: [{ key: '', name: 'S', lang: 'en' }] });
+    await refused({ sources: [{ key: 'k'.repeat(129), name: 'S', lang: 'en' }] });
+    const out = await inspect({ sources: [{ key: 'k', name: 'N'.repeat(500), lang: 'en' }] });
+    expect(out.sources[0]!.name).toHaveLength(200);
+  });
+  it('a language that is not a plain code is refused', async () => {
+    await refused({ sources: [{ key: 'k', name: 'S', lang: 'en US/../x' }] });
+    await refused({ sources: [{ key: 'k', name: 'S', lang: 'l'.repeat(17) }] });
+  });
+  it('at most 500 sources are taken', async () => {
+    const many = Array.from({ length: 800 }, (_, i) => ({ key: `k${i}`, name: 'S', lang: 'en' }));
+    expect((await inspect({ sources: many })).sources).toHaveLength(500);
+  });
+  it('a home address is kept only when it is a plain http or https address of reasonable length', async () => {
+    const homes = ['https://ok.example.invalid/', 'http://ok.example.invalid/', 'javascript:alert(1)', 'ftp://x.example.invalid/', 'file:///etc/passwd', 'data:text/html,x', `https://x.example.invalid/${'a'.repeat(3000)}`, 'not a url'];
+    const out = await inspect({ sources: homes.map((homeUrl, i) => ({ key: `k${i}`, name: 'S', lang: 'en', homeUrl })) });
+    expect(out.sources.map((s) => s.homeUrl)).toEqual(['https://ok.example.invalid/', 'http://ok.example.invalid/', undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+  it('permissions are bounded in number and length, and anything but text is dropped', async () => {
+    const perms = [...Array.from({ length: 300 }, (_, i) => `android.permission.P${i}`), 'x'.repeat(500)];
+    const out = await inspect({ androidPermissions: perms });
+    expect(out.androidPermissions).toHaveLength(200);
+    expect(out.androidPermissions!.every((p) => p.length <= 200)).toBe(true);
+    expect((await inspect({ androidPermissions: ['android.permission.INTERNET', 5, 'x'.repeat(500)] })).androidPermissions).toEqual(['android.permission.INTERNET']);
+  });
+  it('the memory readings of the runtime are finite and not negative', async () => {
+    const info = await readJvmRuntimeInfo(plugin({ status: async () => ({ state: 'running', runtimeEmbedded: true, heapMB: Number.NaN, footprintMB: -5, availableMB: Number.POSITIVE_INFINITY }) }).p);
+    expect(info.heapSettingMb).toBeUndefined();
+    expect(info.footprintMb).toBeUndefined();
+    expect(info.availableMb).toBeUndefined();
+  });
+  it('the status heap setting must be a sensible number, and the launch id a short plain string', async () => {
+    expect((await createIosJvm(plugin({ status: async () => ({ state: 'running', heapMB: -3, launchId: 'x'.repeat(200) }) }).p).status())).toEqual({ state: 'running' });
+  });
+});

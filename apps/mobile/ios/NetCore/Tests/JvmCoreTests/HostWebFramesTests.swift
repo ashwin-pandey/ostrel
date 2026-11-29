@@ -13,7 +13,7 @@ final class HostWebFramesTests: XCTestCase {
     var handler: HostFrameHandler!
 
     override func setUp() {
-        sent = []; opened = []; finishSolve = [:]; cancelled = []; solvedEvents = []; solvedDone = nil; timers = []
+        sent = []; opened = []; finishSolve = [:]; cancelled = []; solvedEvents = []; solvedDone = nil; timers = []; runningCalls = [:]
         handler = HostFrameHandler(
             send: { [unowned self] d in sent.append(try! JSONSerialization.jsonObject(with: d) as! [String: Any]) },
             close: { _ in },
@@ -30,8 +30,18 @@ final class HostWebFramesTests: XCTestCase {
     }
 
     private func feed(_ o: [String: Any]) { handler.receive(try! JSONSerialization.data(withJSONObject: o)) }
+    /// The call names these tests use stand for calls the host really has in flight (web.open must belong to one).
+    private var runningCalls: [String: String] = [:]
+    private func running(_ name: String) -> String {
+        if name.range(of: "^c[0-9a-f]{20}$", options: .regularExpression) != nil { return name }
+        if let id = runningCalls[name] { return id }
+        handler.call(pkg: "p.q", method: "m", args: [], timeoutMs: 1000) { _ in }
+        let id = sent.removeLast()["id"] as! String
+        runningCalls[name] = id
+        return id
+    }
     private func open(id: String = "w1", call: String = "c1", url: String = "https://example.invalid/a", ua: String? = HostWebFramesTests.ua, visible: Bool = false) {
-        var f: [String: Any] = ["v": 1, "t": "web.open", "id": id, "callId": call, "url": url, "visible": visible, "timeoutMs": 30_000, "sourceKey": "s1"]
+        var f: [String: Any] = ["v": 1, "t": "web.open", "id": id, "callId": running(call), "url": url, "visible": visible, "timeoutMs": 30_000, "sourceKey": "s1"]
         if let ua { f["userAgent"] = ua }
         feed(f)
     }
@@ -57,7 +67,7 @@ final class HostWebFramesTests: XCTestCase {
         XCTAssertEqual(req.viewId, viewId)
         XCTAssertEqual(req.url, "https://example.invalid/a")
         XCTAssertEqual(req.userAgent, Self.ua)
-        XCTAssertTrue(req.visible)
+        XCTAssertFalse(req.visible) // the host decides, and a first attempt is always hidden (S-01)
         XCTAssertEqual(req.timeoutMs, 30_000)
     }
 

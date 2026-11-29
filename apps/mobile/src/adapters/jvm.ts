@@ -21,6 +21,8 @@ export type NativeStatus = {
   detail?: string;
   /** The jar's own version, from its `ready`. */
   serverVersion?: string;
+  /** How many calls the jar runs at once, from its `ready`. */
+  maxCalls?: number;
 };
 
 export type JvmPluginLike = {
@@ -114,6 +116,27 @@ const BODY_PATH_PATTERN = /^jvm-net\/[A-Za-z0-9._-]{1,64}$/;
 const IO_FILE_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
 const IMAGE_DIR = 'jvm-img';
 
+const MAX_VERSION_CODE = 2_147_483_647; // an Android version code is a 32-bit integer
+const MAX_LIB_VERSION = 10_000;
+const MAX_SOURCES = 500;
+const MAX_SOURCE_KEY = 128;
+const MAX_SOURCE_NAME = 200;
+const MAX_PERMISSIONS = 200;
+const MAX_PERMISSION_LENGTH = 200;
+const MAX_HOME_URL = 2048;
+const LANG_PATTERN = /^[A-Za-z0-9_-]{1,16}$/;
+
+/** A plain http or https address of reasonable length, nothing else (no script, file or data addresses). */
+function isPlainWebAddress(text: string): boolean {
+  if (text.length > MAX_HOME_URL) return false;
+  try {
+    const u = new URL(text);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 const PKG_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 
 /**
@@ -129,24 +152,33 @@ function toInstalled(value: unknown, expectedPkg?: string): JvmInstalled {
   }
   const pkg = answered;
   const sources = v.sources;
-  const okSources =
-    Array.isArray(sources) &&
-    sources.every((s) => typeof s === 'object' && s !== null && typeof (s as Record<string, unknown>).key === 'string' && typeof (s as Record<string, unknown>).name === 'string' && typeof (s as Record<string, unknown>).lang === 'string');
-  if (typeof v.versionCode !== 'number' || typeof v.libVersion !== 'number' || typeof v.signerSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(v.signerSha256) || !okSources) {
+  // Everything the runtime says is untrusted: numbers are whole and in range, lists and strings are bounded, a source key is never
+  // cut (a cut key would name another source), and an address that is not plain http or https is left out.
+  const okSource = (s: unknown): s is Record<string, unknown> =>
+    typeof s === 'object' && s !== null &&
+    typeof (s as Record<string, unknown>).key === 'string' && ((s as Record<string, unknown>).key as string).length >= 1 && ((s as Record<string, unknown>).key as string).length <= MAX_SOURCE_KEY &&
+    typeof (s as Record<string, unknown>).name === 'string' &&
+    typeof (s as Record<string, unknown>).lang === 'string' && LANG_PATTERN.test((s as Record<string, unknown>).lang as string);
+  const okSources = Array.isArray(sources) && sources.every(okSource);
+  const okVersion = Number.isSafeInteger(v.versionCode) && (v.versionCode as number) >= 0 && (v.versionCode as number) <= MAX_VERSION_CODE;
+  const okLib = Number.isSafeInteger(v.libVersion) && (v.libVersion as number) >= 0 && (v.libVersion as number) <= MAX_LIB_VERSION;
+  if (!okVersion || !okLib || typeof v.signerSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(v.signerSha256) || !okSources) {
     throw coded('the extension runtime did not report the version, signer and sources of this APK', 'internal');
   }
   const out: JvmInstalled = {
     pkg,
-    versionCode: v.versionCode,
-    libVersion: v.libVersion,
+    versionCode: v.versionCode as number,
+    libVersion: v.libVersion as number,
     signerSha256: v.signerSha256.toLowerCase(),
-    sources: (sources as Record<string, unknown>[]).map((s) => {
-      const src: JvmInstalled['sources'][number] = { key: s.key as string, name: s.name as string, lang: s.lang as string };
-      if (typeof s.homeUrl === 'string') src.homeUrl = s.homeUrl;
+    sources: (sources as Record<string, unknown>[]).slice(0, MAX_SOURCES).map((s) => {
+      const src: JvmInstalled['sources'][number] = { key: s.key as string, name: (s.name as string).slice(0, MAX_SOURCE_NAME), lang: s.lang as string };
+      if (typeof s.homeUrl === 'string' && isPlainWebAddress(s.homeUrl)) src.homeUrl = s.homeUrl;
       return src;
     }),
   };
-  if (Array.isArray(v.androidPermissions) && v.androidPermissions.every((p) => typeof p === 'string')) out.androidPermissions = v.androidPermissions as string[];
+  if (Array.isArray(v.androidPermissions)) {
+    out.androidPermissions = v.androidPermissions.filter((p): p is string => typeof p === 'string' && p.length <= MAX_PERMISSION_LENGTH).slice(0, MAX_PERMISSIONS);
+  }
   return out;
 }
 
@@ -217,6 +249,11 @@ function abortError(): Error {
   return Object.assign(new Error('the call was aborted'), { name: 'AbortError' });
 }
 
+/** A memory figure the runtime reports: finite and not negative, else it is left out. */
+function sensibleMb(n: unknown): number | undefined {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? n : undefined;
+}
+
 function mapState(native: NativeStatus): JvmStatus {
   if (native.runtimeEmbedded === false) return { state: 'unavailable', detail: 'This build has no extension runtime.' };
   const reason = typeof native.detail === 'string' && native.detail.length > 0 ? native.detail.slice(0, 240) : undefined;
@@ -230,8 +267,9 @@ function mapState(native: NativeStatus): JvmStatus {
     case 'running':
       return {
         state: 'running',
-        ...(native.heapMB === undefined ? {} : { heapLimitMb: native.heapMB }),
-        ...(typeof native.launchId === 'string' && native.launchId.length > 0 ? { launchId: native.launchId } : {}),
+        ...(sensibleMb(native.heapMB) === undefined ? {} : { heapLimitMb: sensibleMb(native.heapMB)! }),
+        ...(typeof native.launchId === 'string' && native.launchId.length > 0 && native.launchId.length <= 64 ? { launchId: native.launchId } : {}),
+        ...(Number.isInteger(native.maxCalls) ? { maxCalls: Math.min(Math.max(native.maxCalls as number, 1), 8) } : {}),
       };
     case 'needsRelaunch':
       return { state: 'error', detail: reason ?? 'Restart the app to run these sources again.' };
@@ -261,9 +299,9 @@ export async function readJvmRuntimeInfo(plugin: JvmPluginLike = registerPlugin<
     return { runtimeEmbedded: false, restartNeeded: false };
   }
   const info: JvmRuntimeInfo = { runtimeEmbedded: n.runtimeEmbedded !== false, restartNeeded: n.restartNeeded === true };
-  if (n.heapMB !== undefined) info.heapSettingMb = n.heapMB;
-  if (n.footprintMB !== undefined) info.footprintMb = n.footprintMB;
-  if (n.availableMB !== undefined) info.availableMb = n.availableMB;
+  if (sensibleMb(n.heapMB) !== undefined) info.heapSettingMb = n.heapMB as number;
+  if (sensibleMb(n.footprintMB) !== undefined) info.footprintMb = n.footprintMB as number;
+  if (sensibleMb(n.availableMB) !== undefined) info.availableMb = n.availableMB as number;
   info.state = n.state;
   if (typeof n.serverVersion === 'string' && /^[A-Za-z0-9._+-]{1,64}$/.test(n.serverVersion)) info.serverVersion = n.serverVersion;
   return info;

@@ -66,3 +66,17 @@ final class JvmStatusReportTests: XCTestCase {
         XCTAssertTrue(r.values.allSatisfy { $0 is String || $0 is Bool || $0 is Int })
     }
 }
+
+final class JvmStatusMaxCallsTests: XCTestCase {
+    func testTheJarsConcurrencyIsReportedWhenKnown() {
+        let s = JvmRuntimeSnapshot(runtimeEmbedded: true, footprintMB: nil, availableMB: nil, heapSettingMB: 512, maxCalls: 6)
+        XCTAssertEqual(JvmStatusReport.make(state: .running, snapshot: s)["maxCalls"] as? Int, 6)
+        let none = JvmRuntimeSnapshot(runtimeEmbedded: true, footprintMB: nil, availableMB: nil, heapSettingMB: 512)
+        XCTAssertNil(JvmStatusReport.make(state: .running, snapshot: none)["maxCalls"])
+    }
+
+    func testItIsClampedAgainLikeTheHandlerDoes() {
+        let s = JvmRuntimeSnapshot(runtimeEmbedded: true, footprintMB: nil, availableMB: nil, heapSettingMB: 512, maxCalls: 500)
+        XCTAssertEqual(JvmStatusReport.make(state: .running, snapshot: s)["maxCalls"] as? Int, HostFrameHandler.maxCallsLimit)
+    }
+}

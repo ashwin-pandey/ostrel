@@ -14,10 +14,12 @@ public struct JvmRuntimeSnapshot: Equatable {
     public let detail: String?
     /// The jar's own version, from its `ready` message; nil until it has said.
     public let serverVersion: String?
+    /// How many calls the jar runs at once, from its `ready`; nil until it has said.
+    public let maxCalls: Int?
 
-    public init(runtimeEmbedded: Bool, footprintMB: Double?, availableMB: Double?, heapSettingMB: Int, launchId: String? = nil, detail: String? = nil, serverVersion: String? = nil) {
+    public init(runtimeEmbedded: Bool, footprintMB: Double?, availableMB: Double?, heapSettingMB: Int, launchId: String? = nil, detail: String? = nil, serverVersion: String? = nil, maxCalls: Int? = nil) {
         self.runtimeEmbedded = runtimeEmbedded; self.footprintMB = footprintMB
-        self.availableMB = availableMB; self.heapSettingMB = heapSettingMB; self.launchId = launchId; self.detail = detail; self.serverVersion = serverVersion
+        self.availableMB = availableMB; self.heapSettingMB = heapSettingMB; self.launchId = launchId; self.detail = detail; self.serverVersion = serverVersion; self.maxCalls = maxCalls
     }
 }
 
@@ -30,6 +32,7 @@ public enum JvmStatusReport {
             "heapMB": JvmLaunchOptions.resolveHeap(stored: s.heapSettingMB),
             "restartNeeded": state == .needsRelaunch,
         ]
+        if let m = s.maxCalls { r["maxCalls"] = min(max(m, 1), HostFrameHandler.maxCallsLimit) }
         if let v = s.serverVersion { r["serverVersion"] = v }
         if let d = s.detail, !d.isEmpty { r["detail"] = d }
         if let id = s.launchId { r["launchId"] = id }

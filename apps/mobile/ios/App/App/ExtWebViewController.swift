@@ -47,13 +47,26 @@ final class ExtWebViewController: UIViewController, WKNavigationDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        navigationItem.title = host // a visible view always says which site it is for
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(userClosed))
         timer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
             guard let self else { return }
             jvmLog(WebFlowLog.timeout(ms: Int(self.timeout * 1000)))
             self.finish(.failed(code: "timeout"))
         }
-        webView.load(URLRequest(url: url))
+        // Plain http, websockets, IP literals and local names are blocked for everything the page loads, not only for navigations.
+        // If the list cannot be compiled the web view is not used at all (it fails closed).
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: ExtWebRules.identifier, encodedContentRuleList: ExtWebRules.json) { [weak self] list, error in
+            DispatchQueue.main.async {
+                guard let self, !self.finished else { return }
+                guard let list else {
+                    jvmLog("[JvmServer] web.rules failed to compile: \(error == nil ? "no list" : "error")")
+                    return self.finish(.failed(code: "internal"))
+                }
+                self.webView.configuration.userContentController.add(list)
+                self.webView.load(URLRequest(url: self.url))
+            }
+        }
     }
 
     @objc private func userClosed() { finish(.failed(code: "aborted")) }
