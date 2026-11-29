@@ -1,5 +1,5 @@
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index 3856019..b017412 100644
+index 3856019..c93cbc7 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -8,7 +8,6 @@ dex2jar = "2.4.33"
@@ -10,16 +10,15 @@ index 3856019..b017412 100644
  protobuf-javalite = "4.35.1"
  
  [libraries]
-@@ -38,7 +37,7 @@ okhttp-core = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+@@ -38,7 +37,6 @@ okhttp-core = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
  okhttp-logging = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "okhttp" }
  okhttp-dnsoverhttps = { module = "com.squareup.okhttp3:okhttp-dnsoverhttps", version.ref = "okhttp" }
  okhttp-brotli = { module = "com.squareup.okhttp3:okhttp-brotli", version.ref = "okhttp" }
 -okhttp-zstd = { module = "com.squareup.okhttp3:okhttp-zstd", version.ref = "okhttp" }
-+aircompressor = { module = "io.airlift:aircompressor", version = "2.0.3" } # Apache-2.0; pure-Java Zstandard
  
  # Javalin api
  jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
-@@ -117,7 +116,6 @@ injekt-core = { module = "com.github.null2264.injekt:injekt-core", version = "41
+@@ -117,7 +115,6 @@ injekt-core = { module = "com.github.null2264.injekt:injekt-core", version = "41
  quickjs4j = "io.roastedroot:quickjs4j:0.0.13"
  quickjs4j-annotations = "io.roastedroot:quickjs4j-annotations:0.0.13"
  quickjs4j-processor = "io.roastedroot:quickjs4j-processor:0.0.13"
@@ -27,7 +26,7 @@ index 3856019..b017412 100644
  protobuf-javalite = { module = "com.google.protobuf:protobuf-javalite", version.ref = "protobuf-javalite" }
  
  [plugins]
-@@ -205,7 +203,6 @@ okhttp = [
+@@ -205,7 +202,6 @@ okhttp = [
      "okhttp-logging",
      "okhttp-dnsoverhttps",
      "okhttp-brotli",
@@ -36,14 +35,10 @@ index 3856019..b017412 100644
  
  settings = [
 diff --git a/server/build.gradle.kts b/server/build.gradle.kts
-index c8749a5..3eb0d37 100644
+index c8749a5..2af4679 100644
 --- a/server/build.gradle.kts
 +++ b/server/build.gradle.kts
-@@ -17,10 +17,10 @@ plugins {
- 
- dependencies {
-     implementation(libs.bundles.okhttp)
-+    implementation(libs.aircompressor)
+@@ -20,7 +20,6 @@ dependencies {
      implementation(libs.bundles.asm)
      implementation(libs.icu4j.charset)
      implementation(libs.quickjs4j)
