@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createIosJvm, type JvmPluginLike } from './jvm';
+import { createIosJvm, readJvmRuntimeInfo, type JvmPluginLike } from './jvm';
 
 const listeners = new Map<string, (data: unknown) => void>();
 const solvedPayload = { callId: 'c1', sourceKey: 's1', url: 'https://example.invalid/a', cookies: [{ name: 'cf_clearance', value: 'v', domain: '.example.invalid', path: '/', secure: true, httpOnly: true }] };
@@ -193,5 +193,30 @@ describe('web solved relay (J7.1)', () => {
     off();
     await tick();
     expect(listeners.has('webSolved')).toBe(false);
+  });
+});
+
+describe('runtime availability and memory info (J8.4 data)', () => {
+  it('a build without the runtime reads as unavailable with a plain reason', async () => {
+    const s = await createIosJvm(plugin({ status: async () => ({ state: 'stopped', runtimeEmbedded: false }) }).p).status();
+    expect(s.state).toBe('unavailable');
+    expect(s.detail).toMatch(/no extension runtime/i);
+  });
+
+  it('readJvmRuntimeInfo returns embedded flag, heap setting and memory readings', async () => {
+    const p = plugin({ status: async () => ({ state: 'running', runtimeEmbedded: true, heapMB: 512, footprintMB: 73, availableMB: 1800, restartNeeded: false }) }).p;
+    expect(await readJvmRuntimeInfo(p)).toEqual({ runtimeEmbedded: true, heapSettingMb: 512, footprintMb: 73, availableMb: 1800, restartNeeded: false });
+  });
+
+  it('missing readings stay absent, and a missing plugin reads as no runtime', async () => {
+    const some = await readJvmRuntimeInfo(plugin({ status: async () => ({ state: 'stopped', runtimeEmbedded: true, heapMB: 256 }) }).p);
+    expect(some).toEqual({ runtimeEmbedded: true, heapSettingMb: 256, restartNeeded: false });
+    const none = await readJvmRuntimeInfo(plugin({ status: async () => { throw new Error('plugin not implemented'); } }).p);
+    expect(none).toEqual({ runtimeEmbedded: false, restartNeeded: false });
+  });
+
+  it('carries no path, address, port or token', async () => {
+    const info = await readJvmRuntimeInfo(plugin({ status: async () => ({ state: 'running', runtimeEmbedded: true, heapMB: 512, footprintMB: 1, availableMB: 2 }) }).p);
+    expect(Object.keys(info).join(',')).not.toMatch(/path|url|port|token|host|address/i);
   });
 });
