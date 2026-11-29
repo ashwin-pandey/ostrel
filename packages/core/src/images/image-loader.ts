@@ -7,6 +7,8 @@ import { createGateway, type Gateway } from '../net/gateway';
 import type { DbTx, JvmPort, Ports } from '../ports';
 import type { JvmBridge } from '../sources/jvm-bridge';
 import { isNotLoaded, type JvmPackageLoader } from '../sources/jvm-loader';
+import type { JvmCallGate } from '../sources/jvm-gate';
+import { BUSY_RETRIES, BUSY_RETRY_MS, isBusy } from '../sources/jvm-runner';
 import { RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError } from '../sources/errors';
 import { toSourcePkg } from '../sources/rows';
 import { ImageError } from './errors';
@@ -27,6 +29,8 @@ export type ImageLoaderOptions = {
   jvmBridge?: JvmBridge;
   /** Loads an Android package again when the JVM forgot it, before and after an image call. */
   jvmLoader?: JvmPackageLoader;
+  /** The queue in front of the JVM: image calls wait here (at most 3 at once, fair between sources, cancellable). */
+  jvmGate?: JvmCallGate;
 };
 
 const DIR = 'cache/images';
@@ -145,7 +149,22 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
         const callBudget = budget();
         const unregister = options.jvmBridge?.register(callId, { sourceId: req.sourceId, budget: callBudget, signal: signal ?? new AbortController().signal, gateway });
         try {
-          const imageCall = () => (options.jvm as JvmPort).fetchImage({ pkg: row.pkg_id, sourceKey: row.source_key, callId, url: imageUrl, headers }, signal ? { signal } : undefined);
+          const rawCall = () => (options.jvm as JvmPort).fetchImage({ pkg: row.pkg_id, sourceKey: row.source_key, callId, url: imageUrl, headers }, signal ? { signal } : undefined);
+          // A place in the gate for the time of the call; a `busy` answer gives it back and is retried after a short wait.
+          const imageCall = async (): Promise<Awaited<ReturnType<typeof rawCall>>> => {
+            for (let attempt = 0; ; attempt++) {
+              const release = options.jvmGate ? await options.jvmGate.acquire('image', { key: row.pkg_id, ...(signal ? { signal } : {}) }) : () => undefined;
+              try {
+                return await rawCall();
+              } catch (e) {
+                if (!isBusy(e)) throw e;
+                if (attempt >= BUSY_RETRIES) throw new ImageError('BUSY', 'the extension runtime is busy');
+              } finally {
+                release();
+              }
+              await clock.sleep(BUSY_RETRY_MS * (attempt + 1), signal);
+            }
+          };
           await options.jvmLoader?.ensure(row.pkg_id, signal ? { signal } : {});
           // A JVM that lost the package (a restart) answers `not_loaded`: load it again and ask once more.
           const out = await imageCall().catch(async (e: unknown) => {

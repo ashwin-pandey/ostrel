@@ -11,6 +11,7 @@ import type { CallRegistry } from './call-registry';
 import { createHostApi, type LogLine } from './host-api';
 import type { JvmBridge } from './jvm-bridge';
 import type { SourceRefusalCode } from './errors';
+import { JvmBusyError } from './jvm-runner';
 import type { SettingValue } from '../core-api';
 import { toSourcePkg } from './rows';
 
@@ -292,6 +293,8 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       if (!state.breach && e instanceof SandboxError && !(e instanceof SandboxTimeout) && !(e instanceof SandboxMemory) && /source has no method/.test(message)) {
         throw new SourceError(message, { code: 'NO_METHOD', causeName: e.name, logs, cause: e });
       }
+      // The runtime was too busy to take the call (after retries): its own state, not the extension's fault, so nothing is counted.
+      if (e instanceof JvmBusyError) throw new SourceError(e.message, { code: 'BUSY', causeName: e.name, logs, cause: e });
       // Strict mode and a device limit (plain http on iOS) are not the extension's fault: they do not count against its health.
       const notItsFault = !state.breach && (refusal === 'BLOCKED_STRICT' || refusal === 'INSECURE_ADDRESS');
       if ((state.breach || e instanceof SandboxError) && !notItsFault) await recordError(pkg.id, state.breach ? `limit reached: ${state.breach}` : message);

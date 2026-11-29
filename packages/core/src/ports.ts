@@ -90,6 +90,8 @@ export type JvmStatus = {
   state: 'unavailable' | 'stopped' | 'starting' | 'running' | 'error';
   /** Heap limit the VM was started with, when running. */
   heapLimitMb?: number;
+  /** Calls the jar takes at once (`maxCalls` from its `ready`); core keeps its own queue inside it. Absent: 4. */
+  maxCalls?: number;
   /** Changes with every launch of the VM; core uses it to send stored extension preferences again after a restart. */
   launchId?: string;
   /** Plain-language reason for `unavailable` or `error`. No addresses, no ports, no tokens. */
