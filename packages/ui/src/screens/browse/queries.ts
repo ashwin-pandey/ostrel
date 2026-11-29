@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InstallPlan, UpdatePlan } from '@ostrel/core';
+import type { RepoKind } from '@ostrel/shared';
 import { useCore } from '../../shell/CoreProvider';
 
 /** All query keys in one place so mutations can invalidate precisely. */
@@ -80,16 +81,18 @@ export function useUpdatePlan(pkgRowId: number | null) {
   });
 }
 
+/** A signed catalog is previewed with the address alone; an Android extension repository also names its kind. */
 export function usePreviewRepo() {
   const core = useCore();
-  return useMutation({ mutationFn: (url: string) => core.repos.preview(url) });
+  return useMutation({ mutationFn: ({ url, kind }: { url: string; kind: RepoKind }) => (kind === 'apk' ? core.repos.preview(url, { kind: 'apk' }) : core.repos.preview(url)) });
 }
 
 export function useAddRepo() {
   const core = useCore();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (url: string) => core.repos.add(url, { understood: true }),
+    // The second acknowledgement is only sent for an Android extension repository, and only the preview screen can reach this after both ticks.
+    mutationFn: ({ url, kind }: { url: string; kind: RepoKind }) => (kind === 'apk' ? core.repos.add(url, { understood: true, understoodUnsandboxed: true }, { kind: 'apk' }) : core.repos.add(url, { understood: true })),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.repos }),
   });
 }

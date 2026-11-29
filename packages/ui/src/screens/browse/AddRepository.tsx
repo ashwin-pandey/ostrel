@@ -1,6 +1,7 @@
 import { Info } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { RepoPreview as Preview } from '@ostrel/core';
+import type { RepoKind } from '@ostrel/shared';
 import { useLocation, useNavigate } from 'react-router';
 import { ScreenBar } from '../../components/ScreenBar';
 import { looksLikeHttpsUrl } from '../../lib/format';
@@ -18,7 +19,8 @@ export function AddRepository() {
   // Only a restored backup hands an address over (its own user's data); the default screen is always empty.
   const handed = (useLocation().state as { url?: unknown } | null)?.url;
   const [url, setUrl] = useState(typeof handed === 'string' ? handed : '');
-  const [previewed, setPreviewed] = useState<{ url: string; preview: Preview } | null>(null);
+  const [kind, setKind] = useState<RepoKind>('catalog');
+  const [previewed, setPreviewed] = useState<{ url: string; kind: RepoKind; preview: Preview } | null>(null);
   const previewRepo = usePreviewRepo();
   const addRepo = useAddRepo();
   const valid = looksLikeHttpsUrl(url);
@@ -27,7 +29,7 @@ export function AddRepository() {
     e.preventDefault();
     if (!valid || previewRepo.isPending) return;
     const trimmed = url.trim();
-    previewRepo.mutate(trimmed, { onSuccess: (preview) => setPreviewed({ url: trimmed, preview }) });
+    previewRepo.mutate({ url: trimmed, kind }, { onSuccess: (preview) => setPreviewed({ url: trimmed, kind, preview }) });
   };
 
   if (previewed) {
@@ -40,7 +42,7 @@ export function AddRepository() {
           addRepo.reset();
           setPreviewed(null);
         }}
-        onAdd={() => addRepo.mutate(previewed.url, { onSuccess: (repo) => navigate(browseRoutes.repo(repo.id), { replace: true }) })}
+        onAdd={() => addRepo.mutate({ url: previewed.url, kind: previewed.kind }, { onSuccess: (repo) => navigate(browseRoutes.repo(repo.id), { replace: true }) })}
       />
     );
   }
@@ -49,6 +51,20 @@ export function AddRepository() {
     <main className="screen">
       <ScreenBar title="Add repository" back={{ to: browseRoutes.repositories, label: 'Cancel' }} />
       <form onSubmit={submit}>
+        <div className="sh" id="repo-kind-label">
+          Repository type
+        </div>
+        <div role="radiogroup" aria-labelledby="repo-kind-label">
+          <label className="check">
+            <input type="radio" name="repo-kind" checked={kind === 'catalog'} onChange={() => setKind('catalog')} />
+            <span>Signed catalog</span>
+          </label>
+          <label className="check">
+            <input type="radio" name="repo-kind" checked={kind === 'apk'} onChange={() => setKind('apk')} />
+            <span>Android extensions</span>
+          </label>
+        </div>
+        {kind === 'apk' ? <p className="help">Android extensions run as code on this device, outside the sandbox that signed catalog sources use.</p> : null}
         <label className="sh" htmlFor="repo-url">
           Index URL
         </label>
