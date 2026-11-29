@@ -17,6 +17,7 @@ public final class ZstdDecoderTest {
         roundTrip("multiframe", "multiframe"); // concatenated frames
         rejects("truncated");
         rejects("noise.raw");                 // not a zstd frame at all (bad magic)
+        limit();
         if (failures > 0) { System.err.println(failures + " failed"); System.exit(1); }
         System.out.println("all passed");
     }
@@ -38,6 +39,18 @@ public final class ZstdDecoderTest {
         } catch (IOException expected) {
             check(name, true);
         } catch (Throwable t) { fail(name, t); }
+    }
+
+    /** A 20 MiB zero run compresses to a few hundred bytes: the output cap must stop it (decompression bomb). */
+    private static void limit() throws Exception {
+        try {
+            ZstdDecoder.decode(read("zeros20m.zst"), 1 << 20);
+            fail("caps output", new AssertionError("expected IOException"));
+        } catch (IOException expected) { check("caps output", true); }
+        catch (Throwable t) { fail("caps output", t); }
+        try {
+            check("allows output within the cap", ZstdDecoder.decode(read("zeros20m.zst"), 20 << 20).length == 20 << 20);
+        } catch (Throwable t) { fail("allows output within the cap", t); }
     }
 
     private static byte[] read(String f) throws IOException {
