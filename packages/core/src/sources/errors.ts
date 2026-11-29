@@ -222,3 +222,21 @@ export class ReapprovalRequiredError extends Error {
     this.contentWarningChanged = widening.contentWarningChanged;
   }
 }
+
+/** The device has no JVM adapter, so Android extensions cannot be installed or run here. */
+export class JvmUnavailableError extends Error {
+  readonly code = 'JVM_UNAVAILABLE';
+  constructor(message = 'this device cannot run Android extensions') {
+    super(message);
+    this.name = 'JvmUnavailableError';
+  }
+}
+
+/** The APK is signed by a different certificate than the one pinned for this package: a hard stop, never an approvable widening. */
+export class SignerChangedError extends Error {
+  readonly code = 'SIGNER_CHANGED';
+  constructor(message = 'the extension is signed by a different certificate than before') {
+    super(message);
+    this.name = 'SignerChangedError';
+  }
+}

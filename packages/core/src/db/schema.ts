@@ -11,6 +11,8 @@ export type RepoRow = {
   last_refreshed_at: number | null;
   key_changed: number;
   served_signing_key: string | null;
+  /** Added by migration 0030. */
+  kind?: 'catalog' | 'apk';
 };
 
 export type SourcePkgRow = {
