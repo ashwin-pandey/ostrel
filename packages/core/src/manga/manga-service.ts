@@ -43,6 +43,7 @@ export function createMangaService(ports: Pick<Ports, 'db' | 'clock'>, options: 
       // One source call; nothing below runs if it fails, so a failing source never changes stored data.
       const update = await options.sources.getMangaUpdate(old.source_id, toSManga(old), want);
       let newCount = 0;
+      let hadChapters = false;
 
       await db.transaction(async (tx) => {
         const now = clock.now().getTime();
@@ -56,6 +57,7 @@ export function createMangaService(ports: Pick<Ports, 'db' | 'clock'>, options: 
         }
         if (want.chapters) {
           const existing = (await tx.query<ChapterRow>('SELECT * FROM chapter WHERE manga_id = ?', [mangaId])).map(toChapter);
+          hadChapters = existing.length > 0;
           const title = want.details ? update.manga.title : old.title;
           const m = mergeChapters(existing, update.chapters as SChapter[], now, { mangaTitle: title }); // throws EmptyChapterListError before any write of chapters
           for (const id of m.remove) await tx.exec('DELETE FROM chapter WHERE id = ?', [id]);
@@ -73,10 +75,11 @@ export function createMangaService(ports: Pick<Ports, 'db' | 'clock'>, options: 
             await tx.exec(`UPDATE chapter SET ${sets.join(', ')} WHERE id = ?`, [...vals, p.id]);
           }
           for (const c of m.insert) {
-            await tx.exec('INSERT INTO chapter(manga_id, remote_key, name, number, scanlator, uploaded_at, position) VALUES (?, ?, ?, ?, ?, ?, ?)', [mangaId, c.remoteKey, c.name, c.number, c.scanlator, c.uploadedAt, c.position]);
+            await tx.exec('INSERT INTO chapter(manga_id, remote_key, name, number, scanlator, uploaded_at, found_at, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [mangaId, c.remoteKey, c.name, c.number, c.scanlator, c.uploadedAt, c.foundAt, c.position]);
           }
           newCount = m.newCount;
         }
+        if (newCount > 0 && hadChapters) await tx.exec('UPDATE manga SET last_new_chapter_at = ? WHERE id = ?', [now, mangaId]);
         await tx.exec('UPDATE manga SET last_checked_at = ? WHERE id = ?', [now, mangaId]);
       });
 
