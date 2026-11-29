@@ -7,7 +7,7 @@ index 36f7ada..4a1f59e 100644
      }
  
 +    // Extensions that expect to meet bot protection use this one: a challenge is solved in the host's web view and the
-+    // request retried. `client` stays plain, as in Mihon.
++    // request retried. `client` stays plain, as in the reference app.
      val cloudflareClient by lazy {
 -        client
 +        client.newBuilder().addInterceptor(mextensionserver.net.ChallengeInterceptor(::setSolvedUA)).build()

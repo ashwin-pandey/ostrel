@@ -91,7 +91,7 @@ object ChallengeSolver {
 }
 
 /**
- * The extension-facing client's answer to a bot-protection challenge, the way Komikku's `cloudflareClient` does it: when
+ * The extension-facing client's answer to a bot-protection challenge, the way the reference app's `cloudflareClient` does it: when
  * a response is a challenge it is closed, the host's web view solves it (the clearance cookie goes into the core jar,
  * which the gateway attaches), and the same request is sent once more. The host's User-Agent is used for the retry and
  * remembered for the host, because the cookie only works with the User-Agent that earned it.

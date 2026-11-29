@@ -1,0 +1,16 @@
+# Pinned inputs of the iOS runtime build (J3.9). Nothing here is a binary; build/runtime/build-runtime.sh fetches them.
+# OpenJDK source: the mobile project, one commit (GPLv2 with the Classpath Exception).
+openjdk_mobile_url=https://github.com/openjdk/mobile.git
+openjdk_mobile_commit=c13417aa36f8f44755d0984b58aa735d0b41f233
+# Seconds since the epoch of that commit; fixes every timestamp the build records.
+source_date_epoch=1793826046
+# libffi, built from source for iOS arm64 (the Zero interpreter calls native methods through it).
+libffi_version=3.4.8
+libffi_url=https://github.com/libffi/libffi/releases/download/v3.4.8/libffi-3.4.8.tar.gz
+libffi_sha256=bc9842a18898bfacb0ed1252c4febcc7e78fa139fd27fdc7a3e30d9d9356119b
+# CUPS, headers only: the build refuses to configure the desktop module without them; no CUPS code is built or shipped.
+cups_version=2.4.20
+cups_url=https://github.com/OpenPrinting/cups/archive/refs/tags/v2.4.20.tar.gz
+cups_sha256=213084ea7bf4f9fb718a9743eed81ef2600b8c90448ead7fa77cedcf0eadc076
+# Minimum iOS version of the framework (the app targets iOS 15).
+ios_min_version=15.0

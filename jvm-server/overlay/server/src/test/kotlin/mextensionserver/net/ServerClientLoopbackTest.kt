@@ -154,7 +154,7 @@ class ServerClientLoopbackTest {
             }
         try {
             val network = NetworkHelper(App())
-            // what a Mihon-style extension does in headersBuilder()
+            // what an extension of the reference app does in headersBuilder()
             val own =
                 Request
                     .Builder()

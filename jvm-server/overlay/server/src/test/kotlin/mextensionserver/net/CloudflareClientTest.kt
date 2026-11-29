@@ -6,7 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** `network.cloudflareClient` answers challenges, `network.client` stays plain (as in Mihon and Komikku). */
+/** `network.cloudflareClient` answers challenges, `network.client` stays plain (as in the reference app). */
 class CloudflareClientTest {
     @Test
     fun `only the cloudflare client has the challenge interceptor`() {
