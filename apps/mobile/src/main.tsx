@@ -6,6 +6,7 @@ import { BootstrapGate } from './BootstrapGate';
 import { createBootstrap } from './bootstrap';
 import { openIosPorts } from './ios-ports';
 import { Device } from './adapters/device';
+import { createExpiryReminder } from './adapters/reminder';
 import { createIosFiles, resolveRootUri } from './adapters/files';
 import { CONNECTIVITY_LOG_ARGUMENT, CONNECTIVITY_LOG_PATH, startConnectivityLog } from './devtools/connectivity-log';
 import { createIosPlatform } from './platform';
@@ -39,8 +40,14 @@ function start(root: HTMLElement, platform: ReturnType<typeof createIosPlatform>
     createRunner: ({ maxWorkers }) => createRunner(createWorkerFactory(), { maxWorkers }),
   });
   // iOS can stop the sandbox workers while the app is in the background: check them when it comes back.
+  // The expiry reminder follows the install status: set at start-up and again each time the app is shown.
+  const reminder = createExpiryReminder({ installStatus: platform.installStatus });
+  void reminder.sync();
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void app.runner()?.resume();
+    if (document.visibilityState === 'visible') {
+      void app.runner()?.resume();
+      void reminder.sync();
+    }
   });
   // Debug builds launched with -ostrel-debug-connectivity record the web view's online/offline events to a file.
   void Device.launchArgs().then(({ args }) => {

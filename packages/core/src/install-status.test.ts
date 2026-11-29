@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeInstallStatus, PROFILE_VALID_MS } from './install-status';
+import { computeInstallStatus, planExpiryReminder, PROFILE_VALID_MS, REMINDER_MIN_DELAY_MS } from './install-status';
 
 const HOUR = 60 * 60 * 1000;
 const NOW = new Date('2026-12-01T12:00:00Z');
@@ -42,5 +42,26 @@ describe('computeInstallStatus', () => {
     expect(computeInstallStatus(NOW, { expiresAt: 'not a date', signedAt: null }).level).toBe('unknown');
     expect(computeInstallStatus(NOW, { expiresAt: 'not a date', signedAt: inFuture(-24 * HOUR) })).toMatchObject({ method: 'stored' });
     expect(computeInstallStatus(NOW, { expiresAt: null, signedAt: 'garbage' }).level).toBe('unknown');
+  });
+});
+
+describe('planExpiryReminder', () => {
+  const plan = (expiresInHours: number | null) => {
+    const status = expiresInHours === null ? computeInstallStatus(NOW, { expiresAt: null, signedAt: null }) : computeInstallStatus(NOW, { expiresAt: inFuture(expiresInHours * HOUR), signedAt: null });
+    return planExpiryReminder(NOW, status);
+  };
+
+  it('is scheduled 24 h before the expiry', () => {
+    expect(plan(100)).toEqual({ fireAt: NOW.getTime() + 76 * HOUR, expiresAt: NOW.getTime() + 100 * HOUR });
+  });
+
+  it('inside the last 24 h it fires 10 minutes from now instead of in the past', () => {
+    expect(plan(10)).toEqual({ fireAt: NOW.getTime() + REMINDER_MIN_DELAY_MS, expiresAt: NOW.getTime() + 10 * HOUR });
+  });
+
+  it('is null with nothing known, once expired, and when under the minimum delay is left', () => {
+    expect(plan(null)).toBeNull();
+    expect(plan(-1)).toBeNull();
+    expect(plan(5 / 60 / 1)).toBeNull(); // 5 minutes left
   });
 });
