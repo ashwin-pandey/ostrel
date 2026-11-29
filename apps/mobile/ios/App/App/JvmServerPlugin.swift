@@ -4,17 +4,6 @@ import UIKit
 import os
 import MachO
 
-/// Creates the JVM. The production implementation (JNI_CreateJavaVM and EmbeddedBridge.start, in Objective-C) is
-/// registered at launch by the native shim; it is NOT part of this file so the plugin compiles without the runtime.
-/// Called on a dedicated thread with a 16 MB stack. Returns the bridge to call `start(port:dataDir:token:)` on.
-public protocol JvmHostLauncher {
-    func createVM(options: JvmLaunchOptions) throws -> JvmBridge
-}
-
-public enum JvmLauncherRegistry {
-    public static var launcher: JvmHostLauncher?
-}
-
 /// Owns the on-device JVM, the loopback port and the per-launch token. JavaScript never sees the port, the token or a
 /// URL: it gets typed JSON calls only (docs/JVM_LOOPBACK_PROTOCOL.md). **Needs device**: not yet built or run.
 ///
@@ -41,9 +30,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// The only place that knows the JSON shapes crossing the Capacitor boundary.
     enum Surface {
-        static func status(_ state: JvmLifecycle.State, heapMB: Int, launchId: String?) -> [String: Any] {
+        static func status(_ state: JvmLifecycle.State, heapMB: Int, launchId: String?, detail: String?) -> [String: Any] {
             JvmStatusReport.make(state: state, snapshot: JvmRuntimeSnapshot(
-                runtimeEmbedded: runtimeEmbedded(), footprintMB: footprintMB(), availableMB: availableMB(), heapSettingMB: heapMB, launchId: launchId))
+                runtimeEmbedded: runtimeEmbedded(), footprintMB: footprintMB(), availableMB: availableMB(), heapSettingMB: heapMB, launchId: launchId, detail: detail))
         }
 
         /// The launcher is registered by the native shim and the runtime framework is in the bundle.
@@ -86,6 +75,10 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var startWaiters: [(Error?) -> Void] = []
     /// Fresh for every launch of the VM; core uses the change to send stored extension preferences again.
     private var launchId: String?
+    /// Why the last start failed; shown in the status and on the error of `start`. Cleared by the next launch and by `ready`.
+    private var startFailure: String?
+    private var startDeadline: DispatchSourceTimer?
+    private static let startDeadlineSeconds = 25
     private var heapMB = JvmLaunchOptions.resolveHeap(stored: UserDefaults.standard.object(forKey: "ostrel.jvm.heapMB") as? Int)
     private var observers: [NSObjectProtocol] = []
     private var webControllers: [String: ExtWebViewController] = [:]
@@ -115,12 +108,12 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         queue.async {
             self.startWaiters.append { error in
-                if let error { call.reject(error.localizedDescription, "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId)) }
+                if let error { call.reject(error.localizedDescription, "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure)) }
             }
             switch self.lifecycle.state {
             case .running: self.finishWaiters(nil)
             case .starting: break
-            case .needsRelaunch: self.finishWaiters(NSError(domain: "jvm", code: 1, userInfo: [NSLocalizedDescriptionKey: "restart_needed"]))
+            case .needsRelaunch: self.finishWaiters(NSError(domain: "jvm", code: 1, userInfo: [NSLocalizedDescriptionKey: self.startFailure ?? "restart_needed"]))
             case .stopping: self.finishWaiters(NSError(domain: "jvm", code: 2, userInfo: [NSLocalizedDescriptionKey: "stopping"]))
             case .stopped:
                 guard self.limiter.allow(now: Date().timeIntervalSince1970) else {
@@ -132,11 +125,11 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        queue.async { self.handler != nil ? self.requestShutdown() : (); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId)) }
+        queue.async { self.handler != nil ? self.requestShutdown() : (); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure)) }
     }
 
     @objc func status(_ call: CAPPluginCall) {
-        queue.async { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId)) }
+        queue.async { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure)) }
     }
 
     /// `{ pkg, sourceKey?, method, args (array), timeoutMs, key }` resolves `{ value }` (untrusted JSON) or rejects with the protocol code.
@@ -429,7 +422,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             calls = [:]
             failAllNet("jvm stopped")
             teardownSocket()
-            if code == "internal" { finishWaiters(NSError(domain: "jvm", code: 4, userInfo: [NSLocalizedDescriptionKey: "jvm stopped"])) }
+            if code == "internal" { finishWaiters(NSError(domain: "jvm", code: 4, userInfo: [NSLocalizedDescriptionKey: startFailure ?? "jvm stopped"])) }
         case .scheduleBackgroundTimer(let seconds):
             backgroundTimer?.cancel()
             let t = DispatchSource.makeTimerSource(queue: queue)
@@ -465,31 +458,45 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: Launch and transport
 
+    /// Records why a start failed (status detail, error of `start`, log) and moves the lifecycle on. `vmCreated` is true once
+    /// the VM exists: it cannot be created again in this process, so the lifecycle asks for a relaunch of the app instead.
+    private func failStart(_ reason: JvmStartReason, vmCreated: Bool = false) {
+        NSLog("[JvmServer] start failed: %@", reason.message)
+        startFailure = reason.message
+        startDeadline?.cancel()
+        startDeadline = nil
+        apply(vmCreated ? .connectionLost : .startFailed)
+    }
+
+    private func armStartDeadline() {
+        startDeadline?.cancel()
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + .seconds(Self.startDeadlineSeconds))
+        t.setEventHandler { [weak self] in
+            guard let self, self.lifecycle.state == .starting else { return }
+            self.failStart(.noReady, vmCreated: true)
+        }
+        t.resume()
+        startDeadline = t
+    }
+
     private func launch() {
-        guard let launcher = JvmLauncherRegistry.launcher else { return apply(.startFailed) }
-        guard let token = LaunchToken.generate(random: LaunchToken.systemRandom) else { return apply(.startFailed) }
+        startFailure = nil
         launchId = UUID().uuidString
-        let fm = FileManager.default
-        let support = fm.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Application Support/ostrel", isDirectory: true)
-        let dirs = ["jvm-tmp", "jvm-home", "jvm-data"].map { support.appendingPathComponent($0, isDirectory: true) }
-        // The jar's shared folder is `<dataDir>/jvm-io` (it derives it from the dataDir argument of start).
-        let ioFolder = dirs[2].appendingPathComponent("jvm-io", isDirectory: true)
-        for d in dirs + [ioFolder] { try? fm.createDirectory(at: d, withIntermediateDirectories: true) }
-        // Leftover io files from a previous launch are reaped on start (protocol section 5).
-        JvmIoFolder.reap(root: ioFolder)
-        ioDir = ioFolder
-        guard let resources = Bundle.main.resourcePath,
-              let options = JvmLaunchOptions.validated(
-                resourcePath: resources, runtimeLibPath: resources + "/Frameworks/OpenJDKRuntime.framework/lib",
-                tmpDir: dirs[0].path, homeDir: dirs[1].path, maxHeapMB: heapMB) else { return apply(.startFailed) }
-        let dataDir = dirs[2].path
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        NSLog("[JvmServer] launching: launcher registered %@, runtime embedded %@", JvmLauncherRegistry.launcher == nil ? "no" : "yes", Surface.runtimeEmbedded() ? "yes" : "no")
+        let prepared: JvmPreparedLaunch
+        switch JvmStarter.prepare(launcher: JvmLauncherRegistry.launcher, runtimeEmbedded: Surface.runtimeEmbedded(), library: library, resourcePath: Bundle.main.resourcePath, heapMB: heapMB) {
+        case .failure(let reason): return failStart(reason)
+        case .success(let p): prepared = p
+        }
+        guard let launcher = JvmLauncherRegistry.launcher else { return failStart(.noLauncher) }
+        ioDir = prepared.paths.io // the jar's shared folder is `<dataDir>/jvm-io`; takeFile and bodyPath use this one
+        armStartDeadline()
         let thread = Thread { [weak self] in
-            do {
-                let bridge = try launcher.createVM(options: options)
-                let port = try bridge.start(port: 0, dataDir: dataDir, token: token.value)
-                self?.queue.async { self?.connect(port: port, token: token, ioDir: ioFolder) }
-            } catch {
-                self?.queue.async { self?.apply(.startFailed) }
+            switch JvmStarter.bringUp(prepared, launcher: launcher) {
+            case .success(let port): self?.queue.async { self?.connect(port: port, token: prepared.token, ioDir: prepared.paths.io) }
+            case .failure(let reason): self?.queue.async { self?.failStart(reason, vmCreated: { if case .bridgeStartFailed = reason { return true } else { return false } }()) }
             }
         }
         thread.stackSize = 16 * 1024 * 1024
@@ -498,7 +505,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func connect(port: Int, token: LaunchToken, ioDir: URL) {
-        guard let url = URL(string: "ws://127.0.0.1:\(port)\(LoopbackUpgradeValidator.path)") else { return apply(.startFailed) }
+        guard let url = URL(string: "ws://127.0.0.1:\(port)\(LoopbackUpgradeValidator.path)") else { return failStart(.upgradeFailed("bad address"), vmCreated: true) }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token.value)", forHTTPHeaderField: "Authorization")
         let session = URLSession(configuration: .ephemeral)
@@ -507,7 +514,12 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         self.socket = socket
         let handler = HostFrameHandler(
             send: { [weak self] data in self?.socket?.send(.string(String(decoding: data, as: UTF8.self))) { _ in } },
-            close: { [weak self] _ in self?.queue.async { self?.apply(.connectionLost) } },
+            close: { [weak self] _ in
+                self?.queue.async {
+                    if self?.lifecycle.state == .starting, self?.startFailure == nil { self?.startFailure = JvmStartReason.connectionLost.message }
+                    self?.apply(.connectionLost)
+                }
+            },
             // Fail closed until the gateway policy lands (J6.1): the jar gets `blocked`, never a direct connection.
             // Runs on `queue`. Fails closed unless core's handler is installed (`netHandler`), so the jar never gets a
             // direct connection and never reaches a real network except through core's gateway.
@@ -529,11 +541,18 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             self.queue.async {
                 guard self.socket === socket else { return }
                 switch result {
-                case .failure: self.apply(self.lifecycle.state == .stopping ? .shutdownComplete : .connectionLost)
+                case .failure(let error):
+                    if self.lifecycle.state == .starting {
+                        let status = (socket.response as? HTTPURLResponse).map { "HTTP \($0.statusCode)" } ?? error.localizedDescription
+                        self.failStart(.upgradeFailed(status), vmCreated: true)
+                    } else { self.apply(self.lifecycle.state == .stopping ? .shutdownComplete : .connectionLost) }
                 case .success(let message):
                     if case .string(let s) = message { handler.receive(Data(s.utf8)) }
-                    else { self.apply(.connectionLost) }
-                    if handler.isReady, self.lifecycle.state == .starting { self.apply(.ready); self.finishWaiters(nil) }
+                    else {
+                        if self.lifecycle.state == .starting, self.startFailure == nil { self.startFailure = JvmStartReason.connectionLost.message }
+                        self.apply(.connectionLost)
+                    }
+                    if handler.isReady, self.lifecycle.state == .starting { self.startDeadline?.cancel(); self.startDeadline = nil; self.startFailure = nil; self.apply(.ready); self.finishWaiters(nil) }
                     if handler.overloadedSeen { handler.clearOverloaded(); self.apply(.overloaded) }
                     self.receiveLoop(socket: socket, handler: handler)
                 }

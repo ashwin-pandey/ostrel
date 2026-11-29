@@ -10,10 +10,12 @@ public struct JvmRuntimeSnapshot: Equatable {
     public let heapSettingMB: Int
     /// Changes with every launch of the VM, nil before the first one. Core resends stored extension preferences when it changes.
     public let launchId: String?
+    /// Why the last start failed (a short plain message), nil when it did not.
+    public let detail: String?
 
-    public init(runtimeEmbedded: Bool, footprintMB: Double?, availableMB: Double?, heapSettingMB: Int, launchId: String? = nil) {
+    public init(runtimeEmbedded: Bool, footprintMB: Double?, availableMB: Double?, heapSettingMB: Int, launchId: String? = nil, detail: String? = nil) {
         self.runtimeEmbedded = runtimeEmbedded; self.footprintMB = footprintMB
-        self.availableMB = availableMB; self.heapSettingMB = heapSettingMB; self.launchId = launchId
+        self.availableMB = availableMB; self.heapSettingMB = heapSettingMB; self.launchId = launchId; self.detail = detail
     }
 }
 
@@ -26,6 +28,7 @@ public enum JvmStatusReport {
             "heapMB": JvmLaunchOptions.resolveHeap(stored: s.heapSettingMB),
             "restartNeeded": state == .needsRelaunch,
         ]
+        if let d = s.detail, !d.isEmpty { r["detail"] = d }
         if let id = s.launchId { r["launchId"] = id }
         if let f = s.footprintMB, f >= 0 { r["footprintMB"] = Int(f.rounded()) }
         if let a = s.availableMB, a >= 0 { r["availableMB"] = Int(a.rounded()) }

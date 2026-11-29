@@ -15,6 +15,7 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(NotificationsPlugin())
         // JVM sources (ITT-99): the launcher is the Objective-C shim; without the runtime it reports unavailable.
         JvmLauncherRegistry.launcher = OstrelJvmHostLauncher()
+        NSLog("[JvmServer] launcher registered: %@, runtime binary present: %@", JvmLauncherRegistry.launcher == nil ? "no" : "yes", OstrelJvmHostLauncher.runtimeBinaryPath() == nil ? "no" : "yes")
         bridge?.registerPluginInstance(JvmServerPlugin())
     }
 }

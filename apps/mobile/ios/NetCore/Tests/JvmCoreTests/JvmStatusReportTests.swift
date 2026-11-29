@@ -22,6 +22,12 @@ final class JvmStatusReportTests: XCTestCase {
         XCTAssertNil(JvmStatusReport.make(state: .stopped, snapshot: snap())["launchId"])
     }
 
+    func testTheStartFailureReasonIsReportedAsDetail() {
+        let s = JvmRuntimeSnapshot(runtimeEmbedded: true, footprintMB: nil, availableMB: nil, heapSettingMB: 512, detail: "The Java VM could not be created.")
+        XCTAssertEqual(JvmStatusReport.make(state: .stopped, snapshot: s)["detail"] as? String, "The Java VM could not be created.")
+        XCTAssertNil(JvmStatusReport.make(state: .stopped, snapshot: snap())["detail"])
+    }
+
     func testNoRuntimeIsSaidPlainlyEvenWhenStopped() {
         let r = JvmStatusReport.make(state: .stopped, snapshot: snap(embedded: false))
         XCTAssertEqual(r["runtimeEmbedded"] as? Bool, false)
