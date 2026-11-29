@@ -41,6 +41,8 @@ export type PickedFile = { name: string; bytes: Uint8Array };
  */
 export interface Platform {
   appVersion: string;
+  /** The phone's preferred languages, most preferred first (BCP 47 tags). Lists start from these. */
+  preferredLanguages: string[];
   buildInfo: BuildInfo;
   /** `null` when the phone cannot say (the web, tests). */
   deviceInfo(): Promise<DeviceInfo | null>;
@@ -67,6 +69,7 @@ export interface Platform {
 /** A platform with nothing available: used when no provider is mounted. */
 export const noPlatform: Platform = {
   appVersion: '0.0.0',
+  preferredLanguages: [],
   buildInfo: { version: '0.0.0', build: '0', commit: 'unknown', dirty: false, builtAt: '', buildType: 'unknown' },
   deviceInfo: async () => null,
   runtimeInfo: async () => null,

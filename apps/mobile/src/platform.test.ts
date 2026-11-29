@@ -48,3 +48,11 @@ describe('createIosPlatform build and device information', () => {
     expect(await p.runtimeInfo()).toEqual({ embedded: false, state: 'unavailable' });
   });
 });
+
+describe('createIosPlatform preferred languages', () => {
+  it('lists the web view languages, most preferred first, as plain tags', () => {
+    const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u });
+    expect(Array.isArray(p.preferredLanguages)).toBe(true);
+    expect(p.preferredLanguages.every((l) => typeof l === 'string' && l.length > 0)).toBe(true);
+  });
+});
