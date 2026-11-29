@@ -188,7 +188,7 @@ class BridgeChallengeTest {
         assertEquals("https://site.example.invalid/p", open["url"].asText())
         assertEquals("HostUA/1", open["userAgent"].asText()) // the host's constant: a cookie is bound to the solver's User-Agent
         assertEquals(false, open["visible"].asBoolean())
-        assertTrue(open["timeoutMs"].asLong() in 1..8000)
+        assertTrue(open["timeoutMs"].asLong() in 1..120_000)
         opened(open, "v1")
         done("v1", true)
         val retry = next()
@@ -200,6 +200,37 @@ class BridgeChallengeTest {
         assertEquals("rpc.result", r["t"].asText())
         assertEquals("200:the page", r["value"].asText())
         assertEquals("HostUA/1", solvedUa["site.example.invalid"], "later requests to the host keep the solver's User-Agent")
+    }
+
+    @Test
+    fun `the time a solve takes is not taken from the call's own budget`() {
+        call("c1", timeoutMs = 2000)
+        challenge(next())
+        val open = next()
+        // the web view needs 3.5 s, longer than the call's whole budget
+        assertTrue(open["timeoutMs"].asLong() >= 100_000, "a solve has its own cap, not the time left in the call: $open")
+        opened(open, "v1")
+        Thread.sleep(3500)
+        done("v1", true)
+        val retry = next()
+        assertEquals("net.request", retry["t"].asText())
+        respond(retry, 200, "[]", "the page")
+        val r = next()
+        assertEquals("rpc.result", r["t"].asText())
+        assertEquals("200:the page", r["value"].asText(), r.toString())
+    }
+
+    @Test
+    fun `after a solve the call's remaining budget still applies`() {
+        call("c1", timeoutMs = 2000)
+        challenge(next())
+        val open = next()
+        opened(open, "v1")
+        Thread.sleep(2500)
+        done("v1", true)
+        next() // the retry request: never answered
+        val r = next(10)
+        assertEquals("timeout", r["error"]["code"].asText(), r.toString())
     }
 
     @Test
@@ -224,15 +255,15 @@ class BridgeChallengeTest {
     }
 
     @Test
-    fun `a solve that never ends is closed when the call runs out of time`() {
-        call("c1", timeoutMs = 1500)
+    fun `a solve is closed when its call is cancelled`() {
+        call("c1", timeoutMs = 60_000)
         challenge(next())
         val open = next()
         opened(open, "v9")
-        // no web.done
-        val frame1 = next(5)
-        val close = if (frame1["t"].asText() == "web.close") frame1 else next(5)
-        assertEquals("web.close", close["t"].asText())
+        // no web.done; the host user gives up
+        send("""{"v":1,"t":"rpc.cancel","id":"x1","target":"c1"}""")
+        val frames = listOf(next(5), next(5))
+        val close = frames.first { it["t"].asText() == "web.close" }
         assertEquals("v9", close["viewId"].asText())
     }
 

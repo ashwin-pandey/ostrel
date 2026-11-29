@@ -99,7 +99,7 @@ object LoopbackNet {
 object CallContext {
     class Ctx(
         val callId: String,
-        val deadlineNanos: Long,
+        deadlineNanos: Long,
         /** The source the call is for (`rpc.call` `sourceKey`), so the host can keep a solved challenge's cookies with it. */
         val sourceKey: String? = null,
         /** The package the call runs in, from the request that started it; the jar never takes it from the extension. */
@@ -107,6 +107,26 @@ object CallContext {
     ) {
         @Volatile
         var ended = false
+
+        /** When the call runs out of time; moves later by the time the call spends waiting for the host's web view. */
+        @Volatile
+        var deadlineNanos: Long = deadlineNanos
+            private set
+
+        private var pausedAt = 0L
+
+        @Synchronized
+        fun pauseClock() {
+            if (pausedAt == 0L) pausedAt = System.nanoTime()
+        }
+
+        @Synchronized
+        fun resumeClock() {
+            if (pausedAt != 0L) {
+                deadlineNanos += System.nanoTime() - pausedAt
+                pausedAt = 0L
+            }
+        }
     }
 
     // Not inherited: a pool thread an extension created during one call is reused by later calls, so inheriting would
@@ -136,6 +156,8 @@ object CallContext {
     fun register(ctx: Ctx) {
         registry[ctx.callId] = ctx
     }
+
+    fun ctxOf(callId: String): Ctx? = registry[callId]
 
     fun unregister(callId: String) {
         registry.remove(callId)?.ended = true

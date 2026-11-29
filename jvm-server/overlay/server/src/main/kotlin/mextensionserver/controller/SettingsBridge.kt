@@ -27,6 +27,7 @@ object SettingsBridge {
     private val f = JsonNodeFactory.instance
     private val secretWords = Regex("pass(word|wd|phrase)?\\b|token|secret|api[ _-]?key|apikey|credential", RegexOption.IGNORE_CASE)
 
+    private const val MAX_SETTINGS = 100
     private val plainKey = Regex("[A-Za-z0-9_.-]{1,64}")
 
     /**
@@ -74,7 +75,7 @@ object SettingsBridge {
     fun definitions(source: Source): JsonNode {
         val out = f.arrayNode()
         val screen = screenOf(source) ?: return out
-        for (p in screen.preferences) {
+        for (p in screen.preferences.take(MAX_SETTINGS)) {
             val key = p.key?.takeIf { it.isNotEmpty() } ?: continue
             val title = p.title?.toString()?.takeIf { it.isNotBlank() } ?: key
             val node = f.objectNode()

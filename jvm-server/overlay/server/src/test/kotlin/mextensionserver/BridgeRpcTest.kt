@@ -415,6 +415,24 @@ class BridgeRpcTest {
         assertEquals(sha(original), sha(seen!!))
     }
 
+    @Test
+    fun `an answer too big for one frame fails only its own call, and the socket stays open (R-01)`() {
+        load()
+        fake.handler = { _, _ ->
+            val mangas = JsonResponses.mapper.createArrayNode()
+            repeat(500) { i -> mangas.addObject().put("url", "/m/$i").put("title", "T$i").put("description", "d".repeat(10_000)) }
+            JsonResponses.mapper.createObjectNode().apply {
+                set<JsonNode>("mangas", mangas)
+                put("hasNextPage", false)
+            }
+        }
+        call("big", "getPopular", "[1]")
+        val r = client.next()
+        assertEquals("too_large", error(r), r.toString())
+        client.send("""{"v":1,"t":"ping","id":"p1"}""")
+        assertEquals("pong", client.next()["t"].asText())
+    }
+
     // ---- rpc.call
 
     @Test

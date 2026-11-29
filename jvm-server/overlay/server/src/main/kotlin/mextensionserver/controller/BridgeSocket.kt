@@ -142,6 +142,19 @@ internal class BridgeSocket(
 
     // ---- WebTransport: a bot-protection challenge solved in the host's web view
 
+    override fun holdClock(
+        callId: String,
+        hold: Boolean,
+    ) {
+        if (hold) {
+            services.runner.pause(callId)
+            CallContext.ctxOf(callId)?.pauseClock()
+        } else {
+            CallContext.ctxOf(callId)?.resumeClock()
+            services.runner.resume(callId)
+        }
+    }
+
     override fun solve(
         callId: String,
         sourceKey: String?,
@@ -466,9 +479,14 @@ internal class BridgeSocket(
     private fun resultOk(
         id: String,
         value: JsonNode,
-    ) = reply("rpc.result", id) {
-        put("ok", true)
-        set<JsonNode>("value", value)
+    ) {
+        // The host closes the whole channel on a frame over 1 MiB: an answer that big fails its own call instead.
+        val size = runCatching { JsonResponses.mapper.writeValueAsBytes(value).size }.getOrDefault(Int.MAX_VALUE)
+        if (size > BridgeResultLimit.MAX_RESULT_FRAME_BYTES) return resultError(id, "too_large", "the answer is too large to send")
+        reply("rpc.result", id) {
+            put("ok", true)
+            set<JsonNode>("value", value)
+        }
     }
 
     private fun resultError(

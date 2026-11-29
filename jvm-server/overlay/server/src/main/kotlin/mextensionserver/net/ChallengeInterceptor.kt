@@ -16,6 +16,12 @@ class SolveOutcome(
 
 /** Sends `web.open` and waits for the answer; implemented by the socket. Throws [InterruptedException] when the call is given up on. */
 interface WebTransport {
+    /** Stops (or starts again) the clock of a call that is waiting for the host's web view: that is not the extension's time. */
+    fun holdClock(
+        callId: String,
+        hold: Boolean,
+    )
+
     fun solve(
         callId: String,
         sourceKey: String?,
@@ -64,10 +70,29 @@ object ChallengeSolver {
             if (owner) inFlight.remove(host, future).also { future.complete(SolveOutcome(false, "timeout")) }
             return SolveOutcome(false, "timeout")
         }
+        // Waiting for the web view, one's own or another call's, is not the extension's time (the host's clock for the
+        // call stops the same way); a solve has its own cap, not what is left of the call.
+        web.holdClock(ctx.callId, true)
+        try {
+            return solveHeld(web, ctx, url, host, userAgent, owner, future)
+        } finally {
+            web.holdClock(ctx.callId, false)
+        }
+    }
+
+    private fun solveHeld(
+        web: WebTransport,
+        ctx: CallContext.Ctx,
+        url: String,
+        host: String,
+        userAgent: String,
+        owner: Boolean,
+        future: CompletableFuture<SolveOutcome>,
+    ): SolveOutcome? {
         if (!owner) {
             // someone else is solving this host: share their answer
             return try {
-                future.get(remainingMs, TimeUnit.MILLISECONDS)
+                future.get(MAX_SOLVE_MS + 5_000, TimeUnit.MILLISECONDS)
             } catch (_: java.util.concurrent.TimeoutException) {
                 SolveOutcome(false, "timeout")
             } catch (_: java.util.concurrent.ExecutionException) {
@@ -79,7 +104,7 @@ object ChallengeSolver {
                 future.complete(SolveOutcome(false, "busy"))
                 return null
             }
-            val outcome = web.solve(ctx.callId, ctx.sourceKey, ctx.pkg, url, userAgent, minOf(remainingMs, MAX_SOLVE_MS))
+            val outcome = web.solve(ctx.callId, ctx.sourceKey, ctx.pkg, url, userAgent, MAX_SOLVE_MS)
             future.complete(outcome)
             return outcome
         } catch (t: Throwable) {
