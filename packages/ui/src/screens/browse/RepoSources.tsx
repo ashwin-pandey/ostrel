@@ -11,6 +11,7 @@ import { browseRoutes } from '../../routes';
 import { describeError } from './errors';
 import { InstallSheet } from './InstallSheet';
 import { KeyChanged } from './KeyChanged';
+import { RemoveRepository } from './RemoveRepository';
 import { useApplyUpdate, useAvailable, useHideNsfw, useInstall, useInstallPlan, usePkgRows, useRefreshRepos, useRemoveRepo, useRepos, useUpdatePlan } from './queries';
 import { SourceRow } from './SourceRow';
 import { UpdateApproval } from './UpdateApproval';
@@ -39,6 +40,7 @@ export function RepoSources() {
   const [installTarget, setInstallTarget] = useState<string | null>(null);
   const [updateTarget, setUpdateTarget] = useState<number | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const installPlan = useInstallPlan(repoId, installTarget);
   const install = useInstall();
@@ -190,6 +192,12 @@ export function RepoSources() {
       <p className="help">
         Sources can be written by anyone. <Link to={browseRoutes.repositories}>Back to repositories</Link>
       </p>
+      <div className="btns btns--stack">
+        <button type="button" className="btn btn--danger" onClick={() => setRemoving(true)}>
+          Remove repository
+        </button>
+      </div>
+      {removing ? <RemoveRepository repo={repo} onClose={() => setRemoving(false)} onRemoved={() => navigate(browseRoutes.repositories)} /> : null}
 
       {installPlan.data ? (
         <InstallSheet

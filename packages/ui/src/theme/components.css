@@ -729,3 +729,17 @@ h2.sh,
   color: var(--rust-600);
   text-decoration: line-through;
 }
+
+/* A list row with a trailing icon button (for example Remove on a repository). */
+.row-with-action {
+  display: flex;
+  align-items: center;
+}
+.row-with-action > .row {
+  flex: 1;
+  min-width: 0;
+}
+.row-with-action > .icon-btn {
+  flex: none;
+  margin-right: 8px;
+}
