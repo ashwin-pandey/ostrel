@@ -4,6 +4,8 @@ import { Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithCore, repo, sourceInfo } from '../testing/test-utils';
 import { createFakeOffline, renderOffline } from '../testing/offline-fakes';
+import { DataAndStorage } from './storage/DataAndStorage';
+import { RepoSources } from './browse/RepoSources';
 import { Library } from './library/Library';
 import { Updates } from './updates/Updates';
 import { Backup } from './settings/Backup';
@@ -82,3 +84,26 @@ describe('loaders on the main tabs and in settings', () => {
     expect(row.querySelector('svg:not(.ostrel-loader svg)')).toBeNull(); // the icon is gone, not shown beside the loader
   });
 });
+
+describe('loaders in sheets and repository screens', () => {
+  it('Data and storage: the confirm button shows the loader while it works', async () => {
+    const fake = createFakeOffline();
+    fake.storage.deleteAllDownloads = vi.fn(never) as never;
+    renderOffline(<DataAndStorage />, fake);
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete all downloads' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    expectBusyButton('Working…');
+  });
+
+  it('Repository sources: while the catalog loads, a named loader in a box that keeps its size', async () => {
+    renderWithCore(
+      <Routes>
+        <Route path="/browse/repositories/:repoId" element={<RepoSources />} />
+      </Routes>,
+      { path: '/browse/repositories/1', overrides: { repos: { list: async () => [repo()] }, sources: { available: never } } as never },
+    );
+    const loader = await screen.findByRole('status', { name: 'Loading sources' });
+    expect(loader.closest('.loading')).toHaveAttribute('aria-busy', 'true');
+  });
+});
+
