@@ -2,6 +2,7 @@
 
 export class BadUrlError extends Error {
   readonly code = 'BAD_URL';
+  readonly userMessage = 'This is not a valid https address.';
   constructor(message = 'not a valid https address') {
     super(message);
     this.name = 'BadUrlError';
@@ -34,12 +35,23 @@ export class ConsentRequiredError extends Error {
 
 export type RepoFetchCode = 'NOT_FOUND' | 'HTTP_STATUS' | 'NETWORK' | 'TOO_MANY_REDIRECTS' | 'DOWNGRADE';
 
+const REPO_FETCH_MESSAGES: Record<RepoFetchCode, string> = {
+  NOT_FOUND: 'Nothing was found at this address. Try the address that ends in index.min.json.',
+  HTTP_STATUS: 'The repository answered with an error. Check the address, or try again later.',
+  NETWORK: 'Could not reach the repository. Check the address and your connection.',
+  TOO_MANY_REDIRECTS: 'This address sends you around in circles, so it was not followed.',
+  DOWNGRADE: 'This address forwards to an unencrypted page, which is refused.',
+};
+
 export class RepoFetchError extends Error {
   readonly code: RepoFetchCode;
+  /** A short sentence for the person using the app; `message` keeps the technical text for the log. */
+  readonly userMessage: string;
   constructor(code: RepoFetchCode, message: string) {
     super(message);
     this.name = 'RepoFetchError';
     this.code = code;
+    this.userMessage = REPO_FETCH_MESSAGES[code];
   }
 }
 
