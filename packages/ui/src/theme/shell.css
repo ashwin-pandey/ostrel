@@ -43,6 +43,15 @@ select,
 textarea {
   font-size: 16px; /* the floor that stops the iOS focus zoom */
 }
+/* A native button gets the platform's own text colour (black) unless told otherwise, so every button takes the colour and the font
+   of what is around it; the classes below then set their own. */
+button {
+  color: inherit;
+  font: inherit;
+}
+button a {
+  color: inherit;
+}
 body {
   margin: 0;
   background: var(--bg-page);

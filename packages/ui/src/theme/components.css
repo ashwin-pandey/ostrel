@@ -1173,3 +1173,28 @@ h2.sh,
   margin: 0 20px;
   padding: 0;
 }
+
+/* ---------- History: the earlier chapters of a series ---------- */
+.crow--series {
+  flex-wrap: wrap;
+}
+.history-earlier__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0;
+}
+.history-earlier {
+  flex-basis: 100%;
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 4px 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.history-earlier li {
+  display: flex;
+  flex-direction: column;
+}

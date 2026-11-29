@@ -1,6 +1,6 @@
 import { BusyButton } from '../../components/BusyButton';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import { History as HistoryIcon, Play, Search, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, History as HistoryIcon, Play, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { HistoryItem } from '@ostrel/core';
 import { Link } from 'react-router';
@@ -30,6 +30,22 @@ function dayLabel(ms: number, now: number): string {
 
 type Cache = InfiniteData<HistoryItem[], number | undefined>;
 
+/** One series: the chapter read last, and the others read before it (newest first). */
+type Series = { latest: HistoryItem; earlier: HistoryItem[]; ids: number[] };
+
+/** One entry per series, in the order of the newest read: each series keeps the chapter read last and lists the rest as earlier chapters. */
+function groupBySeries(items: HistoryItem[]): Series[] {
+  const bySeries = new Map<number, Series>();
+  for (const item of [...items].sort((a, b) => b.readAt - a.readAt)) {
+    const known = bySeries.get(item.mangaId);
+    if (known) {
+      known.earlier.push(item);
+      known.ids.push(item.id);
+    } else bySeries.set(item.mangaId, { latest: item, earlier: [], ids: [item.id] });
+  }
+  return [...bySeries.values()];
+}
+
 /** Reading history by day with resume (mock 24). Clearing and incognito live behind the trash button and in Settings. */
 export function History() {
   const core = useCore();
@@ -53,7 +69,15 @@ export function History() {
   });
 
   const edit = (fn: (items: HistoryItem[]) => HistoryItem[]) => client.setQueriesData<Cache>({ queryKey: ['history'] }, (old) => (old ? { ...old, pages: old.pages.map(fn) } : old));
-  const remove = useMutation({ mutationFn: (id: number) => core.history.remove(id), onSuccess: (_d, id) => edit((items) => items.filter((i) => i.id !== id)) });
+  // A series row stands for all of its entries: removing it removes every one of them.
+  const remove = useMutation({
+    mutationFn: async (ids: number[]) => {
+      for (const id of ids) await core.history.remove(id);
+    },
+    onSuccess: (_d, ids) => edit((items) => items.filter((i) => !ids.includes(i.id))),
+  });
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const toggle = (mangaId: number) => setOpen((o) => (o.has(mangaId) ? new Set([...o].filter((x) => x !== mangaId)) : new Set(o).add(mangaId)));
   const clear = useMutation({
     mutationFn: () => core.history.clear(),
     onSuccess: () => {
@@ -64,12 +88,12 @@ export function History() {
 
   const items = list.data?.pages.flat();
   const now = Date.now();
-  const groups: { label: string; items: HistoryItem[] }[] = [];
-  for (const item of items ?? []) {
-    const label = dayLabel(item.readAt, now);
+  const groups: { label: string; items: Series[] }[] = [];
+  for (const series of groupBySeries(items ?? [])) {
+    const label = dayLabel(series.latest.readAt, now);
     const last = groups[groups.length - 1];
-    if (last && last.label === label) last.items.push(item);
-    else groups.push({ label, items: [item] });
+    if (last && last.label === label) last.items.push(series);
+    else groups.push({ label, items: [series] });
   }
 
   return (
@@ -98,8 +122,8 @@ export function History() {
             <section key={g.label}>
               <h2 className="sh">{g.label}</h2>
               <ul className="history-list" aria-label={g.label}>
-                {g.items.map((i) => (
-                  <li key={i.id} className="crow">
+                {g.items.map(({ latest: i, earlier, ids }) => (
+                  <li key={i.mangaId} className="crow crow--series">
                     <div className={`cv cv--sm cv--c${i.mangaId % 6}`} aria-hidden="true">
                       <span className="cv__letter">{(i.mangaTitle.trim()[0] ?? '?').toUpperCase()}</span>
                     </div>
@@ -110,13 +134,31 @@ export function History() {
                       <span className="s">
                         {i.chapterName} · {timeOf(i.readAt)}
                       </span>
+                      {earlier.length > 0 ? (
+                        <button type="button" className="link-btn history-earlier__toggle" aria-expanded={open.has(i.mangaId)} aria-controls={`earlier-${i.mangaId}`} onClick={() => toggle(i.mangaId)}>
+                          {`Earlier chapters (${earlier.length})`}
+                          {open.has(i.mangaId) ? <ChevronUp size={16} strokeWidth={1.5} aria-hidden="true" /> : <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />}
+                        </button>
+                      ) : null}
                     </div>
                     <Link to={mangaRoutes.read(i.mangaId, i.chapterId)} className="icon-btn" aria-label={`Resume ${i.mangaTitle}, ${i.chapterName}`}>
                       <Play size={20} strokeWidth={1.5} aria-hidden="true" />
                     </Link>
-                    <button type="button" className="icon-btn" aria-label={`Remove ${i.mangaTitle} from history`} disabled={remove.isPending} onClick={() => remove.mutate(i.id)}>
+                    <button type="button" className="icon-btn" aria-label={`Remove ${i.mangaTitle} from history`} disabled={remove.isPending} onClick={() => remove.mutate(ids)}>
                       <X size={18} strokeWidth={1.5} aria-hidden="true" />
                     </button>
+                    {earlier.length > 0 && open.has(i.mangaId) ? (
+                      <ul id={`earlier-${i.mangaId}`} className="history-earlier" aria-label={`Earlier chapters of ${i.mangaTitle}`}>
+                        {earlier.map((e) => (
+                          <li key={e.id}>
+                            <Link to={mangaRoutes.read(e.mangaId, e.chapterId)} className="t">
+                              {e.chapterName}
+                            </Link>
+                            <span className="s">{`${dayLabel(e.readAt, now)} · ${timeOf(e.readAt)}`}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </li>
                 ))}
               </ul>

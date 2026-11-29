@@ -7,6 +7,13 @@
   overflow: hidden;
   z-index: var(--z-reader);
 }
+/* The headings of the page set a dark text colour on their own (tokens.css), which is black on the reader's dark surfaces. */
+.reader h1,
+.reader h2,
+.reader h3,
+.reader h4 {
+  color: inherit;
+}
 .reader--note {
   display: flex;
   flex-direction: column;
@@ -81,6 +88,7 @@
   left: 0;
   right: 0;
   pointer-events: auto;
+  color: #fff;
   background: rgba(11, 11, 13, 0.82);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -104,13 +112,14 @@
   margin: 0;
   font-size: 16px;
   font-weight: 600;
+  color: #fff;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .reader__series {
   font-size: 12px;
-  color: rgba(245, 244, 240, 0.7);
+  color: rgba(255, 255, 255, 0.72);
 }
 .reader__bottom {
   bottom: 0;
@@ -142,6 +151,7 @@
   padding: 3px 9px;
   border-radius: 999px;
   background: rgba(11, 11, 13, 0.7);
+  color: #fff;
   font-size: 12px;
   font-weight: 600;
   pointer-events: none;
@@ -152,6 +162,7 @@
   display: grid;
   place-items: center;
   background: rgba(11, 11, 13, 0.92);
+  color: #f5f4f0;
   z-index: 5;
 }
 .reader__end {
@@ -171,6 +182,7 @@
 .reader__end-name {
   font-size: 18px;
   font-weight: 600;
+  color: #f5f4f0;
 }
 .reader__end-label {
   display: block;
