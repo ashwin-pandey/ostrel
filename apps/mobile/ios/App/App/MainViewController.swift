@@ -9,5 +9,6 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(SecretsPlugin())
         bridge?.registerPluginInstance(DevicePlugin())
         bridge?.registerPluginInstance(NetPlugin())
+        bridge?.registerPluginInstance(SigningPlugin())
     }
 }

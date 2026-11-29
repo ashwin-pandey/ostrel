@@ -1,5 +1,6 @@
 import type { Platform } from '@ostrel/ui';
 import { createFileUrl } from './adapters/files';
+import { createInstallStatus } from './adapters/signing';
 
 declare const __APP_VERSION__: string;
 
@@ -30,7 +31,7 @@ export function createIosPlatform(opts: { rootUri: string; convert?: (uri: strin
   return {
     appVersion: __APP_VERSION__,
     projectContact: null,
-    installStatus: async () => null,
+    installStatus: createInstallStatus(),
     shareFile: async () => {
       throw new Error('sharing is not available in this build yet');
     },

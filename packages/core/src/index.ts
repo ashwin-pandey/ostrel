@@ -40,3 +40,4 @@ export {
   UnsupportedSdkError,
   WrongContentTypeError,
 } from './sources/errors';
+export * from './install-status';
