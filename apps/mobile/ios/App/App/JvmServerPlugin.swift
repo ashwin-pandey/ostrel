@@ -38,9 +38,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// The only place that knows the JSON shapes crossing the Capacitor boundary.
     enum Surface {
-        static func status(_ state: JvmLifecycle.State, heapMB: Int, launchId: String?, detail: String?) -> [String: Any] {
+        static func status(_ state: JvmLifecycle.State, heapMB: Int, launchId: String?, detail: String?, serverVersion: String?) -> [String: Any] {
             JvmStatusReport.make(state: state, snapshot: JvmRuntimeSnapshot(
-                runtimeEmbedded: runtimeEmbedded(), footprintMB: footprintMB(), availableMB: availableMB(), heapSettingMB: heapMB, launchId: launchId, detail: detail))
+                runtimeEmbedded: runtimeEmbedded(), footprintMB: footprintMB(), availableMB: availableMB(), heapSettingMB: heapMB, launchId: launchId, detail: detail, serverVersion: serverVersion))
         }
 
         /// The launcher is registered by the native shim and the runtime framework is in the bundle.
@@ -83,6 +83,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var startWaiters: [(Error?) -> Void] = []
     /// Fresh for every launch of the VM; core uses the change to send stored extension preferences again.
     private var launchId: String?
+    /// The jar's version from its last `ready`; kept after the jar stops so the status can still say which one it was.
+    private var serverVersion: String?
     /// Why the last start failed; shown in the status and on the error of `start`. Cleared by the next launch and by `ready`.
     private var startFailure: String?
     private var launchStartedAt = Date()
@@ -117,7 +119,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         queue.async {
             self.startWaiters.append { error in
-                if let error { call.reject(error.localizedDescription, "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure)) }
+                if let error { call.reject(error.localizedDescription, "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion)) }
             }
             switch self.lifecycle.state {
             case .running: self.finishWaiters(nil)
@@ -134,11 +136,11 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        queue.async { self.handler != nil ? self.requestShutdown() : (); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure)) }
+        queue.async { self.handler != nil ? self.requestShutdown() : (); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion)) }
     }
 
     @objc func status(_ call: CAPPluginCall) {
-        queue.async { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure)) }
+        queue.async { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion)) }
     }
 
     /// `{ pkg, sourceKey?, method, args (array), timeoutMs, key }` resolves `{ value }` (untrusted JSON) or rejects with the protocol code.
@@ -565,7 +567,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                         if self.lifecycle.state == .starting, self.startFailure == nil { self.startFailure = JvmStartReason.connectionLost.message }
                         self.apply(.connectionLost)
                     }
-                    if handler.isReady, self.lifecycle.state == .starting { self.startDeadline?.cancel(); self.startDeadline = nil; self.startFailure = nil; jvmLog("[JvmServer] ready after \(Int(Date().timeIntervalSince(self.launchStartedAt) * 1000)) ms"); self.apply(.ready); self.finishWaiters(nil) }
+                    if handler.isReady, self.lifecycle.state == .starting { self.startDeadline?.cancel(); self.startDeadline = nil; self.startFailure = nil; self.serverVersion = handler.serverVersion; jvmLog("[JvmServer] ready after \(Int(Date().timeIntervalSince(self.launchStartedAt) * 1000)) ms"); self.apply(.ready); self.finishWaiters(nil) }
                     if handler.overloadedSeen { handler.clearOverloaded(); self.apply(.overloaded) }
                     self.receiveLoop(socket: socket, handler: handler)
                 }

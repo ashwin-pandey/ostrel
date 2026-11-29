@@ -28,6 +28,12 @@ final class JvmStatusReportTests: XCTestCase {
         XCTAssertNil(JvmStatusReport.make(state: .stopped, snapshot: snap())["detail"])
     }
 
+    func testTheServerVersionIsReportedWhenKnown() {
+        let s = JvmRuntimeSnapshot(runtimeEmbedded: true, footprintMB: nil, availableMB: nil, heapSettingMB: 512, serverVersion: "1.2.3-abc")
+        XCTAssertEqual(JvmStatusReport.make(state: .running, snapshot: s)["serverVersion"] as? String, "1.2.3-abc")
+        XCTAssertNil(JvmStatusReport.make(state: .running, snapshot: snap())["serverVersion"])
+    }
+
     func testNoRuntimeIsSaidPlainlyEvenWhenStopped() {
         let r = JvmStatusReport.make(state: .stopped, snapshot: snap(embedded: false))
         XCTAssertEqual(r["runtimeEmbedded"] as? Bool, false)

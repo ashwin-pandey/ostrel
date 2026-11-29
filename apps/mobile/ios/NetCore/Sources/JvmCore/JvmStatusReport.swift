@@ -12,10 +12,12 @@ public struct JvmRuntimeSnapshot: Equatable {
     public let launchId: String?
     /// Why the last start failed (a short plain message), nil when it did not.
     public let detail: String?
+    /// The jar's own version, from its `ready` message; nil until it has said.
+    public let serverVersion: String?
 
-    public init(runtimeEmbedded: Bool, footprintMB: Double?, availableMB: Double?, heapSettingMB: Int, launchId: String? = nil, detail: String? = nil) {
+    public init(runtimeEmbedded: Bool, footprintMB: Double?, availableMB: Double?, heapSettingMB: Int, launchId: String? = nil, detail: String? = nil, serverVersion: String? = nil) {
         self.runtimeEmbedded = runtimeEmbedded; self.footprintMB = footprintMB
-        self.availableMB = availableMB; self.heapSettingMB = heapSettingMB; self.launchId = launchId; self.detail = detail
+        self.availableMB = availableMB; self.heapSettingMB = heapSettingMB; self.launchId = launchId; self.detail = detail; self.serverVersion = serverVersion
     }
 }
 
@@ -28,6 +30,7 @@ public enum JvmStatusReport {
             "heapMB": JvmLaunchOptions.resolveHeap(stored: s.heapSettingMB),
             "restartNeeded": state == .needsRelaunch,
         ]
+        if let v = s.serverVersion { r["serverVersion"] = v }
         if let d = s.detail, !d.isEmpty { r["detail"] = d }
         if let id = s.launchId { r["launchId"] = id }
         if let f = s.footprintMB, f >= 0 { r["footprintMB"] = Int(f.rounded()) }

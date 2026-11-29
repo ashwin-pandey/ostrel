@@ -100,6 +100,8 @@ public final class HostFrameHandler {
     public private(set) var isReady = false
     public private(set) var maxCalls = 4
     public private(set) var libs: [Int] = []
+    /// The jar's version from `ready`, kept only when it is a plain version string.
+    public private(set) var serverVersion: String?
     public private(set) var overloadedSeen = false
     public func clearOverloaded() { overloadedSeen = false }
     public private(set) var lastStatus: [String: Any]?
@@ -217,6 +219,7 @@ public final class HostFrameHandler {
             isReady = true
             maxCalls = (obj["maxCalls"] as? Int) ?? 4
             libs = (obj["libs"] as? [Int]) ?? []
+            serverVersion = (obj["server"] as? String).flatMap { $0.range(of: "^[A-Za-z0-9._+-]{1,64}$", options: .regularExpression) != nil ? $0 : nil }
             return
         }
         switch frame.type {
