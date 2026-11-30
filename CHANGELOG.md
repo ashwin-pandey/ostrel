@@ -15,6 +15,13 @@ set by `scripts/ios-install.sh`.
 
 
 
+
+## 0.5.2 (2026-11-30) - Android extensions keep running when you leave the app
+
+- Fix: Android extensions no longer stop working after you leave the app for more than 30 seconds. The Java runtime used to be shut down in the background and could not start again until Ostrel was closed and reopened ("restart needed"). It now stays alive, and a memory warning asks it to trim instead of stopping it.
+- Fix: two failed starts of the Java runtime no longer lock out the third for a minute.
+- Fix: when the runtime is truly lost, the message says "Close and reopen Ostrel to use Android extensions".
+
 ## 0.5.1 (2026-11-30) - Android extensions start again: the Java launcher is compiled into the build
 
 - Fix: Android extensions work again in this build. Build 464 (0.5.0) was made without the Java launcher compiled in, so every Android source call failed with "The Java VM could not be created" and stopped after two tries. No code changed; the build was missing its JNI headers setting.
