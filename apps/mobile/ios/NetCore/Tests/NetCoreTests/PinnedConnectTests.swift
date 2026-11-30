@@ -168,6 +168,56 @@ final class PinnedConnectTests: XCTestCase {
         XCTAssertEqual(resolver.started, 20)
     }
 
+    // MARK: a bad connection: many requests to one host that does not answer
+
+    func testRequestsToTheSameHostShareOneLookup() async throws {
+        let resolver = GatedResolver()
+        let client = NetClient(resolver: resolver, transport: StubTransport(ok), root: root)
+        let tasks = (0..<20).map { i in Task { try await client.request(self.secure("covers.example.invalid", id: "r\(i)", timeoutMs: 10_000)) } }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(resolver.started, 1) // twenty covers from one host are one name lookup, not twenty
+        resolver.releaseAll()
+        for t in tasks { let r = try await t.value; XCTAssertEqual(r.status, 200) }
+        XCTAssertEqual(resolver.started, 1)
+    }
+
+    func testAHostThatDoesNotAnswerDoesNotStarveOtherHosts() async throws {
+        let resolver = MixedResolver(stuck: "covers.example.invalid", answer: ["repo.example.invalid": [publicIP]])
+        let client = NetClient(resolver: resolver, transport: StubTransport(ok), root: root)
+        let stuck = (0..<30).map { i in Task { try? await client.request(self.secure("covers.example.invalid", id: "c\(i)", timeoutMs: 1500)) } }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        let t0 = Date()
+        let res = try await client.request(secure("repo.example.invalid", id: "api", timeoutMs: 3000))
+        XCTAssertEqual(res.status, 200)
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 0.5)
+        for t in stuck { _ = await t.value }
+    }
+
+    func testOneRequestGivingUpDoesNotEndTheLookupOthersWaitFor() async throws {
+        let resolver = GatedResolver()
+        let client = NetClient(resolver: resolver, transport: StubTransport(ok), root: root)
+        let short = Task { try? await client.request(self.secure("covers.example.invalid", id: "short", timeoutMs: 200)) }
+        let long = Task { try await client.request(self.secure("covers.example.invalid", id: "long", timeoutMs: 10_000)) }
+        _ = await short.value // the short one timed out while the lookup is still running
+        resolver.releaseAll()
+        let r = try await long.value
+        XCTAssertEqual(r.status, 200)
+        XCTAssertEqual(resolver.started, 1)
+    }
+
+    func testALookupThatEveryoneGaveUpOnIsNotJoinedByTheNextRequestForever() async throws {
+        let resolver = GatedResolver()
+        let client = NetClient(resolver: resolver, transport: StubTransport(ok), root: root)
+        _ = try? await client.request(secure("covers.example.invalid", id: "a", timeoutMs: 150))
+        resolver.releaseAll() // the first lookup finally returns
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let again = Task { try await client.request(self.secure("covers.example.invalid", id: "b", timeoutMs: 5000)) }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        resolver.releaseAll()
+        let r = try await again.value
+        XCTAssertEqual(r.status, 200) // a fresh lookup, not a stale answer or a hang
+    }
+
     func testRequestsWaitingForALookupSlotStillTimeOut() async throws {
         let resolver = GatedResolver()
         let client = NetClient(resolver: resolver, transport: StubTransport(ok), root: root)

@@ -61,6 +61,12 @@ final class NetClient: @unchecked Sendable {
     private let root: URL
     private let lock = NSLock()
     private var running: [String: Task<NetResponse, Error>] = [:]
+    /// Cancels that arrived before their request registered itself (the bridge handles `cancel` without waiting for `request`'s task
+    /// to start). Bounded, oldest first out; ids are never reused, so a stale one is harmless.
+    private var earlyCancels: [String] = []
+    static let maxEarlyCancels = 256
+    /// The name lookups in flight, by host: requests for one host wait for one lookup instead of each taking a slot.
+    private var flights: [String: [OneShot<[String]>]] = [:]
     private let allowPlainHttp: Bool
     private let lookups = LookupGate(limit: NetClient.maxConcurrentLookups)
     /// A tarpit domain must not park a thread per request: at most this many name lookups run at once.
@@ -85,7 +91,19 @@ final class NetClient: @unchecked Sendable {
 
     func request(_ r: NetRequest) async throws -> NetResponse {
         let task = Task { try await self.run(r) }
-        lock.withLock { running[r.id] = task }
+        let alreadyCancelled = lock.withLock { () -> Bool in
+            if let i = earlyCancels.firstIndex(of: r.id) {
+                earlyCancels.remove(at: i)
+                return true
+            }
+            running[r.id] = task
+            return false
+        }
+        if alreadyCancelled {
+            task.cancel()
+            _ = try? await task.value
+            throw NetError(.aborted, "the request was aborted")
+        }
         defer { lock.withLock { running[r.id] = nil } }
         do {
             return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -96,7 +114,14 @@ final class NetClient: @unchecked Sendable {
 
     /// Cancels a request that is still running; it then fails with ABORTED. Unknown ids are ignored.
     func cancel(id: String) {
-        let task = lock.withLock { running[id] }
+        let task = lock.withLock { () -> Task<NetResponse, Error>? in
+            guard let t = running[id] else {
+                earlyCancels.append(id)
+                if earlyCancels.count > NetClient.maxEarlyCancels { earlyCancels.removeFirst(earlyCancels.count - NetClient.maxEarlyCancels) }
+                return nil
+            }
+            return t
+        }
         task?.cancel()
         transport.cancel(id: id)
     }
@@ -218,18 +243,32 @@ extension NetClient {
         let gate = self.lookups
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String], Error>) in
-                outcome.onFinish = { continuation.resume(with: $0) }
-                Task {
-                    await gate.acquire()
-                    // The request may have given up while it waited for a slot: then no lookup is started at all.
-                    guard !outcome.isFinished else { await gate.release(); return }
-                    do {
-                        let answer = try await resolver.resolve(host)
+                outcome.onFinish { continuation.resume(with: $0) }
+                // Requests for one host share one lookup (twenty covers from one site must not take twenty of the eight slots, and a
+                // site that does not answer must not starve every other site). Each request keeps its own timeout and cancellation.
+                let first = lock.withLock { () -> Bool in
+                    var waiting = flights[host] ?? []
+                    let isFirst = waiting.isEmpty
+                    if waiting.count > 64 { waiting.removeAll { $0.isFinished } }
+                    waiting.append(outcome)
+                    flights[host] = waiting
+                    return isFirst
+                }
+                if first {
+                    Task {
+                        await gate.acquire()
+                        // Every request that wanted this lookup may have given up while it waited for a slot: then none is started.
+                        let wanted = self.lock.withLock { () -> Bool in
+                            let live = self.flights[host]?.contains { !$0.isFinished } ?? false
+                            if !live { self.flights[host] = nil }
+                            return live
+                        }
+                        guard wanted else { await gate.release(); return }
+                        let result: Result<[String], Error>
+                        do { result = .success(try await resolver.resolve(host)) } catch { result = .failure(error) }
                         await gate.release()
-                        outcome.finish(.success(answer))
-                    } catch {
-                        await gate.release()
-                        outcome.finish(.failure(error))
+                        let waiting = self.lock.withLock { self.flights.removeValue(forKey: host) ?? [] }
+                        for w in waiting { w.finish(result) }
                     }
                 }
                 Task {
@@ -263,19 +302,31 @@ actor LookupGate {
     }
 }
 
-/// Finishes exactly once, from whichever of several tasks gets there first.
+/// Finishes exactly once, from whichever of several tasks gets there first. A result that arrives before the handler is attached
+/// (a request cancelled before its lookup began) is kept and handed over when the handler is attached, never lost.
 final class OneShot<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
-    var onFinish: ((Result<Value, Error>) -> Void)?
+    private var result: Result<Value, Error>?
+    private var handler: ((Result<Value, Error>) -> Void)?
     var isFinished: Bool { lock.withLock { done } }
-    func finish(_ result: Result<Value, Error>) {
+
+    func onFinish(_ callback: @escaping (Result<Value, Error>) -> Void) {
+        let ready: Result<Value, Error>? = lock.withLock {
+            if let result { return result }
+            handler = callback
+            return nil
+        }
+        if let ready { callback(ready) }
+    }
+
+    func finish(_ outcome: Result<Value, Error>) {
         let callback: ((Result<Value, Error>) -> Void)? = lock.withLock {
             if done { return nil }
             done = true
-            return onFinish
+            result = outcome
+            return handler
         }
-        callback?(result)
+        callback?(outcome)
     }
 }
-

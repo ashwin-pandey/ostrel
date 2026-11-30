@@ -222,6 +222,32 @@ final class NetClientTests: XCTestCase {
         XCTAssertTrue(t.cancelled.contains("slow"))
     }
 
+    func testACancelThatArrivesBeforeTheRequestStartsStillAbortsIt() async {
+        // On the bridge the cancel can be handled before the request has registered itself.
+        let t = StubTransport(ok)
+        let c = client(t)
+        c.cancel(id: "early")
+        let got = await code { _ = try await c.request(self.request(id: "early")) }
+        XCTAssertEqual(got, .aborted)
+        XCTAssertTrue(t.sent.isEmpty)
+    }
+
+    func testAnEarlyCancelOnlyAffectsItsOwnId() async throws {
+        let c = client(StubTransport(ok))
+        c.cancel(id: "early")
+        let res = try await c.request(request(id: "other"))
+        XCTAssertEqual(res.status, 200)
+    }
+
+    func testTheRecordOfEarlyCancelsIsBounded() async throws {
+        let c = client(StubTransport(ok))
+        for i in 0..<1000 { c.cancel(id: "gone\(i)") }
+        let res = try await c.request(request(id: "gone0")) // the oldest were forgotten: this one runs
+        XCTAssertEqual(res.status, 200)
+        let got = await code { _ = try await c.request(self.request(id: "gone999")) } // the newest is still remembered
+        XCTAssertEqual(got, .aborted)
+    }
+
     func testCancellingAnUnknownIdIsHarmless() {
         client(StubTransport(ok)).cancel(id: "nope")
     }
