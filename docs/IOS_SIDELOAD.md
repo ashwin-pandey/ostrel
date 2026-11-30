@@ -12,7 +12,9 @@ Related: the README (building from source, and installing an unsigned release `.
 
 ## Installing a release instead
 
-A release `.ipa` is unsigned. Open it in a sideloading tool that signs with your own Apple ID; everything below about the 7-day limit, the banner, backups and refreshing applies the same way, except that you refresh with that tool instead of the install script.
+A release `.ipa` is unsigned. The project is set up for SideStore: set it up once on your iPhone (it needs a computer for that step, then refreshes apps on the phone itself), add the `source.json` link from the latest release as a source, and install Ostrel from it. Any other tool that signs with your own Apple ID also works with the `.ipa`. Everything below about the 7-day limit, the banner, backups and refreshing applies the same way, except that you refresh with that tool instead of the install script.
+
+If you change Apple ID or tool, the key that protects your library may no longer be reachable from the new install, and Ostrel will say so and offer to start fresh. Back up before you switch.
 
 ## First install
 
