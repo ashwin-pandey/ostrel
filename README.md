@@ -21,6 +21,14 @@
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/first-run.png" alt="Ostrel on first launch: Library with no sources yet and an Add a repository button" width="280">
+</p>
+
+<p align="center"><sub>First launch. Ostrel starts empty: it includes no sources, and you add a repository of your own.</sub></p>
+
 ## What it is
 
 Ostrel is a reader for iPhone. It keeps everything on the device: your library, reading history, downloads and settings. There is no Ostrel server and no Ostrel account.
