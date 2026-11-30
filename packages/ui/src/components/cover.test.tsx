@@ -21,6 +21,7 @@ describe('Cover recovers from a failed load', () => {
     const { container, connectivity } = setup(load, false);
     await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
     expect(screen.getByText('Z')).toBeInTheDocument(); // the letter tile
+    await act(async () => undefined); // the failed cover is now waiting for the connection
     await act(async () => connectivity.set(true));
     await waitFor(() => expect(container.querySelector('img')).not.toBeNull());
     expect(load).toHaveBeenCalledTimes(2);
