@@ -272,7 +272,7 @@ function mapState(native: NativeStatus): JvmStatus {
         ...(Number.isInteger(native.maxCalls) ? { maxCalls: Math.min(Math.max(native.maxCalls as number, 1), 8) } : {}),
       };
     case 'needsRelaunch':
-      return { state: 'error', detail: reason ?? 'Restart the app to run these sources again.' };
+      return { state: 'error', detail: reason ?? 'Close and reopen Ostrel to use Android extensions.' };
     default:
       return { state: 'error', detail: 'The extension runtime reported an unknown state.' };
   }
