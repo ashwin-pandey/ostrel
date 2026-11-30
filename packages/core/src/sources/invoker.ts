@@ -6,7 +6,7 @@ import { createCallBudget, type CallBudget } from '../net/budget';
 import type { GatewayError } from '../net/errors';
 import { createGateway, type Gateway } from '../net/gateway';
 import type { Ports } from '../ports';
-import { NoRunnerError, RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError, SourceResultError, WrongContentTypeError } from './errors';
+import { needsRestart, NoRunnerError, RESTART_NEEDED_CODE, RESTART_NEEDED_MESSAGE, RepoKeyChangedError, SourceDisabledError, SourceError, SourceNotFoundError, SourceResultError, WrongContentTypeError } from './errors';
 import type { CallRegistry } from './call-registry';
 import { createHostApi, type LogLine } from './host-api';
 import type { JvmBridge } from './jvm-bridge';
@@ -293,6 +293,8 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
       if (!state.breach && e instanceof SandboxError && !(e instanceof SandboxTimeout) && !(e instanceof SandboxMemory) && /source has no method/.test(message)) {
         throw new SourceError(message, { code: 'NO_METHOD', causeName: e.name, logs, cause: e });
       }
+      // The runtime was stopped or lost: the app has to be reopened. Not the extension's fault, so nothing is counted against it.
+      if (needsRestart(e)) throw new SourceError(RESTART_NEEDED_MESSAGE, { code: RESTART_NEEDED_CODE, causeName: e instanceof Error ? e.name : 'Error', logs, cause: e });
       // The runtime was too busy to take the call (after retries): its own state, not the extension's fault, so nothing is counted.
       if (e instanceof JvmBusyError) throw new SourceError(e.message, { code: 'BUSY', causeName: e.name, logs, cause: e });
       // Strict mode and a device limit (plain http on iOS) are not the extension's fault: they do not count against its health.

@@ -69,3 +69,13 @@ describe('describeSourceFailure: the app refused the request', () => {
     expect(describeSourceFailure(sourceError('Set the server url in settings', 'BLOCKED_PRIVATE'))?.kind).toBe('policy');
   });
 });
+
+describe('describeSourceFailure: the Android runtime was stopped or lost', () => {
+  const lost = () => sourceError('Close and reopen Ostrel to use Android extensions.', 'RESTART_NEEDED');
+  it('says plainly to close and reopen the app, under its own title', () => {
+    expect(describeSourceFailure(lost())).toEqual({ kind: 'policy', sentence: 'Close and reopen Ostrel to use Android extensions.', title: 'Android extensions stopped', settingsHelps: false });
+  });
+  it('is found through a wrapping cause, and wins over the extension message', () => {
+    expect(describeSourceFailure(Object.assign(new Error('outer'), { cause: lost() }))).toMatchObject({ kind: 'policy', title: 'Android extensions stopped' });
+  });
+});

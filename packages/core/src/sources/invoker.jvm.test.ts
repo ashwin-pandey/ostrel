@@ -81,6 +81,18 @@ describe('invoke for a jvm package (ITT-98 J4.2)', () => {
     expect((await invoker.health())[0]?.errors24h).toBe(1);
   });
 
+  it('a runtime that was stopped or lost is its own error, code RESTART_NEEDED, and is not counted against the extension', async () => {
+    const { jvm, invoker } = await setup();
+    jvm.status = async () => ({ state: 'stopped' });
+    jvm.start = async () => {
+      throw Object.assign(new Error('Close and reopen Ostrel to use Android extensions.'), { code: 'RESTART_NEEDED' });
+    };
+    const err = await invoker.invoke(1, 'getPopular', [1]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SourceError);
+    expect(err).toMatchObject({ code: 'RESTART_NEEDED', message: 'Close and reopen Ostrel to use Android extensions.' });
+    expect((await invoker.health())[0]?.errors24h).toBe(0);
+  });
+
   it('a disabled or untrusted package never reaches the JVM', async () => {
     const { ports, jvm, invoker } = await setup();
     await ports.db.exec('UPDATE source_pkg SET enabled = 0');

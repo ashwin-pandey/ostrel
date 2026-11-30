@@ -1,4 +1,4 @@
-import { SOURCE_REFUSAL_CODES } from '@ostrel/core';
+import { RESTART_NEEDED_CODE, RESTART_NEEDED_MESSAGE, SOURCE_REFUSAL_CODES } from '@ostrel/core';
 
 /**
  * What to say when a source call failed: the extension's own message, cleaned for display, or, when the app itself refused one of
@@ -6,9 +6,10 @@ import { SOURCE_REFUSAL_CODES } from '@ostrel/core';
  */
 export type SourceFailure =
   | { kind: 'extension'; quote: string; mentionsSettings: boolean }
-  | { kind: 'policy'; sentence: string; settingsHelps: boolean };
+  | { kind: 'policy'; sentence: string; settingsHelps: boolean; /** Replaces the generic title of the error screen. */ title?: string };
 
-const POLICY: Record<string, { sentence: string; settingsHelps: boolean }> = {
+const POLICY: Record<string, { sentence: string; settingsHelps: boolean; title?: string }> = {
+  [RESTART_NEEDED_CODE]: { sentence: RESTART_NEEDED_MESSAGE, settingsHelps: false, title: 'Android extensions stopped' },
   BLOCKED_PRIVATE: { sentence: 'This address is on a private network and is blocked for Android extensions.', settingsHelps: false },
   INSECURE_ADDRESS: { sentence: 'This address is not https, and iOS blocks it.', settingsHelps: false },
   BLOCKED_STRICT: { sentence: 'This site is not on the allowed list in strict mode.', settingsHelps: true },
@@ -52,7 +53,7 @@ export function describeSourceFailure(error: unknown): SourceFailure | null {
   const found = findSourceError(error);
   if (!found) return null;
   const policy = POLICY[found.code];
-  if (policy && SOURCE_REFUSAL_CODES.has(found.code)) return { kind: 'policy', ...policy };
+  if (policy && (SOURCE_REFUSAL_CODES.has(found.code) || found.code === RESTART_NEEDED_CODE)) return { kind: 'policy', ...policy };
   if (found.code !== 'SOURCE_ERROR') return null; // core's own source errors (limits, missing files) are not the extension speaking
   const quote = plainLine(found.message);
   return quote === null ? null : { kind: 'extension', quote, mentionsSettings: /\b(settings?|preferences?|configur\w*)\b/i.test(quote) };

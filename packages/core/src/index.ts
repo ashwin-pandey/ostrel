@@ -33,6 +33,8 @@ export {
   RepoFetchError,
   RepoKeyChangedError,
   RepoNotFoundError,
+  RESTART_NEEDED_CODE,
+  RESTART_NEEDED_MESSAGE,
   SOURCE_REFUSAL_CODES,
   SourceDisabledError,
   SourceError,

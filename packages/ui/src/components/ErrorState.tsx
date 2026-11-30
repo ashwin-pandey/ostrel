@@ -20,10 +20,11 @@ const COPY: Record<ErrorKind, { Icon: LucideIcon; title: string; text: string }>
 export function ErrorState({ error, sourceId, onRetry }: { error: unknown; /** The source that failed, to offer its settings. */ sourceId?: number; onRetry: () => void }) {
   const kind = useErrorKind(error);
   useRetryOnReconnect(onRetry, true);
-  const { Icon, title, text } = COPY[kind];
+  const { Icon, title: kindTitle, text } = COPY[kind];
   // What the extension said (or why the app refused its request) only matters while the phone is online.
   const failure = kind === 'offline' ? null : describeSourceFailure(error);
   const settings = useShowSourceSettings(failure, sourceId);
+  const title = failure?.kind === 'policy' && failure.title ? failure.title : kindTitle;
   return (
     <div role="alert">
       <EmptyState Icon={Icon} title={title} text={failure?.kind === 'policy' ? failure.sentence : text}>
