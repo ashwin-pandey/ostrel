@@ -9,7 +9,9 @@ import { startNetworkSync } from './adapters/network';
 import { createBootstrap } from './bootstrap';
 import { createForegroundRefresh } from './lifecycle';
 import { openIosPorts } from './ios-ports';
+import { startFreshDatabase } from './start-fresh';
 import { Device } from './adapters/device';
+import { createSystem } from './adapters/system';
 import { createExpiryReminder } from './adapters/reminder';
 import { createIosFiles, resolveRootUri } from './adapters/files';
 import { CONNECTIVITY_LOG_ARGUMENT, CONNECTIVITY_LOG_PATH, startConnectivityLog } from './devtools/connectivity-log';
@@ -88,7 +90,7 @@ function start(root: HTMLElement, platform: ReturnType<typeof createIosPlatform>
   }, () => undefined);
   createRoot(root).render(
     <PlatformProvider platform={platform}>
-      <BootstrapGate start={startCore} appVersion={platform.appVersion} osVersion={osVersion()} buildInfo={platform.buildInfo}>
+      <BootstrapGate start={startCore} startFresh={startFreshDatabase} quit={() => void createSystem().quit()} appVersion={platform.appVersion} osVersion={osVersion()} buildInfo={platform.buildInfo}>
         {(core) => <App core={core} />}
       </BootstrapGate>
     </PlatformProvider>,

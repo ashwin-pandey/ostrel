@@ -2,6 +2,7 @@ import { ErrorScreen, Loader, type BuildInfo } from '@ostrel/ui';
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { getDbPrepareStatus, subscribeDbPrepare } from './adapters/db-open';
 import { buildDiagnostics } from './bootstrap';
+import { UnreadableDatabase } from './UnreadableDatabase';
 
 type State<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status: 'failed'; error: unknown };
 
@@ -9,7 +10,7 @@ type State<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status
  * Starts the app (`start` is `bootstrap()` on device) and shows what a person needs while it does: a short loading
  * state, then the app, or an error screen with Retry and a Copy diagnostics action when the database cannot open.
  */
-export function BootstrapGate<T>({ start, appVersion, osVersion, buildInfo, children }: { start: () => Promise<T>; appVersion: string; osVersion: string; buildInfo?: BuildInfo; children: (value: T) => ReactNode }) {
+export function BootstrapGate<T>({ start, startFresh, quit, appVersion, osVersion, buildInfo, children }: { start: () => Promise<T>; /** Deletes the library and its key (after the person confirmed), so the next start makes an empty one. */ startFresh?: () => Promise<void>; quit?: () => void; appVersion: string; osVersion: string; buildInfo?: BuildInfo; children: (value: T) => ReactNode }) {
   const [state, setState] = useState<State<T>>({ status: 'loading' });
   const [copied, setCopied] = useState(false);
   const securing = useSyncExternalStore(subscribeDbPrepare, () => getDbPrepareStatus().securing);
@@ -33,6 +34,17 @@ export function BootstrapGate<T>({ start, appVersion, osVersion, buildInfo, chil
         <p>{securing ? 'Securing your library…' : 'Starting Ostrel…'}</p>
         {securing ? <p className="help">This happens once after an update and can take a moment. Please keep the app open.</p> : null}
       </main>
+    );
+  }
+  if (startFresh && state.error instanceof Error && state.error.name === 'DatabaseUnreadableError') {
+    return (
+      <UnreadableDatabase
+        onStartFresh={async () => {
+          await startFresh();
+          run();
+        }}
+        {...(quit ? { onQuit: quit } : {})}
+      />
     );
   }
   const diagnostics = buildDiagnostics({ appVersion, osVersion, error: state.error, ...(buildInfo ? { buildInfo } : {}) });
