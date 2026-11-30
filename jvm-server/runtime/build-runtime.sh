@@ -91,7 +91,10 @@ TARGETS=""; for m in $CLOSURE; do TARGETS="$TARGETS $m-java"; done
 ( cd "$WORK/jdk" && gmake CONF=ios-aarch64-zero-release $TARGETS java.base-copy java.base-gendata > "$WORK/make-ios-classes.log" 2>&1 )
 mkdir -p "$WORK/jmods"
 for m in $CLOSURE; do
-  "$MACJDK/bin/jmod" create --module-version 28-$VERSION_OPT --class-path "$IOS/jdk/modules/$m" --date "$ISO" --target-platform macos-aarch64 "$WORK/jmods/$m.jmod"
+  # The build leaves bookkeeping files (_the.*: command lines, dependency lists with paths and times) beside the classes;
+  # they are not part of the module and would make the image differ from one build to the next.
+  mkdir -p "$WORK/modclasses/$m"; rsync -a --exclude '_the.*' "$IOS/jdk/modules/$m/" "$WORK/modclasses/$m/"
+  "$MACJDK/bin/jmod" create --module-version 28-$VERSION_OPT --class-path "$WORK/modclasses/$m" --date "$ISO" --target-platform macos-aarch64 "$WORK/jmods/$m.jmod"
 done
 "$MACJDK/bin/jlink" --module-path "$WORK/jmods" --output "$WORK/image" --strip-debug --no-header-files --no-man-pages --compress zip-6 \
   --add-modules "$MODULES"
@@ -110,6 +113,10 @@ cp "$WORK/image/lib/modules" "$F/lib/lib/modules"
 cp "$IOS/jdk/lib/tzdb.dat" "$F/lib/lib/tzdb.dat"
 cp "$IOS/jdk/lib/security/cacerts" "$IOS/jdk/lib/security/public_suffix_list.dat" "$IOS/jdk/lib/security/blocked.certs" "$F/lib/lib/security/"
 sed "s/@MIN_IOS@/$MIN_IOS/" "$HERE/Info.plist.in" > "$F/Info.plist"
+mkdir -p "$F/legal"
+for f in "$HERE"/licences/*.txt; do cp "$f" "$F/legal/$(basename "$f" | sed 's/\.txt$//').txt"; done
+cp "$HERE/NOTICES.md" "$F/legal/NOTICES.md"
+cp "$WORK/libffi-src/LICENSE" "$F/legal/LIBFFI_LICENSE.txt"
 
 echo "== 8. manifest (fixed timestamps, per-file hashes, one hash of the whole)"
 find "$F" -exec touch -h -t "$STAMP" {} +

@@ -13,7 +13,7 @@ object ImageFetcher {
         val mime: String,
     )
 
-    const val DEFAULT_MAX_BYTES = 64L * 1024 * 1024
+    const val DEFAULT_MAX_BYTES = 12L * 1024 * 1024
     private const val ATTEMPTS = 2
 
     private fun isTransient(code: Int) = code == 408 || code == 425 || code == 429 || code == 500 || code in 502..504 || code in 520..527

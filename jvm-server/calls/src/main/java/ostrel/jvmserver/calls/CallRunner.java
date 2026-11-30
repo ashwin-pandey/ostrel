@@ -34,6 +34,13 @@ public final class CallRunner implements AutoCloseable {
         final CompletableFuture<Object> result = new CompletableFuture<>();
         final AtomicBoolean abandoned = new AtomicBoolean();
         volatile Thread thread;
+        /** While paused (waiting for something that is not the extension's own time) the budget does not run. */
+        private long pausedNanos = 0;
+        private long pauseStart = 0;
+
+        synchronized void pause() { if (pauseStart == 0) pauseStart = System.nanoTime(); }
+        synchronized void resume() { if (pauseStart != 0) { pausedNanos += System.nanoTime() - pauseStart; pauseStart = 0; } }
+        synchronized long pausedTotal() { return pausedNanos + (pauseStart != 0 ? System.nanoTime() - pauseStart : 0); }
     }
 
     private final int maxConcurrent;
@@ -78,7 +85,7 @@ public final class CallRunner implements AutoCloseable {
         call.thread = t;
         try {
             t.start();
-            return (T) call.result.get(timeoutMs, TimeUnit.MILLISECONDS);
+            return (T) await(call, timeoutMs);
         } catch (TimeoutException e) {
             stop(call);
             throw e;
@@ -96,6 +103,38 @@ public final class CallRunner implements AutoCloseable {
                 active--;
             }
         }
+    }
+
+    /** Waits for the call's result; the time the call spends paused is not part of its budget. */
+    private static Object await(Call call, long timeoutMs) throws Exception {
+        long start = System.nanoTime();
+        while (true) {
+            long remaining = timeoutMs * 1_000_000L + call.pausedTotal() - (System.nanoTime() - start);
+            if (remaining <= 0) throw new TimeoutException();
+            try {
+                return call.result.get(Math.min(remaining / 1_000_000L + 1, 50), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException slice) {
+                // not yet: look at the budget again
+            }
+        }
+    }
+
+    /** Stops the clock of a running call (it is waiting for the host, not computing). False if no such call is running. */
+    public boolean pause(String callId) {
+        Call call;
+        synchronized (lock) { call = calls.get(callId); }
+        if (call == null) return false;
+        call.pause();
+        return true;
+    }
+
+    /** Starts the clock again. False if no such call is running. */
+    public boolean resume(String callId) {
+        Call call;
+        synchronized (lock) { call = calls.get(callId); }
+        if (call == null) return false;
+        call.resume();
+        return true;
     }
 
     /** Cancels a running call by id. Returns false if no such call is running. */

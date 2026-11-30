@@ -10,6 +10,40 @@ public final class CallRunnerTest {
     interface T { void run() throws Exception; }
 
     public static void main(String[] args) {
+        test("the time a call spends paused is not counted against its budget", () -> {
+            try (CallRunner r = new CallRunner(2, 2)) {
+                eq("ok", r.run("a", 300, () -> {
+                    r.pause("a");
+                    Thread.sleep(800);
+                    r.resume("a");
+                    Thread.sleep(50);
+                    return "ok";
+                }));
+            }
+        });
+        test("after a pause the rest of the budget still applies", () -> {
+            try (CallRunner r = new CallRunner(2, 2)) {
+                long t0 = System.nanoTime();
+                try {
+                    r.run("a", 300, () -> {
+                        r.pause("a");
+                        Thread.sleep(400);
+                        r.resume("a");
+                        Thread.sleep(5000);
+                        return 1;
+                    });
+                    fail("no timeout");
+                } catch (TimeoutException expected) {}
+                long ms = (System.nanoTime() - t0) / 1_000_000;
+                if (ms < 650 || ms > 1500) fail("timeout took " + ms + " ms, want about 700");
+            }
+        });
+        test("pausing an unknown call is reported, not an error", () -> {
+            try (CallRunner r = new CallRunner(2, 2)) {
+                eq(false, r.pause("nope"));
+                eq(false, r.resume("nope"));
+            }
+        });
         test("returns the result of a fast call", () -> {
             try (CallRunner r = new CallRunner(2, 2)) {
                 eq("ok", r.run("a", 1000, () -> "ok"));

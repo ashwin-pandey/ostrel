@@ -50,6 +50,8 @@ object RpcMapping {
 
     private val f = JsonNodeFactory.instance
     private const val MAX_ITEMS = 500
+    private const val MAX_CHAPTERS = 10_000
+    private const val MAX_PAGES = 2_000
     private val statusNames = listOf("unknown", "ongoing", "completed", "licensed", "publishingFinished", "cancelled", "hiatus")
 
     fun plan(
@@ -218,12 +220,12 @@ object RpcMapping {
     private fun chapterList(result: JsonNode): JsonNode {
         if (!result.isArray) throw BadResult("expected a list of chapters")
         val out = f.arrayNode()
-        for (c in result) {
+        for (c in result.take(MAX_CHAPTERS)) {
             val o = f.objectNode()
             o.put("key", cut(c.path("url").asText(""), 512))
             o.put("name", cut(c.path("name").asText(""), 500))
             val number = c.path("chapter_number")
-            if (number.isNumber && number.asDouble() >= 0) o.put("number", number.asDouble())
+            if (number.isNumber && number.asDouble().isFinite() && number.asDouble() >= 0) o.put("number", number.asDouble())
             text(c, "scanlator")?.let { o.put("scanlator", cut(it, 200)) }
             val date = c.path("date_upload")
             if (date.isIntegralNumber && date.asLong() > 0) o.put("uploadedAt", date.asLong())
@@ -235,7 +237,7 @@ object RpcMapping {
     private fun pageList(result: JsonNode): JsonNode {
         if (!result.isArray) throw BadResult("expected a list of pages")
         val out = f.arrayNode()
-        for (p in result) {
+        for (p in result.take(MAX_PAGES)) {
             val image = text(p, "imageUrl")?.let(::cleanUrl)
             val url = text(p, "url")?.let(::cleanUrl)?.takeIf { it.isNotEmpty() } ?: image ?: continue
             checked(url)
