@@ -14,6 +14,11 @@ set by `scripts/ios-install.sh`.
 
 
 
+
+## 0.5.1 (2026-11-30) - Android extensions start again: the Java launcher is compiled into the build
+
+- Fix: Android extensions work again in this build. Build 464 (0.5.0) was made without the Java launcher compiled in, so every Android source call failed with "The Java VM could not be created" and stopped after two tries. No code changed; the build was missing its JNI headers setting.
+
 ## 0.5.0 (2026-11-30) - Images recover after a bad connection; Android extensions screens
 
 - Fix: images that failed on a bad connection now load again. Retry no longer reuses an aborted request, covers reload when the connection returns, and the native network layer no longer lets stuck name lookups block every other request.
