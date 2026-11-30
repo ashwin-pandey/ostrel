@@ -23,11 +23,20 @@
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/screenshots/first-run.png" alt="Ostrel on first launch: Library with no sources yet and an Add a repository button" width="280">
-</p>
+<table align="center">
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/first-run.png" alt="Ostrel on first launch: Library with no sources yet and an Add a repository button"></td>
+    <td align="center" width="33%"><img src="docs/screenshots/preview-library.png" alt="Design preview of the Library screen with example series"></td>
+    <td align="center" width="33%"><img src="docs/screenshots/preview-detail.png" alt="Design preview of a series page with a chapter list"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>First launch (the running app). Ostrel starts empty: it includes no sources, and you add a repository of your own.</sub></td>
+    <td align="center"><sub>Library (design preview with example content)</sub></td>
+    <td align="center"><sub>Series page (design preview with example content)</sub></td>
+  </tr>
+</table>
 
-<p align="center"><sub>First launch. Ostrel starts empty: it includes no sources, and you add a repository of your own.</sub></p>
+<p align="center"><sub>The second and third images are design previews with made-up titles and an example source, not screenshots of the running app. Their colours are approximate.</sub></p>
 
 ## What it is
 
