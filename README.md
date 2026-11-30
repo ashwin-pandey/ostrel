@@ -13,6 +13,12 @@
   <b>Apache-2.0</b> &nbsp;&middot;&nbsp; <b>iOS 15+</b> &nbsp;&middot;&nbsp; <b>Early development</b>
 </p>
 
+<!-- release:start -->
+<p align="center">
+  Latest build <b>0.5.2</b> (build 474), 2026-11-30
+</p>
+<!-- release:end -->
+
 ---
 
 ## What it is
