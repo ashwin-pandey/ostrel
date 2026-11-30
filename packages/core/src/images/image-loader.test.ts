@@ -383,3 +383,135 @@ describe('ImageLoader.prefetch', () => {
     expect((await s.loader.usage()).count).toBe(4); // 1, 3, 4 and 9
   });
 });
+
+describe('ImageLoader: a retry after an abort or a failure works (ITT-98 L27)', () => {
+  const deferred = <T = void>() => {
+    let resolve!: (v: T) => void;
+    const promise = new Promise<T>((r) => (resolve = r));
+    return { promise, resolve };
+  };
+  const png = () => ({ body: bytes(PNG, 100) });
+
+  it('a caller that comes after the last waiter aborted gets an image, not the abort of the entry that is winding down', async () => {
+    const { loader, req, setRoute, fetches } = await setup();
+    const gate = deferred();
+    const entered = deferred();
+    setRoute(async () => {
+      entered.resolve();
+      await gate.promise;
+      return png();
+    });
+    const first = new AbortController();
+    const one = loader.load(req(1), first.signal).catch((e: unknown) => e);
+    await entered.promise; // the fetch is running
+    first.abort(); // the page scrolled away: the last waiter is gone
+    expect(await one).toMatchObject({ name: 'AbortError' });
+    const two = loader.load(req(1)); // Retry, or a reconnect: the same image again
+    gate.resolve();
+    await expect(two).resolves.toMatchObject({ mime: 'image/png', size: 100 });
+    expect(fetches()).toBe(2); // a fresh fetch, not the aborted one
+  });
+
+  it('a fetch that failed offline is retried after the network is back and succeeds, with nothing stale carried over', async () => {
+    const calls: string[] = [];
+    const invoke = (async (_id: number, method: string) => {
+      calls.push(method);
+      return url('resolved');
+    }) as NonNullable<Parameters<typeof createImageLoader>[1]>['invoke'];
+    const { loader, req, setRoute, rows, files, fetches } = await setup({ invoke });
+    setRoute(() => {
+      throw new Error('network request failed');
+    });
+    await expect(loader.load(req(1))).rejects.toThrow(/network request failed/);
+    expect(await files()).toEqual([]); // no temporary file left
+    setRoute(() => png()); // the network is back
+    await expect(loader.load(req(1))).resolves.toMatchObject({ mime: 'image/png' });
+    expect(fetches()).toBe(2);
+    expect(calls).toEqual(['getImageUrl', 'getImageUrl']); // the source's address resolution is asked again, not remembered as missing
+    expect(await rows()).toHaveLength(1);
+    expect((await files()).filter((n) => n.startsWith('.tmp-'))).toEqual([]);
+  });
+
+  it('a failed source call for the address does not switch address resolution off for the package', async () => {
+    let n = 0;
+    const invoke = (async () => {
+      if (++n === 1) throw new SourceError('the source is down', { code: 'SOURCE_ERROR' });
+      return url('resolved');
+    }) as NonNullable<Parameters<typeof createImageLoader>[1]>['invoke'];
+    const { loader, req } = await setup({ invoke });
+    await expect(loader.load(req(1))).rejects.toThrow(/source is down/);
+    await expect(loader.load(req(1))).resolves.toMatchObject({ mime: 'image/png' });
+    expect(n).toBe(2);
+  });
+
+  it('a fetch that hangs for ever after every caller aborted does not block a later load of the same image', async () => {
+    const { loader, req, setRoute, fetches } = await setup();
+    const hung = deferred();
+    let call = 0;
+    setRoute(async () => {
+      if (++call === 1) {
+        hung.resolve();
+        return new Promise(() => undefined); // an adapter that ignores the abort: never answers
+      }
+      return png();
+    });
+    const c = new AbortController();
+    const one = loader.load(req(1), c.signal).catch((e: unknown) => e);
+    await hung.promise;
+    c.abort();
+    expect(await one).toMatchObject({ name: 'AbortError' });
+    await expect(loader.load(req(1))).resolves.toMatchObject({ mime: 'image/png' });
+    expect(fetches()).toBe(2);
+  }, 10_000);
+
+  it('when the old fetch finally ends it does not take the new one out of the shared list: a third caller joins the new fetch', async () => {
+    const { loader, req, setRoute, fetches } = await setup();
+    const releaseOld = deferred();
+    const releaseNew = deferred();
+    const firstIn = deferred();
+    let call = 0;
+    setRoute(async () => {
+      const mine = ++call;
+      if (mine === 1) {
+        firstIn.resolve();
+        await releaseOld.promise;
+        return png();
+      }
+      await releaseNew.promise;
+      return png();
+    });
+    const c = new AbortController();
+    const one = loader.load(req(1), c.signal).catch((e: unknown) => e);
+    await firstIn.promise;
+    c.abort();
+    await one;
+    const two = loader.load(req(1)); // fresh fetch while the old one is still winding down
+    await new Promise((r) => setImmediate(r));
+    releaseOld.resolve(); // the old fetch ends now
+    await new Promise((r) => setImmediate(r));
+    const three = loader.load(req(1)); // must join the new fetch, not start a third
+    releaseNew.resolve();
+    await expect(Promise.all([two, three])).resolves.toHaveLength(2);
+    expect(fetches()).toBe(2);
+  });
+
+  it('callers that did not abort keep sharing one fetch, and one caller aborting does not cancel it for the others', async () => {
+    const { loader, req, setRoute, fetches } = await setup();
+    const gate = deferred();
+    const entered = deferred();
+    setRoute(async () => {
+      entered.resolve();
+      await gate.promise;
+      return png();
+    });
+    const c = new AbortController();
+    const a = loader.load(req(1), c.signal).catch((e: unknown) => e);
+    const b = loader.load(req(1));
+    await entered.promise;
+    c.abort();
+    gate.resolve();
+    expect(await a).toMatchObject({ name: 'AbortError' });
+    await expect(b).resolves.toMatchObject({ mime: 'image/png' });
+    expect(fetches()).toBe(1);
+  });
+});
