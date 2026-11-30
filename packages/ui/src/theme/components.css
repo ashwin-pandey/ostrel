@@ -1198,3 +1198,10 @@ h2.sh,
   display: flex;
   flex-direction: column;
 }
+
+/* Memory limit slider (Settings > Advanced > Android extensions). */
+.row input[type='range'] {
+  width: 100%;
+  margin: 8px 0;
+  accent-color: var(--brand-fill);
+}
