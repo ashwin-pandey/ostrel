@@ -23,6 +23,15 @@ BUNDLE_ID="$(node -e "import('$MOBILE/capacitor.config.ts').then(m => console.lo
 APP_VERSION="$(node -p "require('$ROOT/package.json').version")"
 APP_BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 # The web bundle shows the same build number and the native configuration (Debug), so About matches the installed build.
+# A build without the Java runtime still compiles and starts, but every Android source then fails ("built without the JVM runtime").
+# So the four JVM build settings are required for a normal install; OSTREL_NO_JVM=1 is the explicit opt-out (the self-test build
+# never needs them).
+[ "$WEB_MODE" = "selftest" ] && OSTREL_NO_JVM=1
+if [ "${OSTREL_NO_JVM:-}" != "1" ]; then
+  for v in OSTREL_JVM_RUNTIME_FRAMEWORK OSTREL_JVM_JNI_INCLUDE OSTREL_JVM_SERVER_JAR OSTREL_JVM_LOGGING_SHIM_JAR; do
+    [ -n "${!v:-}" ] && [ -e "${!v}" ] || { echo "refusing to install: $v is not set or does not exist (it would break Android extensions). Set it, or OSTREL_NO_JVM=1 to build without them on purpose." >&2; exit 1; }
+  done
+fi
 echo "1/5 web build ($WEB_MODE)"; (cd "$MOBILE" && OSTREL_BUILD_NUMBER="$APP_BUILD" OSTREL_BUILD_TYPE=debug npx vite build --mode "$WEB_MODE" >/dev/null)
 echo "2/5 copy web assets";     (cd "$MOBILE" && npx cap copy ios >/dev/null)
 echo "3/5 vendored Swift pkg";  bash "$ROOT/scripts/ios-vendor-capacitor.sh" >/dev/null
@@ -30,9 +39,17 @@ echo "4/5 build and sign";      (cd "$MOBILE/ios/App" && xcodebuild -project App
                                   -destination "platform=iOS,id=$OSTREL_DEVICE" -derivedDataPath "$DERIVED" \
                                   DEVELOPMENT_TEAM="$OSTREL_TEAM_ID" MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" -allowProvisioningUpdates build >"$DERIVED.log" 2>&1) \
                                   || { echo "build failed; see $DERIVED.log" >&2; grep -E "error:" "$DERIVED.log" | head -8 >&2; exit 1; }
+APP_BUNDLE="$DERIVED/Build/Products/Debug-iphoneos/App.app"
+if [ "${OSTREL_NO_JVM:-}" != "1" ]; then
+  # The launcher shim compiles to an empty stub without the JNI headers; its message is then in the binary.
+  if strings "$APP_BUNDLE/App" | grep -q "built without the JVM runtime"; then echo "refusing to install: the Java launcher was compiled as a stub (OSTREL_JVM_JNI_INCLUDE)" >&2; exit 1; fi
+  for f in server.jar java-logging-shim.jar Frameworks/OpenJDKRuntime.framework/OpenJDKRuntime; do
+    [ -e "$APP_BUNDLE/$f" ] || { echo "refusing to install: $f is missing from the built app" >&2; exit 1; }
+  done
+fi
 echo "5/5 install and launch"
 xcrun devicectl device install app --device "$OSTREL_DEVICE" "$DERIVED/Build/Products/Debug-iphoneos/App.app" >/dev/null
 # OSTREL_LAUNCH_ARGS: extra launch arguments, for example "-ostrel-fixture host=ip:port" (DEBUG builds only act on it).
 # shellcheck disable=SC2086
-xcrun devicectl device process launch --terminate-existing --device "$OSTREL_DEVICE" "$BUNDLE_ID" -- ${OSTREL_LAUNCH_ARGS:-}
+xcrun devicectl device process launch --device "$OSTREL_DEVICE" "$BUNDLE_ID" -- ${OSTREL_LAUNCH_ARGS:-}
 echo "installed and launched $BUNDLE_ID"

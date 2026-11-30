@@ -20,4 +20,16 @@ describe('ios-install.sh and the build information', () => {
   it('still passes the number to Xcode', () => {
     expect(script).toContain('CURRENT_PROJECT_VERSION="$APP_BUILD"');
   });
+
+  // A build that lacks the Java launcher starts fine but breaks every Android source, so the script must refuse to ship one.
+  it('refuses to install a build without the Java runtime settings or with a stubbed launcher', () => {
+    for (const name of ['OSTREL_JVM_RUNTIME_FRAMEWORK', 'OSTREL_JVM_JNI_INCLUDE', 'OSTREL_JVM_SERVER_JAR', 'OSTREL_JVM_LOGGING_SHIM_JAR']) expect(script).toContain(name);
+    expect(script).toContain('refusing to install');
+    expect(script).toContain('built without the JVM runtime');
+    expect(script.indexOf('built without the JVM runtime')).toBeLessThan(script.indexOf('devicectl device install'));
+  });
+  it('never stops the running app when it launches', () => {
+    expect(script).not.toContain('--terminate-existing');
+  });
 });
+
