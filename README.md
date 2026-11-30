@@ -73,7 +73,7 @@ Anything a source returns is untrusted: it is validated before it reaches the da
 | Android app | Planned, using the same core and screens. |
 | Web app | Not planned until it is approved separately. |
 
-Sideloading with a free Apple ID means the install expires after 7 days and has to be refreshed. The app shows a countdown and offers a backup before that happens.
+Sideloading with a free Apple ID means the install expires after 7 days and has to be refreshed. The app shows a countdown and offers a backup before that happens. The full guide is in [docs/IOS_SIDELOAD.md](docs/IOS_SIDELOAD.md).
 
 ## Install from a release
 
