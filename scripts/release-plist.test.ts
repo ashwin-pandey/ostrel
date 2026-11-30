@@ -26,6 +26,17 @@ describe('release builds and the Info.plist files', () => {
     expect(plist).not.toMatch(/NSAllowsArbitraryLoadsInWebContent/);
     expect(plist).not.toMatch(/NSExceptionDomains/);
   });
+  it('the release plist has no App Transport Security section and none of the keys scripts/check-release-no-test-hook.sh forbids', () => {
+    // The loopback channel to the Java runtime is `ws://127.0.0.1:<port>`: ATS does not apply to an IP address, so it needs no
+    // exception (shown with a bundle that has none: the IP address connects, a host name is refused).
+    const plist = ios('App/Info.plist');
+    for (const key of ['NSAppTransportSecurity', 'NSAllowsLocalNetworking', 'NSLocalNetworkUsageDescription', 'NSAllowsArbitraryLoads']) expect(plist, key).not.toContain(key);
+  });
+  it('the Java runtime channel is an IP address, not a host name (ATS does not apply to it)', () => {
+    const plugin = readFileSync(new URL('../apps/mobile/ios/App/App/JvmServerPlugin.swift', import.meta.url), 'utf8');
+    expect(plugin).toMatch(/ws:\/\/127\.0\.0\.1:/);
+    expect(plugin).not.toMatch(/ws:\/\/localhost/);
+  });
   it('only the debug plist allows arbitrary loads', () => {
     expect(ios('App/Info-Debug.plist')).toMatch(/NSAllowsArbitraryLoads/);
   });
