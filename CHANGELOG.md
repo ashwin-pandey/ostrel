@@ -13,6 +13,14 @@ set by `scripts/ios-install.sh`.
 
 
 
+
+## 0.5.0 (2026-11-30) - Images recover after a bad connection; Android extensions screens
+
+- Fix: images that failed on a bad connection now load again. Retry no longer reuses an aborted request, covers reload when the connection returns, and the native network layer no longer lets stuck name lookups block every other request.
+- New: Settings > Advanced > Android extensions (runtime status, memory limit, strict mode, contacted sites).
+- New: a screen for a library that cannot be opened on this phone, with Start fresh after a confirmation.
+- New: a "Verifying the site" line while a source's site check is being solved, and the call clock pauses during the check.
+
 ## 0.4.1 (2026-11-29) - first phone fixes for Android extensions
 
 - iOS: Android extension repositories accept the usual address spellings (the branch directory, `repo.json`, `index.json`, `index.min.json`), and failures to add a repository or to install read as a plain message instead of "Something went wrong".
