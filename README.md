@@ -15,7 +15,7 @@
 
 <!-- release:start -->
 <p align="center">
-  Latest build <b>0.5.2</b> (build 474), 2026-11-30
+  Latest build <b>0.5.2</b> (build 484), 2026-12-01
 </p>
 <!-- release:end -->
 
