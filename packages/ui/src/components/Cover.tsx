@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
 import { useState } from 'react';
+import { useRetryOnReconnect } from '../lib/connectivity';
 import { usePlatform } from '../platform/Platform';
 import { languageTag } from '../lib/format';
 import { useCore } from '../shell/CoreProvider';
@@ -23,20 +24,26 @@ export type CoverItem = {
 export function Cover({ item, dimInLibrary = false }: { item: CoverItem; dimInLibrary?: boolean }) {
   const core = useCore();
   const platform = usePlatform();
-  const [broken, setBroken] = useState(false);
+  // An image that would not draw is remembered for that image only: new data (a refetch, another address) is tried again.
+  const [brokenKey, setBrokenKey] = useState<string | null>(null);
   const url = item.coverUrl ?? null;
   const image = useQuery({
     queryKey: ['cover', item.sourceId, url],
     queryFn: ({ signal }) => core.images.load({ sourceId: item.sourceId, url: url as string }, signal),
     enabled: url !== null,
     staleTime: Infinity,
+    // A cover that failed is tried again when the window comes back, without making loaded covers refetch.
+    refetchOnWindowFocus: (query) => query.state.status === 'error',
   });
+  const imageKey = `${url ?? ''}:${image.dataUpdatedAt}`;
+  const broken = brokenKey === imageKey;
+  useRetryOnReconnect(() => void image.refetch(), url !== null && (image.isError || broken));
   const src = image.data && !broken ? platform.fileUrl(image.data.path) : null;
   const dim = dimInLibrary && item.inLibrary === true;
   return (
     <div className="cover">
       <div className={`cv cv--c${item.id % 6}${dim ? ' cv--dim' : ''}`}>
-        {src ? <img src={src} alt="" loading="lazy" onError={() => setBroken(true)} /> : <span className="cv__letter">{(item.title.trim()[0] ?? '?').toUpperCase()}</span>}
+        {src ? <img src={src} alt="" loading="lazy" onError={() => setBrokenKey(imageKey)} /> : <span className="cv__letter">{(item.title.trim()[0] ?? '?').toUpperCase()}</span>}
         {item.unread ? <em className="ub">{item.unread}</em> : null}
         {item.downloaded ? (
           <em className="dlb" aria-label="Downloaded">
