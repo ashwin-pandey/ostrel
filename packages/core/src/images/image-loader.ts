@@ -253,6 +253,13 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
   /** Shares one fetch between callers; it is cancelled only when every caller has aborted. */
   function join(key: string, req: ImageRequest, signal: AbortSignal | undefined): Promise<LoadedImage> {
     let entry = inflight.get(key);
+    // The last waiter aborted: that fetch is winding down (or hangs, if the adapter ignores the abort) and will end in an
+    // abort error. A new caller (Retry, a reconnect) must not join it; it starts a fresh fetch. The old one's cleanup below only
+    // removes its own entry, so it cannot take the new one out of the list when it finally ends.
+    if (entry?.controller.signal.aborted) {
+      inflight.delete(key);
+      entry = undefined;
+    }
     if (!entry) {
       const controller = new AbortController();
       const created: Entry = { controller, waiters: 0, promise: undefined as unknown as Promise<LoadedImage> };
