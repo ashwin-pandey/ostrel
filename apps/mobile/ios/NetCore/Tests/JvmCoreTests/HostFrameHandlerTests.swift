@@ -58,6 +58,16 @@ final class HostFrameHandlerTests: XCTestCase {
         XCTAssertTrue(closed.isEmpty)
     }
 
+    func testTheJarsTrimAnswerIsNotAnsweredWithAnError() {
+        ready()
+        handler.trimMemory()
+        let id = sent.last?["id"] as? String ?? "t1"
+        sent = []
+        feed(["v": 1, "t": "trim.ok", "id": id])
+        XCTAssertTrue(sent.isEmpty, "trim.ok is the answer to our request; an `err` back would only be noise for the jar")
+        XCTAssertTrue(closed.isEmpty)
+    }
+
     func testTrimMemoryAsksTheJarToDropCachesOnlyWhenItIsReady() {
         handler.start()
         sent = []

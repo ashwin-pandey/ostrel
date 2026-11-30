@@ -200,6 +200,23 @@ export class WrongContentTypeError extends Error {
 export type SourceRefusalCode = 'BLOCKED_PRIVATE' | 'BLOCKED_STRICT' | 'INSECURE_ADDRESS' | 'DOWNGRADE';
 export const SOURCE_REFUSAL_CODES: ReadonlySet<string> = new Set<SourceRefusalCode>(['BLOCKED_PRIVATE', 'BLOCKED_STRICT', 'INSECURE_ADDRESS', 'DOWNGRADE']);
 
+/**
+ * The Android extension runtime was stopped or lost and cannot be created again inside this app process: nothing runs until the
+ * person closes and reopens the app. Carried on the `SourceError` code (and on the error of the runtime's `start`).
+ */
+export const RESTART_NEEDED_CODE = 'RESTART_NEEDED';
+export const RESTART_NEEDED_MESSAGE = 'Close and reopen Ostrel to use Android extensions.';
+
+/** True when the error, or one of its causes, says the runtime needs the app to be reopened. */
+export function needsRestart(e: unknown): boolean {
+  let current: unknown = e;
+  for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth++) {
+    if ((current as { code?: unknown }).code === RESTART_NEEDED_CODE) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /** A source call failed inside the sandbox or the gateway. Carries what the source logged during the call. */
 export class SourceError extends Error {
   readonly code: string;

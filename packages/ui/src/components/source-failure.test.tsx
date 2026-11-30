@@ -98,3 +98,19 @@ describe('SourceInlineError (detail and reader)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('This address is not https, and iOS blocks it.');
   });
 });
+
+describe('when the Android runtime was stopped or lost', () => {
+  const lost = () => sourceError('Close and reopen Ostrel to use Android extensions.', 'RESTART_NEEDED');
+  it('the error screen says to close and reopen the app, not "The source had a problem"', () => {
+    renderWithCore(<ErrorState error={lost()} sourceId={7} onRetry={() => undefined} />);
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByRole('heading', { name: 'Android extensions stopped' })).toBeInTheDocument();
+    expect(within(alert).getByText('Close and reopen Ostrel to use Android extensions.')).toBeInTheDocument();
+    expect(screen.queryByText('The source had a problem')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open source settings' })).toBeNull();
+  });
+  it('the inline error says the same sentence', () => {
+    renderWithCore(<SourceInlineError error={lost()} sourceId={7} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Close and reopen Ostrel to use Android extensions.');
+  });
+});

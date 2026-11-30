@@ -297,6 +297,8 @@ public final class HostFrameHandler {
         // The jar answered one of our requests with an error (for example `trim` on a jar that does not know it): nothing to do, and
         // above all no reply, which would bounce back and forth.
         case "err": break
+        // The jar's answer to `trim`.
+        case "trim.ok": break
         case "status": lastStatus = obj
         case "rpc.result": finish(frame.id, obj)
         case "load.progress": handleLoadProgress(frame.id, obj)
