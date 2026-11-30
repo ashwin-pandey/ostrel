@@ -14,6 +14,7 @@ import { SearchField } from '../../components/SearchField';
 import { PullToRefresh } from '../../components/PullToRefresh';
 import { ScreenBar } from '../../components/ScreenBar';
 import { useNearEnd } from '../../lib/use-near-end';
+import { useVerifying, VerifyingNote } from '../../lib/use-verifying';
 import { browseRoutes } from '../../routes';
 import { useCore } from '../../shell/CoreProvider';
 import { describeError } from './errors';
@@ -34,6 +35,7 @@ export function SourceCatalogue() {
   const [filters, setFilters] = useState<FilterValues>({});
   const [filtersOpen, setFiltersOpen] = useState(false);
 
+  const verifying = useVerifying(sourceId);
   const entries = useSourceEntries();
   const pkgs = usePkgRows();
   const name = entries.data?.find((s) => s.id === sourceId)?.name ?? 'Source';
@@ -108,6 +110,7 @@ export function SourceCatalogue() {
         </button>
       </div>
 
+      {verifying ? <VerifyingNote /> : null}
       {list.isError && list.error instanceof Error && list.error.name === 'RepoKeyChangedError' ? (
         <div role="alert">
           <EmptyState Icon={ShieldAlert} title="Signing key changed" text={describeError(list.error)}>

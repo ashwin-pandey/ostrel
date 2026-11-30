@@ -1205,3 +1205,13 @@ h2.sh,
   margin: 8px 0;
   accent-color: var(--brand-fill);
 }
+
+/* "Verifying the site": the line a source's screen shows while a site check is being solved. */
+.verifying {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  color: var(--fg-2);
+  font-size: 14px;
+}

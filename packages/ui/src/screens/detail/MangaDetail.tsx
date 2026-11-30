@@ -15,6 +15,7 @@ import { useErrorKind } from '../../lib/connectivity';
 import { languageTag } from '../../lib/format';
 import { usePlatform } from '../../platform/Platform';
 import { mangaRoutes, routes } from '../../routes';
+import { useVerifying, VerifyingNote } from '../../lib/use-verifying';
 import { useCore } from '../../shell/CoreProvider';
 import { describeError } from '../browse/errors';
 import { useSourceEntries } from '../browse/queries';
@@ -51,6 +52,7 @@ export function MangaDetail() {
 
   const detail = useManga(mangaId);
   const sources = useSourceEntries();
+  const verifying = useVerifying(detail.data?.manga.sourceId);
   const refresh = useRefreshManga(mangaId);
   const refreshKind = useErrorKind(refresh.error);
   const actions = useChapterActions(mangaId);
@@ -192,6 +194,7 @@ export function MangaDetail() {
             </button>
           </div>
 
+          {verifying ? <VerifyingNote /> : null}
           {refresh.isError && refreshKind !== 'offline' && chapters.length === 0 ? (
             // Nothing to show yet: say what the source reported, or why the app refused its request.
             <SourceInlineError error={refresh.error} sourceId={detail.data.manga.sourceId} onRetry={() => refresh.mutate()} />
