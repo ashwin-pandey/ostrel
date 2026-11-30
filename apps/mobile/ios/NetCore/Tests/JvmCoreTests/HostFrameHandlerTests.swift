@@ -51,6 +51,26 @@ final class HostFrameHandlerTests: XCTestCase {
         if case .failure(let e)? = result { XCTAssertEqual(e.code, "internal") } else { XCTFail("expected failure") }
     }
 
+    func testAJarErrorReplyIsNotAnsweredWithAnotherError() {
+        ready()
+        feed(["v": 1, "t": "err", "id": "trim-1", "code": "unsupported", "message": "unknown frame type"])
+        XCTAssertTrue(sent.isEmpty, "answering an error with an error would bounce between the two sides forever")
+        XCTAssertTrue(closed.isEmpty)
+    }
+
+    func testTrimMemoryAsksTheJarToDropCachesOnlyWhenItIsReady() {
+        handler.start()
+        sent = []
+        handler.trimMemory()
+        XCTAssertTrue(sent.isEmpty, "nothing but hello before ready")
+        ready()
+        handler.trimMemory()
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent[0]["t"] as? String, "trim")
+        XCTAssertEqual(sent[0]["v"] as? Int, 1)
+        XCTAssertFalse((sent[0]["id"] as? String ?? "").isEmpty)
+    }
+
     func testReadyOpensTheHandler() {
         ready()
         XCTAssertTrue(handler.isReady)

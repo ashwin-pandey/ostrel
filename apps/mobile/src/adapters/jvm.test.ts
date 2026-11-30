@@ -55,7 +55,7 @@ describe('createIosJvm status', () => {
     const s = await createIosJvm(p).status();
     expect(s.state).toBe(expected);
     if (native === 'running') expect(s.heapLimitMb).toBe(300);
-    if (native === 'needsRelaunch') expect(s.detail).toMatch(/restart/i);
+    if (native === 'needsRelaunch') expect(s.detail).toBe('Close and reopen Ostrel to use Android extensions.');
   });
 
   it('reads as unavailable when the plugin is missing or throws', async () => {
@@ -74,7 +74,13 @@ describe('createIosJvm status', () => {
     const reason = 'The Java VM could not be created: JNI_CreateJavaVM failed (-1)';
     expect(await createIosJvm(plugin({ status: async () => ({ state: 'stopped', detail: reason }) }).p).status()).toEqual({ state: 'error', detail: reason });
     expect(await createIosJvm(plugin({ status: async () => ({ state: 'needsRelaunch', detail: reason }) }).p).status()).toEqual({ state: 'error', detail: reason });
-    expect((await createIosJvm(plugin({ status: async () => ({ state: 'needsRelaunch' }) }).p).status()).detail).toMatch(/restart/i);
+    expect((await createIosJvm(plugin({ status: async () => ({ state: 'needsRelaunch' }) }).p).status()).detail).toMatch(/reopen/i);
+  });
+
+  it('a runtime that was stopped or lost says in plain words to close and reopen the app, with its own code', async () => {
+    const message = 'Close and reopen Ostrel to use Android extensions.';
+    const { p } = plugin({ status: async () => ({ state: 'stopped' }), start: async () => { throw Object.assign(new Error(message), { code: 'RESTART_NEEDED' }); } } as never);
+    await expect(createIosJvm(p).inspectApk({ path: 'a.apk' })).rejects.toMatchObject({ code: 'RESTART_NEEDED', message });
   });
 
   it('a failed start keeps the native reason on the error instead of a bare "jvm stopped"', async () => {

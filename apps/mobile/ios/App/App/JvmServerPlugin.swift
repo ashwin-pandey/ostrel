@@ -92,7 +92,6 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var handler: HostFrameHandler?
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
-    private var backgroundTimer: DispatchSourceTimer?
     private var startWaiters: [(Error?) -> Void] = []
     /// Fresh for every launch of the VM; core uses the change to send stored extension preferences again.
     private var launchId: String?
@@ -141,12 +140,12 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         queue.async {
             self.startWaiters.append { error in
-                if let error { call.reject(error.localizedDescription, "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion, maxCalls: self.maxCalls)) }
+                if let error { call.reject(error.localizedDescription, Self.isRestartNeeded(error) ? "RESTART_NEEDED" : "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion, maxCalls: self.maxCalls)) }
             }
             switch self.lifecycle.state {
             case .running: self.finishWaiters(nil)
             case .starting: break
-            case .needsRelaunch: self.finishWaiters(NSError(domain: "jvm", code: 1, userInfo: [NSLocalizedDescriptionKey: self.startFailure ?? "restart_needed"]))
+            case .needsRelaunch: self.finishWaiters(Self.restartNeededError(self.startFailure))
             case .stopping: self.finishWaiters(NSError(domain: "jvm", code: 2, userInfo: [NSLocalizedDescriptionKey: "stopping"]))
             case .stopped:
                 guard self.limiter.allow(now: Date().timeIntervalSince1970) else {
@@ -158,7 +157,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        queue.async { self.handler != nil ? self.requestShutdown() : (); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion, maxCalls: self.maxCalls)) }
+        queue.async { self.apply(.stopRequested); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion, maxCalls: self.maxCalls)) }
     }
 
     @objc func status(_ call: CAPPluginCall) {
@@ -251,8 +250,6 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         if loads.isEmpty {
             stopTimerIfIdle()
             endBackgroundTask()
-            // The last load ended while the app is away: the grace period that was set aside for it is over now.
-            if backgroundedAt != nil, lifecycle.state == .running { apply(.backgroundTimerFired) }
             return
         }
         if backgroundedAt != nil { beginBackgroundTask() }
@@ -612,21 +609,22 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             failAllNet("jvm stopped")
             teardownSocket()
             if code == "internal" { finishWaiters(NSError(domain: "jvm", code: 4, userInfo: [NSLocalizedDescriptionKey: startFailure ?? "jvm stopped"])) }
-        case .scheduleBackgroundTimer(let seconds):
-            backgroundTimer?.cancel()
-            let t = DispatchSource.makeTimerSource(queue: queue)
-            t.schedule(deadline: .now() + .seconds(seconds))
-            t.setEventHandler { [weak self] in
-                guard let self else { return }
-                // The 30 s grace never stops the VM under a load: that would throw away minutes of work.
-                if !self.loads.isEmpty { jvmLog("[JvmServer] background grace over, keeping the VM for a load in progress"); return }
-                self.apply(.backgroundTimerFired)
-            }
-            t.resume()
-            backgroundTimer = t
-        case .cancelBackgroundTimer: backgroundTimer?.cancel(); backgroundTimer = nil
-        case .reportRestartNeeded: finishWaiters(NSError(domain: "jvm", code: 1, userInfo: [NSLocalizedDescriptionKey: "restart_needed"]))
+        case .trimMemory:
+            // A memory warning: the jar drops caches and collects; the VM keeps running (it cannot be created again in this process).
+            jvmLog("[JvmServer] memory warning: asking the jar to trim")
+            handler?.trimMemory()
+        case .reportRestartNeeded: finishWaiters(Self.restartNeededError(startFailure))
         }
+    }
+
+    /// The VM was stopped or lost and cannot be created again inside this process: plain words for the person, code `RESTART_NEEDED`.
+    static let restartNeededMessage = "Close and reopen Ostrel to use Android extensions."
+    static func restartNeededError(_ detail: String?) -> NSError {
+        NSError(domain: "jvm", code: 1, userInfo: [NSLocalizedDescriptionKey: detail ?? restartNeededMessage])
+    }
+    static func isRestartNeeded(_ error: Error) -> Bool {
+        let e = error as NSError
+        return e.domain == "jvm" && e.code == 1
     }
 
     private func finishWaiters(_ error: Error?) {
@@ -657,6 +655,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func failStart(_ reason: JvmStartReason, vmCreated: Bool = false) {
         jvmLog("[JvmServer] start failed: \(reason.message)")
         startFailure = reason.message
+        // A start that never became ready is not a restart: it must not use up the allowance and lock the next attempt out.
+        limiter.refundLast()
         startDeadline?.cancel()
         startDeadline = nil
         apply(vmCreated ? .connectionLost : .startFailed)

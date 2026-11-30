@@ -4,31 +4,33 @@ import Foundation
 /// events from the plugin (app lifecycle, memory warnings, socket state) and returns actions for the plugin to carry
 /// out. It owns no timers or sockets.
 ///
-/// The JVM is started on demand only. After it has been shut down (or lost) it cannot be created again inside the same
-/// process, so later start requests report `restartNeeded`. Whether the Zero VM really cannot be re-created is to be
-/// confirmed on a device (J2.4 device check); if it can, only `needsRelaunch` handling changes.
+/// The JVM is started on demand only and then stays: leaving the app does not stop it (iOS suspends the whole process, and the
+/// VM comes back with it), and a memory warning only asks it to trim (`trimMemory`: drop caches, collect). It is shut down for an
+/// explicit stop, or lost to a real failure. After either it cannot be created again inside the same process (a second
+/// JNI_CreateJavaVM after the first VM is gone is not supported by the JDK, and no device check has shown the Zero VM to be an
+/// exception), so later start requests report `restartNeeded`.
 public struct JvmLifecycle: Equatable {
-    public static let backgroundGraceSeconds = 30
-
     public enum State: Equatable { case stopped, starting, running, stopping, needsRelaunch }
 
     public enum Event: Equatable {
         case startRequested, ready, startFailed
-        case memoryWarning, enteredBackground, enteredForeground, backgroundTimerFired
-        case shutdownComplete, connectionLost, pingTimedOut, overloaded
+        case memoryWarning, enteredBackground, enteredForeground
+        case stopRequested, shutdownComplete, connectionLost, pingTimedOut, pingAnswered, overloaded
     }
 
     public enum Action: Equatable {
         case startJvm
         case sendShutdown
+        case trimMemory
         case failPending(code: String)
-        case scheduleBackgroundTimer(seconds: Int)
-        case cancelBackgroundTimer
         case reportRestartNeeded
     }
 
     public private(set) var state: State = .stopped
+    /// iOS freezes the process while the app is away, so a ping timer can run out on return without the VM being hung: a miss while
+    /// away, and the first one after coming back, do not count (an answered ping clears the allowance).
     private var backgrounded = false
+    private var resumeAllowance = false
 
     public init() {}
 
@@ -45,26 +47,34 @@ public struct JvmLifecycle: Equatable {
         case (.starting, .startFailed):
             state = .stopped
             return [.failPending(code: "internal")]
-        case (.running, .memoryWarning), (.running, .backgroundTimerFired), (.running, .overloaded):
-            if event == .backgroundTimerFired && !backgrounded { return [] }
+        case (.running, .memoryWarning):
+            return [.trimMemory]
+        case (.running, .stopRequested):
             state = .stopping
-            backgrounded = false
             return [.sendShutdown]
-        case (.running, .enteredBackground):
-            backgrounded = true
-            return [.scheduleBackgroundTimer(seconds: Self.backgroundGraceSeconds)]
-        case (.running, .enteredForeground):
-            guard backgrounded else { return [] }
-            backgrounded = false
-            return [.cancelBackgroundTimer]
         case (.stopping, .shutdownComplete):
             state = .needsRelaunch
             return [.failPending(code: "internal")]
+        case (.running, .enteredBackground):
+            backgrounded = true
+            return []
+        case (.running, .enteredForeground):
+            if backgrounded { resumeAllowance = true }
+            backgrounded = false
+            return []
+        case (.running, .pingAnswered):
+            resumeAllowance = false
+            return []
+        case (.running, .pingTimedOut) where backgrounded:
+            return []
+        case (.running, .pingTimedOut) where resumeAllowance:
+            resumeAllowance = false
+            return []
         case (.starting, .connectionLost), (.running, .connectionLost), (.running, .pingTimedOut):
             state = .needsRelaunch
-            backgrounded = false
             return [.failPending(code: "internal")]
         default:
+            // Leaving or returning to the app, and an `overloaded` answer (one call too many, which core already handles), change nothing.
             return []
         }
     }
@@ -86,5 +96,11 @@ public struct RestartLimiter {
         guard times.count < maxPerWindow else { return false }
         times.append(now)
         return true
+    }
+
+    /// Takes back the last allowance: a start that failed before the VM was ready is not a restart, and must not leave the person
+    /// locked out for a minute after two failed attempts.
+    public mutating func refundLast() {
+        if !times.isEmpty { times.removeLast() }
     }
 }

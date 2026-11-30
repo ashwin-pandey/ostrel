@@ -20,12 +20,12 @@ final class JvmLifecycleTests: XCTestCase {
         XCTAssertEqual(l.state, .stopped, "the VM was never created, so a later start is allowed")
     }
 
-    func testMemoryWarningShutsDownAndFailsNothingSilently() {
+    func testMemoryWarningTrimsAndKeepsTheVmRunning() {
         var l = running()
-        XCTAssertEqual(l.handle(.memoryWarning), [.sendShutdown])
-        XCTAssertEqual(l.state, .stopping)
-        XCTAssertEqual(l.handle(.shutdownComplete), [.failPending(code: "internal")])
-        XCTAssertEqual(l.state, .needsRelaunch)
+        XCTAssertEqual(l.handle(.memoryWarning), [.trimMemory])
+        XCTAssertEqual(l.state, .running, "a memory warning must not stop the VM: it cannot be created again in this process")
+        XCTAssertEqual(l.handle(.memoryWarning), [.trimMemory], "every warning trims again")
+        XCTAssertEqual(l.handle(.startRequested), [], "and the next call still finds a running VM")
     }
 
     func testMemoryWarningWhileNotRunningDoesNothing() {
@@ -34,31 +34,32 @@ final class JvmLifecycleTests: XCTestCase {
         XCTAssertEqual(l.state, .stopped)
     }
 
-    func testBackgroundStartsAGraceTimerAndForegroundCancelsIt() {
+    func testLeavingTheAppNeverStopsTheVm() {
         var l = running()
-        XCTAssertEqual(l.handle(.enteredBackground), [.scheduleBackgroundTimer(seconds: JvmLifecycle.backgroundGraceSeconds)])
-        XCTAssertEqual(l.handle(.enteredForeground), [.cancelBackgroundTimer])
+        XCTAssertEqual(l.handle(.enteredBackground), [], "no grace timer: iOS suspends the process, and the VM comes back with it")
         XCTAssertEqual(l.state, .running)
+        XCTAssertEqual(l.handle(.enteredForeground), [])
+        XCTAssertEqual(l.state, .running)
+        XCTAssertEqual(l.handle(.startRequested), [])
     }
 
-    func testBackgroundTimerExpiryShutsDown() {
+    func testAnExplicitStopShutsDownAndTheVmIsLostAfterwards() {
         var l = running()
-        _ = l.handle(.enteredBackground)
-        XCTAssertEqual(l.handle(.backgroundTimerFired), [.sendShutdown])
+        XCTAssertEqual(l.handle(.stopRequested), [.sendShutdown])
         XCTAssertEqual(l.state, .stopping)
+        XCTAssertEqual(l.handle(.shutdownComplete), [.failPending(code: "internal")])
+        XCTAssertEqual(l.state, .needsRelaunch)
     }
 
-    func testStaleBackgroundTimerAfterForegroundIsIgnored() {
-        var l = running()
-        _ = l.handle(.enteredBackground)
-        _ = l.handle(.enteredForeground)
-        XCTAssertEqual(l.handle(.backgroundTimerFired), [])
-        XCTAssertEqual(l.state, .running)
+    func testStopWhileNotRunningDoesNothing() {
+        var l = JvmLifecycle()
+        XCTAssertEqual(l.handle(.stopRequested), [])
+        XCTAssertEqual(l.state, .stopped)
     }
 
     func testAfterShutdownTheVmCannotBeRestartedInThisProcess() {
         var l = running()
-        _ = l.handle(.memoryWarning)
+        _ = l.handle(.stopRequested)
         _ = l.handle(.shutdownComplete)
         XCTAssertEqual(l.handle(.startRequested), [.reportRestartNeeded])
         XCTAssertEqual(l.state, .needsRelaunch)
@@ -70,21 +71,46 @@ final class JvmLifecycleTests: XCTestCase {
         XCTAssertEqual(l.state, .needsRelaunch)
     }
 
+    func testAMissedPingWhileTheAppIsAwayIsNotAHungJvm() {
+        var l = running()
+        _ = l.handle(.enteredBackground)
+        XCTAssertEqual(l.handle(.pingTimedOut), [], "iOS froze the process: the pong could not be read")
+        XCTAssertEqual(l.state, .running)
+    }
+
+    func testTheFirstMissedPingAfterComingBackIsIgnoredAndTheNextOneCounts() {
+        var l = running()
+        _ = l.handle(.enteredBackground)
+        _ = l.handle(.enteredForeground)
+        XCTAssertEqual(l.handle(.pingTimedOut), [], "the timer ran out while the process was frozen")
+        XCTAssertEqual(l.state, .running)
+        XCTAssertEqual(l.handle(.pingTimedOut), [.failPending(code: "internal")], "a VM that stays silent while the app is in front is hung")
+        XCTAssertEqual(l.state, .needsRelaunch)
+    }
+
+    func testAnAnsweredPingEndsTheGraceAfterComingBack() {
+        var l = running()
+        _ = l.handle(.enteredBackground)
+        _ = l.handle(.enteredForeground)
+        _ = l.handle(.pingAnswered)
+        XCTAssertEqual(l.handle(.pingTimedOut), [.failPending(code: "internal")])
+    }
+
     func testHungJvmIsTreatedAsConnectionLoss() {
         var l = running()
         XCTAssertEqual(l.handle(.pingTimedOut), [.failPending(code: "internal")])
         XCTAssertEqual(l.state, .needsRelaunch)
     }
 
-    func testOverloadedMeansShutdownOnDemand() {
+    func testAnOverloadedAnswerIsNotAFailureOfTheVm() {
         var l = running()
-        XCTAssertEqual(l.handle(.overloaded), [.sendShutdown])
-        XCTAssertEqual(l.state, .stopping)
+        XCTAssertEqual(l.handle(.overloaded), [])
+        XCTAssertEqual(l.state, .running)
     }
 
     func testEventsInTheWrongStateAreIgnored() {
         var l = JvmLifecycle()
-        for e: JvmLifecycle.Event in [.ready, .shutdownComplete, .backgroundTimerFired, .connectionLost, .pingTimedOut, .overloaded, .enteredBackground] {
+        for e: JvmLifecycle.Event in [.ready, .shutdownComplete, .connectionLost, .pingTimedOut, .overloaded, .enteredBackground, .stopRequested] {
             XCTAssertEqual(l.handle(e), [], "\(e)")
             XCTAssertEqual(l.state, .stopped)
         }
@@ -96,6 +122,24 @@ final class JvmLifecycleTests: XCTestCase {
         XCTAssertTrue(limiter.allow(now: 10))
         XCTAssertFalse(limiter.allow(now: 20))
         XCTAssertTrue(limiter.allow(now: 61))
+    }
+
+    func testAFailedStartDoesNotUseUpTheRestartAllowance() {
+        var limiter = RestartLimiter(maxPerWindow: 2, windowSeconds: 60)
+        for t in [0.0, 5, 10, 15] {
+            XCTAssertTrue(limiter.allow(now: t), "start at \(t)")
+            limiter.refundLast() // the start failed before the VM was ready: that is not a restart
+        }
+        XCTAssertTrue(limiter.allow(now: 20))
+        XCTAssertTrue(limiter.allow(now: 25))
+        XCTAssertFalse(limiter.allow(now: 30), "real restarts of a VM that was ready are still limited")
+    }
+
+    func testRefundWithNothingToRefundIsHarmless() {
+        var limiter = RestartLimiter(maxPerWindow: 1, windowSeconds: 60)
+        limiter.refundLast()
+        XCTAssertTrue(limiter.allow(now: 0))
+        XCTAssertFalse(limiter.allow(now: 1))
     }
 
     func testHeapSettingResolvesAndClamps() {

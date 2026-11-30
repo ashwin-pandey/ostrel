@@ -129,7 +129,7 @@ public final class HostFrameHandler {
     private let now: () -> Double
     /// When a request was first seen (sent or received), by id, until its answer passes. For the elapsed time in the log.
     private var marks: [String: Double] = [:]
-    private static let requestTypes: Set<String> = ["hello", "rpc.call", "apk.load", "apk.unload", "apk.inspect", "status.get", "net.request", "web.open", "web.close", "web.eval", "cookie.get", "cookie.set", "ping"]
+    private static let requestTypes: Set<String> = ["hello", "rpc.call", "apk.load", "apk.unload", "apk.inspect", "status.get", "net.request", "web.open", "web.close", "web.eval", "cookie.get", "cookie.set", "ping", "trim"]
 
     public private(set) var isReady = false
     public private(set) var maxCalls = 4
@@ -168,6 +168,14 @@ public final class HostFrameHandler {
         // `userAgent` is the host-owned constant: the jar's HTTP client sends it by default, and the extension WebView sends
         // the same string, because a clearance cookie is bound to it. A jar that does not know the field ignores it.
         emit(["v": 1, "t": "hello", "id": "hello", "host": "ostrel-ios", "caps": ["net"], "userAgent": ExtWebPolicy.hostUserAgent])
+    }
+
+    /// A memory warning: ask the jar to drop its caches and collect. A jar that does not know `trim` answers `err` (unsupported),
+    /// which is ignored; the VM keeps running either way. Nothing is sent before the jar is ready.
+    public func trimMemory() {
+        guard isReady else { return }
+        nextId += 1
+        emit(["v": 1, "t": "trim", "id": "t\(nextId)"])
     }
 
     @discardableResult
@@ -286,6 +294,9 @@ public final class HostFrameHandler {
         switch frame.type {
         case "ping": emit(["v": 1, "t": "pong", "id": frame.id])
         case "pong", "ready": break
+        // The jar answered one of our requests with an error (for example `trim` on a jar that does not know it): nothing to do, and
+        // above all no reply, which would bounce back and forth.
+        case "err": break
         case "status": lastStatus = obj
         case "rpc.result": finish(frame.id, obj)
         case "load.progress": handleLoadProgress(frame.id, obj)
