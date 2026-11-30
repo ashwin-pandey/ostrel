@@ -75,6 +75,18 @@ Anything a source returns is untrusted: it is validated before it reaches the da
 
 Sideloading with a free Apple ID means the install expires after 7 days and has to be refreshed. The app shows a countdown and offers a backup before that happens.
 
+## Install from a release
+
+Each release has an **unsigned** `.ipa` and a checksum file. It is unsigned on purpose: an iOS signature is tied to the Apple account that made it and to the phones registered under that account, so a signature from the project could not work on anyone else's iPhone. You sign it yourself:
+
+1. Download the `.ipa` and check it against the checksum file.
+2. Open it in a sideloading tool that signs with your own Apple ID, and install it on your iPhone.
+3. If iOS says the developer is not trusted, trust your own Apple ID under Settings, General, VPN and Device Management.
+
+The release build runs sandboxed packages only. Android extensions need a Java runtime that is not included (see below).
+
+**The 7-day limit.** An app signed with a free Apple ID stops opening after 7 days. Ostrel shows a countdown and a warning before then, but the app cannot re-sign itself: you reinstall it with the same Apple ID and the same tool. That keeps your library, because it is the same app signed by the same identity. If you switch Apple ID or tool, iOS may treat the new install as a different app and remove the old one with its data. Make a backup first (More, Backup). A paid Apple Developer account lasts a year instead of 7 days; that has not been tried.
+
 ## Build and install on your iPhone
 
 You need a Mac with Xcode, an iPhone with Developer Mode on, a cable, and an Apple ID signed in to Xcode. Node 22 or newer and pnpm 12 are required.
