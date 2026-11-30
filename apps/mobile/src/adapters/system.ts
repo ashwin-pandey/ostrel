@@ -6,6 +6,8 @@ export interface SystemNativePlugin {
   openUrl(options: { url: string }): Promise<void>;
   /** The hardware identifier, for example `iPhone16,1`. */
   deviceModel(): Promise<{ model: string }>;
+  /** Sends the app to the home screen and ends it a moment later. */
+  quit(): Promise<void>;
 }
 
 export const SystemNative = registerPlugin<SystemNativePlugin>('System');
@@ -42,6 +44,14 @@ export function createSystem(opts: { plugin?: SystemNativePlugin } = {}) {
         return /^[A-Za-z0-9,._-]{1,40}$/.test(model) ? model : 'unknown';
       } catch {
         return 'unknown';
+      }
+    },
+    /** Closes the app (the unreadable-library screen). Never throws. */
+    async quit(): Promise<void> {
+      try {
+        await plugin.quit();
+      } catch {
+        // ignore
       }
     },
     async openUrl(url: string): Promise<void> {

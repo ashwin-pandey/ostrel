@@ -13,6 +13,7 @@ public class SystemPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "keepAwake", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openUrl", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deviceModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "quit", returnType: CAPPluginReturnPromise),
     ]
 
     @objc func keepAwake(_ call: CAPPluginCall) {
@@ -29,6 +30,15 @@ public class SystemPlugin: CAPPlugin, CAPBridgedPlugin {
         uname(&info)
         let model = withUnsafePointer(to: &info.machine) { $0.withMemoryRebound(to: CChar.self, capacity: Int(_SYS_NAMELEN)) { String(cString: $0) } }
         call.resolve(["model": model])
+    }
+
+    /// Quit on the "library cannot be opened" screen: go to the home screen, then end the process, so the next launch is a clean one.
+    @objc func quit(_ call: CAPPluginCall) {
+        call.resolve()
+        DispatchQueue.main.async {
+            UIControl().sendAction(#selector(URLSessionTask.suspend), to: UIApplication.shared, for: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(0) }
+        }
     }
 
     @objc func openUrl(_ call: CAPPluginCall) {
