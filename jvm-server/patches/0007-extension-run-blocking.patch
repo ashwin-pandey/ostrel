@@ -1,0 +1,31 @@
+diff --git a/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt b/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt
+index 6297f5b..c9d9cbc 100644
+--- a/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt
++++ b/server/src/main/kotlin/mextensionserver/impl/MExtensionServerLoader.kt
+@@ -37,7 +37,7 @@ object MExtensionServerLoader {
+         val root = System.getProperty(mextensionserver.DataDirectory.ROOT_DIR_PROPERTY)
+         ConvertedJarCache(
+             if (root != null) File(root) else tempDir,
+-            mextensionserver.BuildConfig.REVISION,
++            mextensionserver.BuildConfig.REVISION + "-ostrel1",
+         )
+     }
+ 
+diff --git a/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt b/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt
+index e2f7114..919d36b 100644
+--- a/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt
++++ b/server/src/main/kotlin/mextensionserver/util/BytecodeEditor.kt
+@@ -293,6 +293,13 @@ object BytecodeEditor {
+                             itf: Boolean,
+                         ) {
+                             var replacementOwner = owner.replaceDirectly()
++                            // An extension's runBlocking carries the calling thread's call into its coroutines (N-02).
++                            if (opcode == Opcodes.INVOKESTATIC &&
++                                replacementOwner == "kotlinx/coroutines/BuildersKt" &&
++                                (name == "runBlocking" || name == "runBlocking\$default")
++                            ) {
++                                replacementOwner = "mextensionserver/impl/ExtRunBlocking"
++                            }
+                             if (
+                                 methodName == "<init>" &&
+                                 name == "<init>" &&

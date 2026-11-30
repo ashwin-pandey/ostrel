@@ -50,4 +50,13 @@ final class JvmLaunchOptionsTests: XCTestCase {
         XCTAssertNil(JvmLaunchOptions.validated(resourcePath: "relative", runtimeLibPath: "/r", tmpDir: "/t", homeDir: "/h", maxHeapMB: 512))
         XCTAssertNotNil(JvmLaunchOptions.validated(resourcePath: "/ok", runtimeLibPath: "/r", tmpDir: "/t", homeDir: "/h", maxHeapMB: 512))
     }
+
+    /// The jar refuses to start in loopback mode unless the JDK's name cache is off: a cached name would let an answer outlive the
+    /// check that vetted it.
+    func testTheNameCacheOfTheJdkIsSwitchedOff() throws {
+        let o = try XCTUnwrap(JvmLaunchOptions.validated(resourcePath: "/ok", runtimeLibPath: "/r", tmpDir: "/t", homeDir: "/h", maxHeapMB: 512))
+        XCTAssertTrue(o.jvmArguments.contains("-Dsun.net.inetaddr.ttl=0"))
+        XCTAssertTrue(o.jvmArguments.contains("-Dsun.net.inetaddr.negative.ttl=0"))
+    }
 }
+

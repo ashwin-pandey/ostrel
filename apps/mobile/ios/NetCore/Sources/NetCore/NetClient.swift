@@ -31,6 +31,10 @@ struct TransportRequest {
     var body: Data?
     var timeout: TimeInterval
     var sink: TransportSink
+    /// The address the host vetted for this request. A plain http request is already built against it (literal address and the
+    /// name as the Host header). https keeps the name for TLS: the certificate has to match it before any request byte is sent, and
+    /// a transport that can connect to this address with the name as the TLS server name should do so.
+    var pinnedAddress: String? = nil
 }
 
 struct TransportResponse {
@@ -57,19 +61,25 @@ final class NetClient: @unchecked Sendable {
     private let root: URL
     private let lock = NSLock()
     private var running: [String: Task<NetResponse, Error>] = [:]
+    private let allowPlainHttp: Bool
+    private let lookups = LookupGate(limit: NetClient.maxConcurrentLookups)
+    /// A tarpit domain must not park a thread per request: at most this many name lookups run at once.
+    static let maxConcurrentLookups = 8
     #if DEBUG
     private let fixture: FixtureOverride?
-    init(resolver: HostResolver, transport: Transport, root: URL, fixture: FixtureOverride? = nil) {
+    init(resolver: HostResolver, transport: Transport, root: URL, fixture: FixtureOverride? = nil, allowPlainHttp: Bool = false) {
         self.resolver = resolver
         self.transport = transport
         self.root = root
         self.fixture = fixture
+        self.allowPlainHttp = allowPlainHttp
     }
     #else
-    init(resolver: HostResolver, transport: Transport, root: URL) {
+    init(resolver: HostResolver, transport: Transport, root: URL, allowPlainHttp: Bool = false) {
         self.resolver = resolver
         self.transport = transport
         self.root = root
+        self.allowPlainHttp = allowPlainHttp
     }
     #endif
 
@@ -95,9 +105,10 @@ final class NetClient: @unchecked Sendable {
         var url: URL
         var headers: [String: String]
         var checkAddresses: Bool
+        var pinned: String? = nil
     }
 
-    private func target(for r: NetRequest) async throws -> Target {
+    private func target(for r: NetRequest, timeout: TimeInterval) async throws -> Target {
         let c = r.components
         var headers = RequestPolicy.sanitize(r.headers)
         #if DEBUG
@@ -107,30 +118,43 @@ final class NetClient: @unchecked Sendable {
             return Target(url: try RequestPolicy.build(scheme: "http", host: f.ip, port: f.port, encoded: path), headers: headers, checkAddresses: false)
         }
         #endif
-        let url = try RequestPolicy.url(for: c)
-        let addresses = try await resolver.resolve(c.host)
+        let url = try RequestPolicy.url(for: c, allowPlainHttp: allowPlainHttp)
+        // One lookup per request, bounded in time and in number. The answer that passes the check is the one that is used.
+        let addresses = try await lookup(c.host, within: timeout)
         if addresses.isEmpty { throw NetError(.network, "\(c.host) has no address") }
         if let bad = addresses.first(where: AddressPolicy.isPrivate) {
             throw NetError(.blockedAddress, "\(c.host) resolves to a private address (\(bad))")
         }
-        return Target(url: url, headers: headers, checkAddresses: true)
+        let vetted = addresses[0]
+        if c.scheme == "http" {
+            // Plain http has no certificate to catch a second, different answer from the name: connect to the vetted address itself and
+            // keep the name as the Host header, so the name is never asked again.
+            let literal = vetted.contains(":") ? "[\(vetted)]" : vetted
+            let encoded = try RequestPolicy.encodePathAndQuery(c.pathAndQuery)
+            headers["host"] = c.host
+            return Target(url: try RequestPolicy.build(scheme: "http", host: literal, port: nil, encoded: encoded), headers: headers, checkAddresses: true, pinned: vetted)
+        }
+        return Target(url: url, headers: headers, checkAddresses: true, pinned: vetted)
     }
 
     private func run(_ r: NetRequest) async throws -> NetResponse {
         guard ["GET", "POST", "HEAD"].contains(r.method) else { throw NetError(.badUrl, "method not allowed") }
-        let target = try await target(for: r)
+        let started = Date()
+        let timeout = max(0.001, Double(r.timeoutMs) / 1000)
+        let target = try await target(for: r, timeout: timeout)
         let saveTarget = try r.saveTo.map { try RequestPolicy.savePath($0, root: root) }
         let part = saveTarget.map { $0.appendingPathExtension("part") }
         let sink: TransportSink = part.map { .file($0, limit: RequestPolicy.maxFileBodyBytes) } ?? .memory(limit: RequestPolicy.maxMemoryBodyBytes)
         let discard = { if let part { try? FileManager.default.removeItem(at: part) } }
 
-        let timeout = max(0.001, Double(r.timeoutMs) / 1000)
-        let sent = TransportRequest(id: r.id, url: target.url, method: r.method, headers: target.headers, body: r.method == "POST" ? r.body : nil, timeout: timeout, sink: sink)
+        // The name lookup and the transfer share one budget: what the lookup used is not given again.
+        let remaining = max(0.001, timeout - Date().timeIntervalSince(started))
+        let sent = TransportRequest(id: r.id, url: target.url, method: r.method, headers: target.headers, body: r.method == "POST" ? r.body : nil, timeout: remaining, sink: sink, pinnedAddress: target.pinned)
         if let part { try FileManager.default.createDirectory(at: part.deletingLastPathComponent(), withIntermediateDirectories: true) }
 
         let response: TransportResponse
         do {
-            response = try await withTimeout(seconds: timeout, id: r.id) { try await self.transport.send(sent) }
+            response = try await withTimeout(seconds: remaining, id: r.id) { try await self.transport.send(sent) }
         } catch {
             discard()
             throw error
@@ -181,3 +205,77 @@ final class NetClient: @unchecked Sendable {
         }
     }
 }
+
+// MARK: Name lookups: bounded in time and in number (NC-02)
+
+extension NetClient {
+    /// Resolves `host` within `timeout` seconds and honouring cancellation. The system lookup itself cannot be interrupted, so the
+    /// request stops waiting for it (TIMEOUT or ABORTED) while the gate keeps counting it until it really returns: a tarpit domain
+    /// can hold at most `maxConcurrentLookups` threads, and requests waiting for a free slot time out like any other.
+    fileprivate func lookup(_ host: String, within timeout: TimeInterval) async throws -> [String] {
+        let outcome = OneShot<[String]>()
+        let resolver = self.resolver
+        let gate = self.lookups
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String], Error>) in
+                outcome.onFinish = { continuation.resume(with: $0) }
+                Task {
+                    await gate.acquire()
+                    // The request may have given up while it waited for a slot: then no lookup is started at all.
+                    guard !outcome.isFinished else { await gate.release(); return }
+                    do {
+                        let answer = try await resolver.resolve(host)
+                        await gate.release()
+                        outcome.finish(.success(answer))
+                    } catch {
+                        await gate.release()
+                        outcome.finish(.failure(error))
+                    }
+                }
+                Task {
+                    try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                    outcome.finish(.failure(NetError(.timeout, "looking up \(host) took too long")))
+                }
+            }
+        } onCancel: {
+            outcome.finish(.failure(CancellationError()))
+        }
+    }
+}
+
+/// Counts running lookups and queues the rest.
+actor LookupGate {
+    private let limit: Int
+    private var active = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    init(limit: Int) { self.limit = limit }
+
+    func acquire() async {
+        if active < limit {
+            active += 1
+            return
+        }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        if waiters.isEmpty { active -= 1 } else { waiters.removeFirst().resume() }
+    }
+}
+
+/// Finishes exactly once, from whichever of several tasks gets there first.
+final class OneShot<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    var onFinish: ((Result<Value, Error>) -> Void)?
+    var isFinished: Bool { lock.withLock { done } }
+    func finish(_ result: Result<Value, Error>) {
+        let callback: ((Result<Value, Error>) -> Void)? = lock.withLock {
+            if done { return nil }
+            done = true
+            return onFinish
+        }
+        callback?(result)
+    }
+}
+

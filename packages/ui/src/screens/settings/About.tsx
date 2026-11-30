@@ -3,6 +3,7 @@ import { Logo } from '../../brand/Logo';
 import { NOTICE_TEXT } from '@ostrel/shared';
 import { Lock, Mail, Scale } from 'lucide-react';
 import { ScreenBar } from '../../components/ScreenBar';
+import { scrubLog } from '../../lib/scrub-log';
 import { buildTimeLabel, commitLabel, formatBuildInfo, usePlatform, type DeviceInfo, type RuntimeInfo } from '../../platform/Platform';
 import { moreRoutes } from '../../routes';
 
@@ -11,10 +12,11 @@ import { moreRoutes } from '../../routes';
  * the privacy model and, when one is configured, the takedown contact. It never names or links any source.
  */
 export function About() {
-  const { appVersion, buildInfo, deviceInfo, runtimeInfo, projectContact } = usePlatform();
+  const { appVersion, buildInfo, deviceInfo, runtimeInfo, diagnosticsLog, projectContact } = usePlatform();
   const [device, setDevice] = useState<DeviceInfo | null>(null);
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [logState, setLogState] = useState<'idle' | 'copied' | 'failed' | 'empty' | 'unreadable'>('idle');
   // Reading the phone must never break the screen: a failure just leaves those rows out.
   useEffect(() => {
     let live = true;
@@ -30,6 +32,21 @@ export function About() {
       <span>{value}</span>
     </li>
   );
+  const copyLog = () => {
+    if (!diagnosticsLog) return;
+    diagnosticsLog().then(
+      (raw) => {
+        if (raw === null) return setLogState('unreadable');
+        const text = scrubLog(raw);
+        if (text === '') return setLogState('empty');
+        navigator.clipboard.writeText(text).then(
+          () => setLogState('copied'),
+          () => setLogState('failed'),
+        );
+      },
+      () => setLogState('unreadable'),
+    );
+  };
   const copy = () => {
     const text = formatBuildInfo({ buildInfo, device, runtime });
     navigator.clipboard.writeText(text).then(
@@ -67,6 +84,17 @@ export function About() {
           Copy build info
         </button>
       </div>
+      {diagnosticsLog ? (
+        <div className="toolbar" style={{ justifyContent: 'center' }}>
+          <button type="button" className="btn" onClick={copyLog}>
+            Copy diagnostics log
+          </button>
+        </div>
+      ) : null}
+      {logState === 'copied' ? <p role="status" className="help" style={{ textAlign: 'center' }}>Copied</p> : null}
+      {logState === 'failed' ? <p role="status" className="help" style={{ textAlign: 'center' }}>Could not copy the log.</p> : null}
+      {logState === 'empty' ? <p role="status" className="help" style={{ textAlign: 'center' }}>Nothing has been logged yet.</p> : null}
+      {logState === 'unreadable' ? <p role="status" className="help" style={{ textAlign: 'center' }}>The log could not be read.</p> : null}
       {copyState === 'copied' ? <p role="status" className="help" style={{ textAlign: 'center' }}>Copied</p> : null}
       {copyState === 'failed' ? <p role="status" className="help" style={{ textAlign: 'center' }}>Could not copy. Select and copy the rows above instead.</p> : null}
       <div className="card">

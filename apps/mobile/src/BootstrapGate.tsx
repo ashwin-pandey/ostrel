@@ -1,5 +1,6 @@
 import { ErrorScreen, Loader, type BuildInfo } from '@ostrel/ui';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { getDbPrepareStatus, subscribeDbPrepare } from './adapters/db-open';
 import { buildDiagnostics } from './bootstrap';
 
 type State<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status: 'failed'; error: unknown };
@@ -11,6 +12,7 @@ type State<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status
 export function BootstrapGate<T>({ start, appVersion, osVersion, buildInfo, children }: { start: () => Promise<T>; appVersion: string; osVersion: string; buildInfo?: BuildInfo; children: (value: T) => ReactNode }) {
   const [state, setState] = useState<State<T>>({ status: 'loading' });
   const [copied, setCopied] = useState(false);
+  const securing = useSyncExternalStore(subscribeDbPrepare, () => getDbPrepareStatus().securing);
 
   const run = useCallback(() => {
     setState({ status: 'loading' });
@@ -24,7 +26,15 @@ export function BootstrapGate<T>({ start, appVersion, osVersion, buildInfo, chil
   useEffect(run, [run]);
 
   if (state.status === 'ready') return <>{children(state.value)}</>;
-  if (state.status === 'loading') return <main className="error-screen" aria-busy="true"><Loader label="Starting Ostrel" /><p>Starting Ostrel…</p></main>;
+  if (state.status === 'loading') {
+    return (
+      <main className="error-screen" aria-busy="true">
+        <Loader label={securing ? 'Securing your library' : 'Starting Ostrel'} />
+        <p>{securing ? 'Securing your library…' : 'Starting Ostrel…'}</p>
+        {securing ? <p className="help">This happens once after an update and can take a moment. Please keep the app open.</p> : null}
+      </main>
+    );
+  }
   const diagnostics = buildDiagnostics({ appVersion, osVersion, error: state.error, ...(buildInfo ? { buildInfo } : {}) });
   return (
     <>

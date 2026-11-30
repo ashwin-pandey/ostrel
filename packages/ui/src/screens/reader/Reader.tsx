@@ -204,7 +204,7 @@ function ReaderBody({ manga, chapters, chapter, pages, refs, defaults, startPage
   return (
     <div className="reader">
       {webtoon ? (
-        <WebtoonView crop={defaults.cropBorders ? 'sides' : false} state={state} request={request} onIndex={(i) => store.onScrollIndex(i)} onTap={() => store.toggleControls()} footer={<ChapterTransition mangaId={manga.id} current={chapter} next={next} />} />
+        <WebtoonView chapterKey={`chapter-${chapter.id}`} crop={defaults.cropBorders ? 'sides' : false} state={state} request={request} onIndex={(i) => store.onScrollIndex(i)} onTap={() => store.toggleControls()} footer={<ChapterTransition mangaId={manga.id} current={chapter} next={next} />} />
       ) : (
         <PagedView state={state} request={request} onAction={act} crop={defaults.cropBorders ? 'all' : false} zoom={defaults.doubleTapZoom} />
       )}

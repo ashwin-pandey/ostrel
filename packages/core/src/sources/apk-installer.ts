@@ -36,6 +36,10 @@ export type ApkInstallerContext = {
 type Held = { path: string; sha: string; repoId: number; signer: string; entry: ApkRepoEntry; info: JvmInstalled; expiresAt: number };
 
 const hex = (b: Uint8Array) => bytesToHex(sha256(b));
+
+/** What the runtime says the APK declares is untrusted text for the screen: plain permission names, bounded in number and length. */
+const ANDROID_PERMISSION = /^[A-Za-z0-9._]{1,200}$/;
+export const cleanPermissions = (list: readonly unknown[] | undefined): string[] => [...new Set((list ?? []).filter((p): p is string => typeof p === 'string' && ANDROID_PERMISSION.test(p)))].slice(0, 200);
 const versionDir = (signer: string, pkg: string, code: number) => `sources/${signer}/${pkg}/${code}`;
 
 export function createApkInstaller(ctx: ApkInstallerContext) {
@@ -148,7 +152,7 @@ export function createApkInstaller(ctx: ApkInstallerContext) {
     }
     const now = clock.now().getTime();
     const lang = entry.lang && entry.lang !== 'all' ? entry.lang : null;
-    const perms = JSON.stringify(info.androidPermissions ?? []);
+    const perms = JSON.stringify(cleanPermissions(info.androidPermissions));
     let id: number;
     try {
       id = await db.transaction(async (tx) => {
@@ -220,7 +224,7 @@ export function createApkInstaller(ctx: ApkInstallerContext) {
       return {
         repoId, pkgId, name: entry.name, version: entry.versionCode, contentType: 'manga', contentWarning: entry.contentWarning, domains: [], permissions: [], sha256: sha,
         sources: entry.sources, signingKey: repo.signing_key, extraHost,
-        backend: 'jvm', signerSha256: info.signerSha256, apkSha256: sha, libVersion: entry.libVersion, androidPermissions: info.androidPermissions ?? [], trustTier: 'unsandboxed',
+        backend: 'jvm', signerSha256: info.signerSha256, apkSha256: sha, libVersion: entry.libVersion, androidPermissions: cleanPermissions(info.androidPermissions), trustTier: 'unsandboxed',
       };
     },
 
@@ -264,7 +268,7 @@ export function createApkInstaller(ctx: ApkInstallerContext) {
       const entry = entryOf(extensions, row.pkg_id);
       if (entry.versionCode <= row.version) throw new DowngradeError();
       const { info, sha } = await stage('u', repo, entry);
-      const addedAndroidPermissions = (info.androidPermissions ?? []).filter((p) => !oldPerms.includes(p));
+      const addedAndroidPermissions = cleanPermissions(info.androidPermissions).filter((p) => !oldPerms.includes(p));
       const contentWarning = entry.contentWarning === row.content_warning ? null : { from: row.content_warning, to: entry.contentWarning };
       const signerChanged = info.signerSha256 !== row.signing_key;
       return {
@@ -289,7 +293,7 @@ export function createApkInstaller(ctx: ApkInstallerContext) {
           const widening = {
             addedDomains: [] as string[],
             addedPermissions: [] as string[],
-            addedAndroidPermissions: (info.androidPermissions ?? []).filter((p) => !parseList(existing.android_perms_json ?? null).includes(p)),
+            addedAndroidPermissions: cleanPermissions(info.androidPermissions).filter((p) => !parseList(existing.android_perms_json ?? null).includes(p)),
             contentWarningChanged: h.entry.contentWarning !== existing.content_warning,
           };
           if ((widening.addedAndroidPermissions.length > 0 || widening.contentWarningChanged) && opts?.approveWidening !== true) throw new ReapprovalRequiredError(widening);

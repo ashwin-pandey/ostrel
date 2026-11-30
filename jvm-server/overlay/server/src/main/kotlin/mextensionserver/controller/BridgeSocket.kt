@@ -12,7 +12,10 @@ import mextensionserver.net.LoopbackNet
 import mextensionserver.net.NetException
 import mextensionserver.net.NetReply
 import mextensionserver.net.NetRequest
+import mextensionserver.net.ChallengeSolver
 import mextensionserver.net.NetTransport
+import mextensionserver.net.SolveOutcome
+import mextensionserver.net.WebTransport
 import ostrel.jvmserver.calls.CallRunner
 import java.io.File
 import java.io.IOException
@@ -34,7 +37,8 @@ internal class BridgeSocket(
     handshake: NanoHTTPD.IHTTPSession,
     private val services: BridgeServices,
 ) : NanoWSD.WebSocket(handshake),
-    NetTransport {
+    NetTransport,
+    WebTransport {
     private var ready = false
 
     /** Ids of requests that are still being worked on; a request reusing one is refused. */
@@ -43,12 +47,16 @@ internal class BridgeSocket(
     /** Requests the extension made that the host has not answered yet, by request id. */
     private val pending = ConcurrentHashMap<String, CompletableFuture<JsonNode>>()
     private val netCounter = AtomicLong()
+
+    /** The answer of each web view the jar opened, by view id. */
+    private val views = ConcurrentHashMap<String, CompletableFuture<JsonNode>>()
     private val perCall = ConcurrentHashMap<String, java.util.concurrent.Semaphore>()
 
     override fun onOpen() {
         services.ioDir.mkdirs()
         LoopbackNet.ioDir = services.ioDir
         LoopbackNet.transport = this
+        LoopbackNet.web = this
     }
 
     override fun onClose(
@@ -59,6 +67,7 @@ internal class BridgeSocket(
         logger.info { "loopback socket closed" }
         statusTask?.cancel(false)
         if (LoopbackNet.transport === this) LoopbackNet.transport = null
+        if (LoopbackNet.web === this) LoopbackNet.web = null
         val gone =
             JsonResponses.mapper
                 .createObjectNode()
@@ -77,6 +86,12 @@ internal class BridgeSocket(
         timeoutMs: Long,
         cancelled: () -> Boolean,
     ): NetReply {
+        // The call and package named in the frame come from a context the jar registered, not from the request's say-so.
+        if (!CallContext.isRegistered(req.ctx)) throw NetException("aborted", "the request does not belong to a running call")
+        // The host closes the whole channel on a frame over 1 MiB: keep every request far below that, whatever built it.
+        val size =
+            req.url.length + req.headers.sumOf { it.first.length + it.second.length + 8 } + (req.body?.let { (it.size / 3 + 1) * 4 } ?: 0) + 512
+        if (size > MAX_NET_FRAME) throw NetException("too_large", "the request is too large")
         val id = "n${netCounter.incrementAndGet()}"
         val limit = perCall.computeIfAbsent(req.callId) { java.util.concurrent.Semaphore(MAX_NET_PER_CALL) }
         // At most 8 requests of one call are in flight; the others wait for a free place.
@@ -89,7 +104,8 @@ internal class BridgeSocket(
         pending[id] = future
         try {
             reply("net.request", id) {
-                put("callId", req.callId)
+                put("callId", req.ctx.callId)
+                put("pkg", req.ctx.pkg)
                 put("method", req.method)
                 put("url", req.url)
                 putArray("headers").apply { req.headers.forEach { (n, v) -> addArray().add(n).add(v) } }
@@ -123,6 +139,66 @@ internal class BridgeSocket(
             limit.release()
         }
     }
+
+    // ---- WebTransport: a bot-protection challenge solved in the host's web view
+
+    override fun solve(
+        callId: String,
+        sourceKey: String?,
+        pkg: String,
+        url: String,
+        userAgent: String,
+        timeoutMs: Long,
+    ): SolveOutcome {
+        val id = "w${netCounter.incrementAndGet()}"
+        val opened = CompletableFuture<JsonNode>()
+        pending[id] = opened
+        var viewId: String? = null
+        try {
+            reply("web.open", id) {
+                put("callId", callId)
+                put("pkg", pkg)
+                if (sourceKey != null) put("sourceKey", sourceKey)
+                put("url", url)
+                put("userAgent", userAgent)
+                put("visible", false)
+                put("timeoutMs", timeoutMs)
+            }
+            val deadline = System.nanoTime() + (timeoutMs + NET_GRACE_MS) * 1_000_000
+            val answer = await(opened, deadline) ?: return SolveOutcome(false, "timeout")
+            if (answer.path("t").asText() == "web.err") return SolveOutcome(false, answer.path("code").asText("internal"))
+            viewId = answer.path("viewId").asText("").takeIf { it.isNotEmpty() } ?: return SolveOutcome(false, "internal")
+            val done = await(views.computeIfAbsent(viewId) { CompletableFuture() }, deadline)
+            if (done == null) {
+                closeView(viewId)
+                return SolveOutcome(false, "timeout")
+            }
+            return if (done.path("ok").asBoolean(false)) SolveOutcome(true) else SolveOutcome(false, done.path("code").asText("internal"))
+        } catch (e: InterruptedException) {
+            // the call was cancelled or ran out of time: the view is not wanted any more
+            viewId?.let(::closeView)
+            throw e
+        } finally {
+            pending.remove(id)
+            viewId?.let { views.remove(it) }
+        }
+    }
+
+    private fun await(
+        future: CompletableFuture<JsonNode>,
+        deadlineNanos: Long,
+    ): JsonNode? {
+        while (System.nanoTime() < deadlineNanos) {
+            try {
+                return future.get(100, TimeUnit.MILLISECONDS)
+            } catch (_: java.util.concurrent.TimeoutException) {
+                continue
+            }
+        }
+        return null
+    }
+
+    private fun closeView(viewId: String) = reply("web.close", "x${netCounter.incrementAndGet()}") { put("viewId", viewId) }
 
     private fun abort(requestId: String) = reply("net.abort", "a${netCounter.incrementAndGet()}") { put("target", requestId) }
 
@@ -192,7 +268,14 @@ internal class BridgeSocket(
                 } catch (_: IOException) {
                 }
             }
-            "net.response", "net.err" -> pending[id]?.complete(frame)
+            "net.response", "net.err", "web.err" -> pending[id]?.complete(frame)
+            "web.opened" -> {
+                // the solve may finish right after this frame: its waiter must find the place to look
+                val viewId = frame.path("viewId").asText("")
+                if (viewId.isNotEmpty() && pending.containsKey(id)) views.computeIfAbsent(viewId) { CompletableFuture() }
+                pending[id]?.complete(frame)
+            }
+            "web.done" -> views[frame.path("viewId").asText("")]?.complete(frame)
             "rpc.call" -> rpcCall(frame, id)
             "rpc.cancel" -> services.runner.cancel(frame.path("target").asText("")) // the call itself answers `aborted`
             "apk.load" -> apkLoad(frame, id)
@@ -230,7 +313,7 @@ internal class BridgeSocket(
             }
         if (plan is RpcMapping.Local) return resultOk(id, plan.value)
         plan as RpcMapping.Call
-        runAsync(id, timeout.asLong()) { services.host.call(pkg, sourceKey, plan).let(plan.convert) }
+        runAsync(id, timeout.asLong(), sourceKey = sourceKey, pkg = pkg) { services.host.call(pkg, sourceKey, plan).let(plan.convert) }
     }
 
     private fun apkLoad(
@@ -249,14 +332,16 @@ internal class BridgeSocket(
             return resultError(id, "bad_request", "timeoutMs must be 1 to $MAX_LOAD_TIMEOUT_MS")
         }
         val progress = LoadProgress()
-        runAsync(id, if (budget.isMissingNode) DEFAULT_LOAD_TIMEOUT_MS else budget.asLong(), progress) {
+        runAsync(id, if (budget.isMissingNode) DEFAULT_LOAD_TIMEOUT_MS else budget.asLong(), progress, pkg = pkg) {
             progress.move("reading")
             val bytes = Files.readAllBytes(file.toPath())
+            if (bytes.size > MAX_APK_BYTES) throw BadRequest("file too large")
             val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             if (!actual.equals(sha, ignoreCase = true)) throw BadRequest("sha256 does not match the file")
-            // Verify before anything is loaded: loading runs the extension's code.
+            // Verify before anything is loaded: loading runs the extension's code. The checks run on a private copy of
+            // these same bytes, and these same bytes are loaded: the shared file is never read again (S-05).
             progress.move("checking")
-            val facts = services.host.inspect(file)
+            val facts = ApkSnapshot.inspecting(bytes, services.privateDir) { services.host.inspect(it) }
             if (facts.path("pkg").asText() != pkg) throw BadRequest("the package inside the APK is not the package asked for")
             progress.move("converting")
             val loaded = services.host.load(pkg, bytes)
@@ -275,7 +360,11 @@ internal class BridgeSocket(
         val file = ioFile(frame.path("file").asText("")) ?: return resultError(id, "bad_request", "bad file name")
         if (!file.isFile) return resultError(id, "bad_request", "no such file")
         if (file.length() > MAX_APK_BYTES) return resultError(id, "bad_request", "file too large")
-        runAsync(id, MAX_TIMEOUT_MS) { services.host.inspect(file) }
+        runAsync(id, MAX_TIMEOUT_MS) {
+            val bytes = Files.readAllBytes(file.toPath())
+            if (bytes.size > MAX_APK_BYTES) throw BadRequest("file too large")
+            ApkSnapshot.inspecting(bytes, services.privateDir) { services.host.inspect(it) }
+        }
     }
 
     private fun apkUnload(
@@ -305,10 +394,12 @@ internal class BridgeSocket(
         id: String,
         timeoutMs: Long,
         progress: LoadProgress? = null,
+        sourceKey: String? = null,
+        pkg: String = "",
         work: () -> JsonNode,
     ) {
         if (!inFlight.add(id)) return resultError(id, "bad_request", "id already in flight")
-        val ctx = CallContext.Ctx(id, System.nanoTime() + timeoutMs * 1_000_000)
+        val ctx = CallContext.Ctx(id, System.nanoTime() + timeoutMs * 1_000_000, sourceKey, pkg)
         try {
             services.pool.execute {
                 CallContext.register(ctx)
@@ -347,6 +438,7 @@ internal class BridgeSocket(
                     ticker?.cancel(false)
                     CallContext.unregister(id)
                     perCall.remove(id)
+                    ChallengeSolver.finish(id)
                     inFlight.remove(id)
                 }
             }
@@ -462,6 +554,7 @@ internal class BridgeSocket(
         const val NET_GRACE_MS = 5_000L
         const val STATUS_EVERY_MS = 30_000L
         const val MAX_NET_PER_CALL = 8
+        const val MAX_NET_FRAME = 256 * 1024
         val UA_PATTERN = Regex("^[\\x20-\\x7e]{1,512}$")
         const val MAX_APK_BYTES = 128L shl 20
         const val MAX_MESSAGE = 512

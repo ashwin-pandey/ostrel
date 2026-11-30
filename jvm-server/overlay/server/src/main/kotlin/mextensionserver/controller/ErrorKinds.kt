@@ -23,6 +23,7 @@ object ErrorKinds {
     fun classify(error: Throwable): Classified =
         when {
             error is MExtensionServerLoader.ExtensionNotLoadedException -> Classified("not_loaded", error.message ?: "extension not loaded")
+            error is mextensionserver.net.ChallengeException -> Classified("challenge", error.message ?: mextensionserver.net.ChallengeException.MESSAGE)
             error is HttpException -> Classified("net_error", error.message ?: "HTTP error ${error.code}")
             error is java.io.IOException -> Classified("net_error", error.message ?: error.javaClass.simpleName)
             error is NullPointerException && thrownInExtensionCode(error) -> Classified("unexpected_page", UNEXPECTED_PAGE_MESSAGE)

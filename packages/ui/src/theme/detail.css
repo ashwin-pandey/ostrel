@@ -85,12 +85,6 @@
   font-size: 14px;
   line-height: 1.45;
 }
-.detail__desc--clamped {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
 .link-btn {
   background: none;
   border: 0;

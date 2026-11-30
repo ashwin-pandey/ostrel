@@ -1,5 +1,7 @@
-import type { ClockPort, HttpPort, JvmPort, Ports } from '@ostrel/core';
+import type { ClockPort, DbCryptoPort, HttpPort, JvmPort, Ports } from '@ostrel/core';
 import { createIosDb } from './adapters/db';
+import { createIosDbCrypto, DB_PATH } from './adapters/dbcrypto';
+import { openDatabase } from './adapters/db-open';
 import { createIosFiles } from './adapters/files';
 import { createIosHttp } from './adapters/http';
 import { createIosJvm } from './adapters/jvm';
@@ -22,10 +24,15 @@ const realClock: ClockPort = {
   },
 };
 
-export async function openIosPorts(opts: { http?: HttpPort; jvm?: JvmPort } = {}): Promise<Ports> {
+export async function openIosPorts(opts: { http?: HttpPort; jvm?: JvmPort; dbCrypto?: DbCryptoPort } = {}): Promise<Ports> {
+  const files = createIosFiles();
+  const dbCrypto = opts.dbCrypto ?? createIosDbCrypto();
   return {
-    db: await createIosDb({ name: 'ostrel' }),
-    files: createIosFiles(),
+    // Decision D9: core first brings the file to an encrypted one that opens (converting a plain database, never losing a row),
+    // and only then is it opened. An unreadable file stops the start with DatabaseUnreadableError.
+    db: await openDatabase({ files, crypto: dbCrypto, name: 'ostrel', path: DB_PATH, open: ({ name, encrypted }) => createIosDb({ name, encrypted }) }),
+    dbCrypto,
+    files,
     secrets: createIosSecrets(),
     clock: realClock,
     http: opts.http ?? createIosHttp(),

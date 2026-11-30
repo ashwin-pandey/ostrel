@@ -1,6 +1,6 @@
 import { registerPlugin } from '@capacitor/core';
 import { BlockedAddressError, BodyTooLargeError, HttpTimeoutError } from '@ostrel/core';
-import type { JvmCall, JvmImageRequest, JvmInstalled, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '@ostrel/core';
+import type { JvmCall, JvmCookie, JvmImageRequest, JvmInstalled, JvmNetHandler, JvmPort, JvmStatus, JvmWebViewEvent } from '@ostrel/core';
 
 /**
  * The native JvmServer plugin's surface (JvmServerPlugin.swift). This file and `Surface` in the Swift plugin are the only
@@ -21,6 +21,8 @@ export type NativeStatus = {
   detail?: string;
   /** The jar's own version, from its `ready`. */
   serverVersion?: string;
+  /** How many calls the jar runs at once, from its `ready`. */
+  maxCalls?: number;
 };
 
 export type JvmPluginLike = {
@@ -33,6 +35,10 @@ export type JvmPluginLike = {
   installApk(options: { path: string; sha256: string; pkg: string; timeoutMs?: number }): Promise<{ value: unknown }>;
   inspectApk(options: { path: string }): Promise<{ value: unknown }>;
   uninstallApk(options: { pkg: string }): Promise<void>;
+  /** A line for the diagnostics file (the host scrubs it again). Absent in older builds. */
+  log?(options: { text: string }): Promise<void>;
+  /** The newest lines of the diagnostics file. */
+  readLog?(options: { lines?: number }): Promise<{ text: string }>;
   /** Tells the host that core has stored the cookies of a solved challenge; the jar is answered only after this. */
   webSolvedAck(options: { callId: string }): Promise<void>;
   /** Turns the native network relay on or off. Off means the jar's requests fail closed on the native side. */
@@ -42,7 +48,7 @@ export type JvmPluginLike = {
   /** Moves a file the jar wrote (a plain name in the shared folder) to an app-relative path, where core's file port reads it. */
   takeFile(options: { file: string; to: string }): Promise<void>;
   netFail(options: { id: string; code: string; message: string }): Promise<void>;
-  addListener(eventName: 'webSolved' | 'netRequest' | 'netAbort' | 'loadProgress', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(eventName: 'webSolved' | 'netRequest' | 'netAbort' | 'loadProgress' | 'solveState', listener: (data: unknown) => void): Promise<{ remove(): Promise<void> }>;
 };
 
 /**
@@ -110,6 +116,27 @@ const BODY_PATH_PATTERN = /^jvm-net\/[A-Za-z0-9._-]{1,64}$/;
 const IO_FILE_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
 const IMAGE_DIR = 'jvm-img';
 
+const MAX_VERSION_CODE = 2_147_483_647; // an Android version code is a 32-bit integer
+const MAX_LIB_VERSION = 10_000;
+const MAX_SOURCES = 500;
+const MAX_SOURCE_KEY = 128;
+const MAX_SOURCE_NAME = 200;
+const MAX_PERMISSIONS = 200;
+const MAX_PERMISSION_LENGTH = 200;
+const MAX_HOME_URL = 2048;
+const LANG_PATTERN = /^[A-Za-z0-9_-]{1,16}$/;
+
+/** A plain http or https address of reasonable length, nothing else (no script, file or data addresses). */
+function isPlainWebAddress(text: string): boolean {
+  if (text.length > MAX_HOME_URL) return false;
+  try {
+    const u = new URL(text);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 const PKG_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 
 /**
@@ -125,28 +152,83 @@ function toInstalled(value: unknown, expectedPkg?: string): JvmInstalled {
   }
   const pkg = answered;
   const sources = v.sources;
-  const okSources =
-    Array.isArray(sources) &&
-    sources.every((s) => typeof s === 'object' && s !== null && typeof (s as Record<string, unknown>).key === 'string' && typeof (s as Record<string, unknown>).name === 'string' && typeof (s as Record<string, unknown>).lang === 'string');
-  if (typeof v.versionCode !== 'number' || typeof v.libVersion !== 'number' || typeof v.signerSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(v.signerSha256) || !okSources) {
+  // Everything the runtime says is untrusted: numbers are whole and in range, lists and strings are bounded, a source key is never
+  // cut (a cut key would name another source), and an address that is not plain http or https is left out.
+  const okSource = (s: unknown): s is Record<string, unknown> =>
+    typeof s === 'object' && s !== null &&
+    typeof (s as Record<string, unknown>).key === 'string' && ((s as Record<string, unknown>).key as string).length >= 1 && ((s as Record<string, unknown>).key as string).length <= MAX_SOURCE_KEY &&
+    typeof (s as Record<string, unknown>).name === 'string' &&
+    typeof (s as Record<string, unknown>).lang === 'string' && LANG_PATTERN.test((s as Record<string, unknown>).lang as string);
+  const okSources = Array.isArray(sources) && sources.every(okSource);
+  const okVersion = Number.isSafeInteger(v.versionCode) && (v.versionCode as number) >= 0 && (v.versionCode as number) <= MAX_VERSION_CODE;
+  const okLib = Number.isSafeInteger(v.libVersion) && (v.libVersion as number) >= 0 && (v.libVersion as number) <= MAX_LIB_VERSION;
+  if (!okVersion || !okLib || typeof v.signerSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(v.signerSha256) || !okSources) {
     throw coded('the extension runtime did not report the version, signer and sources of this APK', 'internal');
   }
   const out: JvmInstalled = {
     pkg,
-    versionCode: v.versionCode,
-    libVersion: v.libVersion,
+    versionCode: v.versionCode as number,
+    libVersion: v.libVersion as number,
     signerSha256: v.signerSha256.toLowerCase(),
-    sources: (sources as Record<string, unknown>[]).map((s) => {
-      const src: JvmInstalled['sources'][number] = { key: s.key as string, name: s.name as string, lang: s.lang as string };
-      if (typeof s.homeUrl === 'string') src.homeUrl = s.homeUrl;
+    sources: (sources as Record<string, unknown>[]).slice(0, MAX_SOURCES).map((s) => {
+      const src: JvmInstalled['sources'][number] = { key: s.key as string, name: (s.name as string).slice(0, MAX_SOURCE_NAME), lang: s.lang as string };
+      if (typeof s.homeUrl === 'string' && isPlainWebAddress(s.homeUrl)) src.homeUrl = s.homeUrl;
       return src;
     }),
   };
-  if (Array.isArray(v.androidPermissions) && v.androidPermissions.every((p) => typeof p === 'string')) out.androidPermissions = v.androidPermissions as string[];
+  if (Array.isArray(v.androidPermissions)) {
+    out.androidPermissions = v.androidPermissions.filter((p): p is string => typeof p === 'string' && p.length <= MAX_PERMISSION_LENGTH).slice(0, MAX_PERMISSIONS);
+  }
   return out;
 }
 
-type SolvedPayload = { callId: string; sourceKey?: string; url: string; cookies: unknown[] };
+type SolvedPayload = { callId: string; key?: string; sourceKey?: string; url: string; cookies: unknown[] };
+
+/** The host's cookie in core's shape: the expiry is seconds there and milliseconds here; a session cookie has none. */
+function toCoreCookie(value: unknown): JvmCookie | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const c = value as Record<string, unknown>;
+  if (typeof c.name !== 'string' || typeof c.value !== 'string' || typeof c.domain !== 'string' || typeof c.path !== 'string' || typeof c.secure !== 'boolean') return null;
+  const out: JvmCookie = {
+    name: c.name,
+    value: c.value,
+    domain: c.domain,
+    path: c.path,
+    secure: c.secure,
+    expires: typeof c.expires === 'number' && Number.isFinite(c.expires) && c.expires > 0 ? Math.round(c.expires * 1000) : null,
+  };
+  if (typeof c.httpOnly === 'boolean') out.httpOnly = c.httpOnly;
+  return out;
+}
+
+/** What may leave the phone in a bug report: no addresses, file paths or long token-like runs. */
+export function scrubDiagnostics(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ')
+        .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '')
+        .replace(/(^|\s)\/\S*/g, '$1')
+        .replace(/[A-Za-z0-9+_=-]{24,}/g, '')
+        .replace(/[ \t]+/g, ' ')
+        .trim(),
+    )
+    .filter((l) => l !== '')
+    .join('\n');
+}
+
+/** The newest lines of the host's diagnostics file, scrubbed again, or null when the host cannot say. */
+export async function readJvmDiagnosticsLog(plugin: JvmPluginLike = registerPlugin<JvmPluginLike>('JvmServer'), lines = 200): Promise<string | null> {
+  try {
+    if (!plugin.readLog) return null;
+    const { text } = await plugin.readLog({ lines });
+    return typeof text === 'string' ? scrubDiagnostics(text) : null;
+  } catch {
+    return null;
+  }
+}
 
 function isSolved(data: unknown): data is SolvedPayload {
   if (typeof data !== 'object' || data === null) return false;
@@ -167,6 +249,11 @@ function abortError(): Error {
   return Object.assign(new Error('the call was aborted'), { name: 'AbortError' });
 }
 
+/** A memory figure the runtime reports: finite and not negative, else it is left out. */
+function sensibleMb(n: unknown): number | undefined {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? n : undefined;
+}
+
 function mapState(native: NativeStatus): JvmStatus {
   if (native.runtimeEmbedded === false) return { state: 'unavailable', detail: 'This build has no extension runtime.' };
   const reason = typeof native.detail === 'string' && native.detail.length > 0 ? native.detail.slice(0, 240) : undefined;
@@ -180,8 +267,9 @@ function mapState(native: NativeStatus): JvmStatus {
     case 'running':
       return {
         state: 'running',
-        ...(native.heapMB === undefined ? {} : { heapLimitMb: native.heapMB }),
-        ...(typeof native.launchId === 'string' && native.launchId.length > 0 ? { launchId: native.launchId } : {}),
+        ...(sensibleMb(native.heapMB) === undefined ? {} : { heapLimitMb: sensibleMb(native.heapMB)! }),
+        ...(typeof native.launchId === 'string' && native.launchId.length > 0 && native.launchId.length <= 64 ? { launchId: native.launchId } : {}),
+        ...(Number.isInteger(native.maxCalls) ? { maxCalls: Math.min(Math.max(native.maxCalls as number, 1), 8) } : {}),
       };
     case 'needsRelaunch':
       return { state: 'error', detail: reason ?? 'Restart the app to run these sources again.' };
@@ -211,9 +299,9 @@ export async function readJvmRuntimeInfo(plugin: JvmPluginLike = registerPlugin<
     return { runtimeEmbedded: false, restartNeeded: false };
   }
   const info: JvmRuntimeInfo = { runtimeEmbedded: n.runtimeEmbedded !== false, restartNeeded: n.restartNeeded === true };
-  if (n.heapMB !== undefined) info.heapSettingMb = n.heapMB;
-  if (n.footprintMB !== undefined) info.footprintMb = n.footprintMB;
-  if (n.availableMB !== undefined) info.availableMb = n.availableMB;
+  if (sensibleMb(n.heapMB) !== undefined) info.heapSettingMb = n.heapMB as number;
+  if (sensibleMb(n.footprintMB) !== undefined) info.footprintMb = n.footprintMB as number;
+  if (sensibleMb(n.availableMB) !== undefined) info.availableMb = n.availableMB as number;
   info.state = n.state;
   if (typeof n.serverVersion === 'string' && /^[A-Za-z0-9._+-]{1,64}$/.test(n.serverVersion)) info.serverVersion = n.serverVersion;
   return info;
@@ -238,11 +326,22 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
   };
   let networkHandler: JvmNetHandler | null = null;
   let subscription: Promise<{ remove(): Promise<void> }> | null = null;
+  let solveSubscription: Promise<{ remove(): Promise<void> }> | null = null;
   const activeCalls = new Map<string, { pkg: string; sourceKey?: string }>();
   const netControllers = new Map<string, AbortController>();
   let netSubs: Promise<{ remove(): Promise<void> }>[] = [];
 
   const fail = (id: string, code: string, message: string) => plugin.netFail({ id, code, message }).catch(() => {});
+  // Diagnostics lines for the host's file: counts, codes and yes/no only (see `scrubDiagnostics` on the host).
+  const diag = (text: string): void => {
+    try {
+      void Promise.resolve(plugin.log?.({ text })).catch(() => {});
+    } catch {
+      // diagnostics never break the channel
+    }
+  };
+  const netCounts = new Map<string, number>();
+  const short = (key: string) => key.slice(0, 12);
 
   // A request from the jar: validated here, answered by core's handler (the gateway), never sent anywhere else.
   const relayNet = async (data: unknown): Promise<void> => {
@@ -256,6 +355,9 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     for (const [n, v] of f.headers) headers[n] = n in headers ? `${headers[n]}, ${v}` : v;
     const controller = new AbortController();
     netControllers.set(f.id, controller);
+    const n = (netCounts.get(f.key) ?? 0) + 1;
+    netCounts.set(f.key, n);
+    diag(`net call=${short(f.key)} n=${n} method=${f.method} cookie=${f.headers.some(([name]) => name.toLowerCase() === 'cookie') ? 'yes' : 'no'}`);
     try {
       const req: Parameters<JvmNetHandler>[0] = { callId: f.key, pkg: call.pkg, method: f.method, url: f.url, headers };
       if (call.sourceKey !== undefined) req.sourceKey = call.sourceKey;
@@ -267,9 +369,13 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
       const reply: Parameters<JvmPluginLike['netReply']>[0] = { id: f.id, status: res.status, headers: pairs, finalUrl: f.url };
       if (res.bodyPath !== undefined) reply.bodyPath = res.bodyPath;
       else if (res.body !== undefined && res.body.length > 0) reply.bodyB64 = toBase64(res.body);
+      diag(`net answered call=${short(f.key)} n=${n} status=${res.status} setCookie=${Object.entries(res.headers).filter(([h]) => h.toLowerCase() === 'set-cookie').reduce((sum, [, vs]) => sum + vs.length, 0)}`);
       await plugin.netReply(reply).catch(() => {});
     } catch (e) {
-      if (!controller.signal.aborted) await fail(f.id, netCode(e), e instanceof Error ? e.message.slice(0, 200) : 'request failed');
+      if (!controller.signal.aborted) {
+        diag(`net failed call=${short(f.key)} n=${n} code=${netCode(e)}`);
+        await fail(f.id, netCode(e), e instanceof Error ? e.message.slice(0, 200) : 'request failed');
+      }
     } finally {
       netControllers.delete(f.id);
     }
@@ -283,17 +389,49 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     for (const s of subs) void s.then((h) => h.remove()).catch(() => {});
   };
 
+  // The host says a challenge solve began or ended for a call. Core stops the call's clock while it runs, so the key is core's own call
+  // id. A start for a call that is not running is dropped; an end is always passed on (core tolerates one it does not need).
+  const relaySolveState = (data: unknown): void => {
+    if (typeof data !== 'object' || data === null) return;
+    const d = data as Record<string, unknown>;
+    if (typeof d.key !== 'string' || d.key.length === 0 || (d.state !== 'started' && d.state !== 'ended')) return;
+    if (d.state === 'started' && !activeCalls.has(d.key)) return;
+    diag(`solve ${d.state} call=${short(d.key)}`);
+    const event: JvmWebViewEvent = { kind: 'solve', callId: d.key, state: d.state };
+    for (const l of [...webListeners]) {
+      try {
+        void Promise.resolve(l(event)).catch(() => {});
+      } catch {
+        // one bad listener must not stop the others
+      }
+    }
+  };
   // A solve is relayed to every listener; the host is acked only if all of them resolve. A listener that fails (or no
   // listener at all) means no ack, and the host fails the solve after its own timeout rather than wait forever.
   const relaySolved = async (data: unknown): Promise<void> => {
-    if (!isSolved(data) || webListeners.size === 0) return;
-    const event: JvmWebViewEvent = { kind: 'solved', data };
+    if (!isSolved(data)) return;
+    if (webListeners.size === 0) return void diag('web.solved dropped reason=no-listener');
+    // The jar names its own call id; the host adds the plugin call it belongs to (core's call id), and that tells the package
+    // and the source. Without it the one running call of that source is used; two candidates are never guessed between.
+    let call = typeof data.key === 'string' ? activeCalls.get(data.key) : undefined;
+    if (!call && data.key === undefined) {
+      const candidates = [...activeCalls.values()].filter((c) => c.sourceKey !== undefined && c.sourceKey === data.sourceKey);
+      if (candidates.length === 1) call = candidates[0];
+    }
+    if (!call) return void diag('web.solved dropped reason=unknown-call');
+    const cookies = data.cookies.map(toCoreCookie).filter((c): c is JvmCookie => c !== null);
+    if (cookies.length === 0) return void diag('web.solved dropped reason=no-cookies');
+    const sourceKey = call.sourceKey ?? data.sourceKey;
+    const event: JvmWebViewEvent = { kind: 'solved', pkg: call.pkg, ...(sourceKey === undefined ? {} : { sourceKey }), url: data.url, cookies };
+    const started = Date.now();
+    diag(`web.solved relay cookies=${cookies.length} listeners=${webListeners.size}`);
     try {
       await Promise.all([...webListeners].map((l) => Promise.resolve(l(event) as unknown)));
     } catch {
-      return;
+      return void diag('web.solved listener failed');
     }
     await plugin.webSolvedAck({ callId: data.callId }).catch(() => {});
+    diag(`web.solved acked ms=${Date.now() - started}`);
   };
   // Work that does not come through core's runner (inspect, install, image fetch) needs the jar running, and the native side
   // answers "jar not running" otherwise. The heap is the one the host stored from the user's setting.
@@ -342,6 +480,7 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     } finally {
       if (onAbort) signal?.removeEventListener('abort', onAbort);
       activeCalls.delete(key);
+      netCounts.delete(key);
     }
   }
 
@@ -437,12 +576,13 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
     onWebViewEvent(listener) {
       webListeners.add(listener);
       subscription ??= plugin.addListener('webSolved', (data) => void relaySolved(data));
+      solveSubscription ??= plugin.addListener('solveState', relaySolveState);
       return () => {
         webListeners.delete(listener);
-        if (webListeners.size === 0 && subscription) {
-          const s = subscription;
+        if (webListeners.size === 0) {
+          for (const s of [subscription, solveSubscription]) if (s) void s.then((h) => h.remove()).catch(() => {});
           subscription = null;
-          void s.then((h) => h.remove()).catch(() => {});
+          solveSubscription = null;
         }
       };
     },

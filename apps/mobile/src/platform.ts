@@ -1,5 +1,5 @@
 import type { BuildInfo, Platform } from '@ostrel/ui';
-import { readJvmRuntimeInfo, type JvmPluginLike } from './adapters/jvm';
+import { readJvmDiagnosticsLog, readJvmRuntimeInfo, type JvmPluginLike } from './adapters/jvm';
 import { createFileUrl } from './adapters/files';
 import { createStableConnectivity } from './connectivity';
 import { createShare } from './adapters/share';
@@ -50,7 +50,9 @@ export function createIosPlatform(opts: {
   const system = createSystem();
   return {
     appVersion: __APP_VERSION__,
+    preferredLanguages: [...(navigator.languages ?? [navigator.language])].filter(Boolean),
     buildInfo: __BUILD_INFO__,
+    diagnosticsLog: () => readJvmDiagnosticsLog(opts.jvmPlugin as JvmPluginLike | undefined),
     async deviceInfo() {
       const model = await (opts.system ?? system).deviceModel().catch(() => 'unknown');
       return { osVersion: osVersionFromUserAgent(opts.userAgent ?? navigator.userAgent), model };

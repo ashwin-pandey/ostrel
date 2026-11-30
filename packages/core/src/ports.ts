@@ -90,6 +90,8 @@ export type JvmStatus = {
   state: 'unavailable' | 'stopped' | 'starting' | 'running' | 'error';
   /** Heap limit the VM was started with, when running. */
   heapLimitMb?: number;
+  /** Calls the jar takes at once (`maxCalls` from its `ready`); core keeps its own queue inside it. Absent: 4. */
+  maxCalls?: number;
   /** Changes with every launch of the VM; core uses it to send stored extension preferences again after a restart. */
   launchId?: string;
   /** Plain-language reason for `unavailable` or `error`. No addresses, no ports, no tokens. */
@@ -140,7 +142,13 @@ export type JvmCookie = { name: string; value: string; domain: string; path: str
  * produced (already filtered by the host's policy); core stores them in that source's jar. The listener may return a
  * promise: the host waits for it before it tells the JVM to retry, so the retry already carries the cookies.
  */
-export type JvmWebViewEvent = { kind: 'solved'; pkg: string; sourceKey?: string; url: string; cookies: JvmCookie[] } | { kind: string; pkg?: string; sourceKey?: string; url?: string; data?: unknown };
+export type JvmWebViewEvent =
+  /**
+   * A challenge solve began or ended for a running call (`callId` is core's own call id): the adapter relays the host's `web.opened`
+   * as `started` and `web.done`, `web.err` or a closed view as `ended`. Core stops the call's own clock while it lasts.
+   */
+  | { kind: 'solve'; callId: string; state: 'started' | 'ended' }
+  | { kind: 'solved'; pkg: string; sourceKey?: string; url: string; cookies: JvmCookie[] } | { kind: string; pkg?: string; sourceKey?: string; url?: string; data?: unknown };
 
 /**
  * The on-device JVM that runs Android extensions. The channel to it (address, port, token) is private to the adapter:
@@ -172,6 +180,32 @@ export interface JvmPort {
   onWebViewEvent(listener: (event: JvmWebViewEvent) => void | Promise<void>): () => void;
 }
 
+// ---- database encryption (optional, decision D9) --------------------------------------------------------------
+
+export type DbInspection =
+  | { kind: 'missing' }
+  /** A file that does not open: no key, a wrong key, or damage. */
+  | { kind: 'unreadable' }
+  /** `integrity` is the answer of `PRAGMA integrity_check`; `tables` the row count of every table; `userVersion` the `user_version`. */
+  | { kind: 'plain' | 'encrypted'; integrity: string; tables: Record<string, number>; userVersion: number };
+
+/**
+ * Everything about the database file and its key that needs native code. **The key never crosses this interface**: the
+ * adapter generates it, keeps it in the Keychain and uses it itself. Core decides what to do (see `db/encrypt.ts`).
+ */
+export interface DbCryptoPort {
+  /** Whether a database key is stored. */
+  keyState(): Promise<'present' | 'absent'>;
+  /** Makes a new random key and stores it, replacing any old one. */
+  createKey(): Promise<void>;
+  /** Forgets the key. */
+  deleteKey(): Promise<void>;
+  /** What is at `path` (app-relative); an encrypted file is opened with the stored key. */
+  inspect(path: string): Promise<DbInspection>;
+  /** Writes an encrypted copy of the plain database at `from` to `to` with the stored key. `to` must not exist. */
+  exportEncrypted(from: string, to: string): Promise<void>;
+}
+
 export type Ports = {
   http: HttpPort;
   db: DbPort;
@@ -180,6 +214,8 @@ export type Ports = {
   clock: ClockPort;
   /** Present only on platforms that can run Android extensions. */
   jvm?: JvmPort;
+  /** Present only where the database file is encrypted with a key held by the platform. */
+  dbCrypto?: DbCryptoPort;
 };
 
 // ---- errors adapters must throw -------------------------------------------------------------------------------

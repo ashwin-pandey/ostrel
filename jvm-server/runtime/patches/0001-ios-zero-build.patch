@@ -1,0 +1,166 @@
+diff --git a/make/autoconf/flags-ldflags.m4 b/make/autoconf/flags-ldflags.m4
+index 1da98f5cd..ecc49e5da 100644
+--- a/make/autoconf/flags-ldflags.m4
++++ b/make/autoconf/flags-ldflags.m4
+@@ -99,7 +99,7 @@ AC_DEFUN([FLAGS_SETUP_LDFLAGS_HELPER],
+   fi
+ 
+   if (test "x$TOOLCHAIN_TYPE" = xgcc || test "x$TOOLCHAIN_TYPE" = xclang) \
+-      && test "x$OPENJDK_TARGET_OS" != xaix; then
++      && test "x$OPENJDK_TARGET_OS" != xaix && test "x$OPENJDK_TARGET_OS" != xios; then
+     if test -n "$HAS_NOEXECSTACK"; then
+       BASIC_LDFLAGS="$BASIC_LDFLAGS -Wl,-z,noexecstack"
+     fi
+diff --git a/make/common/JdkNativeCompilation.gmk b/make/common/JdkNativeCompilation.gmk
+index 2b025b630..ba4aab58a 100644
+--- a/make/common/JdkNativeCompilation.gmk
++++ b/make/common/JdkNativeCompilation.gmk
+@@ -39,7 +39,7 @@ ifeq ($(call isCompiler, gcc), true)
+   SetSharedLibraryOrigin = \
+       -Wl,-z,origin -Wl,-rpath,\$(DOLLAR)ORIGIN$1 -Wl,--disable-new-dtags
+ else ifeq ($(call isCompiler, clang), true)
+-  ifeq ($(call isTargetOs, macosx), true)
++  ifeq ($(call isTargetOs, macosx ios), true)
+     SetExecutableOrigin = \
+         -Wl,-rpath,@loader_path$(or $1,/.)
+     SetSharedLibraryOrigin = \
+diff --git a/make/common/native/Link.gmk b/make/common/native/Link.gmk
+index 2307b3158..0feac3297 100644
+--- a/make/common/native/Link.gmk
++++ b/make/common/native/Link.gmk
+@@ -54,7 +54,7 @@ ifeq ($(call isCompiler, gcc), true)
+   SetSharedLibraryName = \
+       -Wl,-soname=$1
+ else ifeq ($(call isCompiler, clang), true)
+-  ifeq ($(call isTargetOs, macosx), true)
++  ifeq ($(call isTargetOs, macosx ios), true)
+     SetSharedLibraryName = \
+         -Wl,-install_name,@rpath/$1
+   else ifeq ($(call isTargetOs, aix), true)
+diff --git a/make/modules/java.base/Lib.gmk b/make/modules/java.base/Lib.gmk
+index 41da22f8c..e161c9076 100644
+--- a/make/modules/java.base/Lib.gmk
++++ b/make/modules/java.base/Lib.gmk
+@@ -63,6 +63,9 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBNET, \
+     LIBS_macosx := \
+         -framework CoreFoundation \
+         -framework CoreServices, \
++    LIBS_ios := \
++        -framework CoreFoundation \
++        -framework CoreServices, \
+ ))
+ 
+ TARGETS += $(BUILD_LIBNET)
+@@ -86,6 +89,9 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBNIO, \
+     LIBS_macosx := \
+         -framework CoreFoundation \
+         -framework CoreServices, \
++    LIBS_ios := \
++        -framework CoreFoundation \
++        -framework CoreServices, \
+     LIBS_windows := advapi32.lib mswsock.lib ws2_32.lib, \
+ ))
+ 
+@@ -106,6 +112,10 @@ ifeq ($(call isTargetOs, macosx), true)
+           -framework CoreServices \
+           -framework Foundation \
+           -framework Security, \
++      LIBS_ios := -lobjc \
++          -framework CoreServices \
++          -framework Foundation \
++          -framework Security, \
+   ))
+ 
+   TARGETS += $(BUILD_LIBOSXSECURITY)
+diff --git a/make/modules/java.base/lib/CoreLibraries.gmk b/make/modules/java.base/lib/CoreLibraries.gmk
+index 87a4460a9..539702ddb 100644
+--- a/make/modules/java.base/lib/CoreLibraries.gmk
++++ b/make/modules/java.base/lib/CoreLibraries.gmk
+@@ -45,7 +45,7 @@ TARGETS += $(BUILD_LIBVERIFY)
+ ## Build libjava
+ ################################################################################
+ 
+-ifeq ($(call isTargetOs, macosx), true)
++ifeq ($(call isTargetOs, macosx ios), true)
+   BUILD_LIBJAVA_java_props_md.c_CFLAGS := -x objective-c
+   BUILD_LIBJAVA_java_props_macosx.c_CFLAGS := -x objective-c
+ endif
+@@ -64,6 +64,10 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBJAVA, \
+         -framework CoreFoundation \
+         -framework Foundation \
+         -framework SystemConfiguration, \
++    LIBS_ios := \
++        -framework CoreFoundation \
++        -framework Foundation \
++        -framework SystemConfiguration, \
+     LIBS_windows := advapi32.lib ole32.lib shell32.lib version.lib, \
+ ))
+ 
+@@ -125,7 +129,7 @@ TARGETS += $(BUILD_LIBJIMAGE)
+ ## Build libjli
+ ################################################################################
+ 
+-ifeq ($(call isTargetOs, macosx), true)
++ifeq ($(call isTargetOs, macosx ios), true)
+   LIBJLI_EXCLUDE_FILES += java_md.c
+ endif
+ 
+@@ -191,6 +195,10 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBJLI, \
+         -framework ApplicationServices \
+         -framework Cocoa \
+         -framework Security, \
++    LIBS_ios := \
++        -framework Foundation \
++        -framework CoreFoundation \
++        -framework Security, \
+     LIBS_windows := advapi32.lib comctl32.lib user32.lib, \
+     STATIC_LIB_EXCLUDE_OBJS := $(LIBJLI_STATIC_EXCLUDE_OBJS), \
+ ))
+diff --git a/src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp b/src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp
+index 94d3260c4..724516055 100644
+--- a/src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp
++++ b/src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp
+@@ -274,6 +274,14 @@ int os::extra_bang_size_in_bytes() {
+ }
+ 
+ #if defined(AARCH64) && defined(__APPLE__)
++// Shared code refers to these on Apple AArch64; the Zero port had not defined them.
++WXMode DefaultWXWriteMode;
++THREAD_LOCAL bool os::_jit_exec_enabled;
++
++// Zero has no JIT code to write-protect, and _jit_exec_enabled is never set, so this is never reached;
++// it is defined because inline callers in shared code refer to it.
++void os::thread_wx_enable_write_impl() {}
++
+ void os::current_thread_enable_wx(WXMode mode) {
+ #ifndef __IOS__
+   pthread_jit_write_protect_np(mode == WXExec);
+diff --git a/src/java.base/share/native/libjimage/imageDecompressor.cpp b/src/java.base/share/native/libjimage/imageDecompressor.cpp
+index 4946e645c..0f1e4f5d2 100644
+--- a/src/java.base/share/native/libjimage/imageDecompressor.cpp
++++ b/src/java.base/share/native/libjimage/imageDecompressor.cpp
+@@ -43,6 +43,12 @@ typedef jboolean (*ZipInflateFully_t)(void *inBuf, jlong inLen,
+                                       void *outBuf, jlong outLen, char **pmsg);
+ static ZipInflateFully_t ZipInflateFully        = NULL;
+ 
++#ifdef __IOS__
++// On iOS the runtime is one framework library with libzip linked into it. The process handle used by findEntry()
++// cannot see symbols inside a framework, so the function is referred to directly.
++extern "C" jboolean ZIP_InflateFully(void *inBuf, jlong inLen, void *outBuf, jlong outLen, char **pmsg);
++#endif
++
+ #ifndef WIN32
+     #define JNI_LIB_PREFIX "lib"
+     #ifdef __APPLE__
+@@ -76,7 +82,11 @@ int ImageDecompressor::_decompressors_num = 0;
+ ImageDecompressor** ImageDecompressor::_decompressors = NULL;
+ void ImageDecompressor::image_decompressor_init() {
+     if (_decompressors == NULL) {
++#ifdef __IOS__
++        ZipInflateFully = (ZipInflateFully_t) &ZIP_InflateFully;
++#else
+         ZipInflateFully = (ZipInflateFully_t) findEntry("ZIP_InflateFully");
++#endif
+      assert(ZipInflateFully != NULL && "ZIP decompressor not found.");
+         _decompressors_num = 2;
+         _decompressors = new ImageDecompressor*[_decompressors_num];

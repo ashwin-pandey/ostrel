@@ -22,6 +22,12 @@ import kotlin.test.assertTrue
  * which an in-memory connection has none of, so the loopback client has no cache.
  */
 class ServerClientLoopbackTest {
+    @kotlin.test.BeforeTest
+    fun callForTheThread() = CallContext.bind(CallContext.Ctx("test-call", System.nanoTime() + 3_600_000_000_000L, null, "com.example.test"))
+
+    @kotlin.test.AfterTest
+    fun noCallAfter() = CallContext.bind(null)
+
     private val dir = Files.createTempDirectory("server-client-loopback")
 
     @AfterTest
@@ -154,7 +160,7 @@ class ServerClientLoopbackTest {
             }
         try {
             val network = NetworkHelper(App())
-            // what a Mihon-style extension does in headersBuilder()
+            // what an extension of the reference app does in headersBuilder()
             val own =
                 Request
                     .Builder()

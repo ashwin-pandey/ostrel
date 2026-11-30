@@ -121,3 +121,151 @@ public enum JvmStarter {
         return (error as? LocalizedError)?.errorDescription ?? String(describing: error)
     }
 }
+
+/// Keeps a log line fit to leave the device in a bug report: no addresses, file paths, token-like runs or control characters,
+/// one line, short. Host names appear only as a registrable domain (see `domain(of:)`).
+public enum LogScrub {
+    public static let maxLineLength = 200
+
+    public static func scrub(_ text: String) -> String {
+        var s = String(String.UnicodeScalarView(text.unicodeScalars.map { $0.value < 0x20 || $0.value == 0x7F ? " " : $0 }))
+        s = s.replacingOccurrences(of: "\\b[a-z][a-z0-9+.-]*://\\S+", with: "", options: [.regularExpression, .caseInsensitive])
+        s = s.replacingOccurrences(of: "(^|\\s)/\\S*", with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: "[A-Za-z0-9+_=-]{24,}", with: "", options: .regularExpression)
+        s = s.split(whereSeparator: { $0 == " " }).joined(separator: " ")
+        return s.count > maxLineLength ? String(s.prefix(maxLineLength)) : s
+    }
+
+    /// "www.example.invalid" becomes "example.invalid" (three labels for a two-letter country code under a short second level,
+    /// as in "example.co.uk"), lower case, at most 40 characters. `-` for anything that is not a plain host name.
+    public static func domain(of host: String?) -> String {
+        guard let host = host?.lowercased(), !host.isEmpty, host.range(of: "^[a-z0-9.-]+$", options: .regularExpression) != nil else { return "-" }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }), let last = labels.last, !last.allSatisfy({ $0.isNumber }) else { return "-" }
+        let keep = last.count == 2 && labels.count >= 3 && labels[labels.count - 2].count <= 3 ? 3 : 2
+        let domain = labels.suffix(keep).joined(separator: ".")
+        return domain.count > 40 ? String(domain.prefix(40)) : domain
+    }
+}
+
+/// The diagnostics file (`jvm.log`, with `jvm.log.1` as the previous generation): one scrubbed line per event, capped by rotation,
+/// excluded from backup. Safe to call from any thread; never throws and never crashes the app when the disk says no.
+public final class JvmLogFile {
+    public static let defaultMaxBytes = 256 * 1024
+    private let directory: URL
+    private let maxBytes: Int
+    private let now: () -> Date
+    private let lock = NSLock()
+    private var size = 0
+    private var usable = false
+    private let stamp: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        f.timeZone = TimeZone(identifier: "UTC")
+        return f
+    }()
+
+    private var current: URL { directory.appendingPathComponent("jvm.log") }
+    private var previous: URL { directory.appendingPathComponent("jvm.log.1") }
+
+    public init(directory: URL, maxBytes: Int = JvmLogFile.defaultMaxBytes, now: @escaping () -> Date = Date.init) {
+        self.directory = directory; self.maxBytes = maxBytes; self.now = now
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            var dir = directory
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true // diagnostics are not data to keep
+            try? dir.setResourceValues(values)
+            if !fm.fileExists(atPath: current.path) { guard fm.createFile(atPath: current.path, contents: nil) else { return } }
+            size = (try? fm.attributesOfItem(atPath: current.path)[.size] as? Int) ?? 0
+            usable = true
+        } catch { usable = false }
+    }
+
+    public func append(level: String, _ text: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard usable else { return }
+        let line = "\(stamp.string(from: now())) \(level.prefix(1)) \(LogScrub.scrub(text))\n"
+        let data = Data(line.utf8)
+        let fm = FileManager.default
+        if size + data.count > maxBytes {
+            try? fm.removeItem(at: previous)
+            try? fm.moveItem(at: current, to: previous)
+            guard fm.createFile(atPath: current.path, contents: nil) else { usable = false; return }
+            size = 0
+        }
+        guard let handle = try? FileHandle(forWritingTo: current) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        do { try handle.write(contentsOf: data); size += data.count } catch { return }
+    }
+
+    /// The newest lines, oldest first, reaching back into the previous generation when needed.
+    public func lines(last count: Int) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        guard usable else { return [] }
+        func read(_ url: URL) -> [String] {
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+            return text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        }
+        return Array((read(previous) + read(current)).suffix(max(count, 0)))
+    }
+}
+
+
+// MARK: Encrypted export, step by step (database encryption, D9)
+
+/// What one SQLite call did: its (extended) result code (0 is success) and the message SQLite gave.
+public struct SqlOutcome: Equatable {
+    public let code: Int32
+    public let message: String
+    public init(code: Int32, message: String) { self.code = code; self.message = message }
+    public var ok: Bool { code == 0 }
+}
+
+public struct DbExportStep {
+    public let name: String
+    public let run: () -> SqlOutcome
+    public init(name: String, run: @escaping () -> SqlOutcome) { self.name = name; self.run = run }
+}
+
+/// The step that failed, with the SQLite code and message (scrubbed: SQLite messages carry no data, but a path or the key must
+/// never reach a log or a bug report).
+public struct DbExportFailure: Equatable, Error {
+    public let step: String
+    public let code: Int32
+    public let message: String
+    public init(step: String, code: Int32, message: String) {
+        self.step = step; self.code = code
+        self.message = String(LogScrub.scrub(message).prefix(160))
+    }
+    public var text: String { "the export failed at \(step) (code \(code)): \(message)" }
+}
+
+public enum DbExportRunner {
+    /// `cipher_version` proves the code runs on SQLCipher and not on the system's SQLite (which has neither `ATTACH ... KEY` nor
+    /// `sqlcipher_export`); then open the plain database, attach the encrypted copy with the key, export into it, give it the
+    /// plain database's `user_version`, and detach.
+    public static let stepNames = ["cipher_version", "open", "attach", "export", "user_version", "detach"]
+
+    /// Runs the steps in order and stops at the first failure. Every step leaves one line (never the SQL, which holds the key).
+    public static func run(_ steps: [DbExportStep], log: (String) -> Void) -> DbExportFailure? {
+        for step in steps {
+            let outcome = step.run()
+            if outcome.ok {
+                log("[DbCrypto] export step=\(step.name) ok")
+                continue
+            }
+            let failure = DbExportFailure(step: step.name, code: outcome.code, message: outcome.message)
+            log("[DbCrypto] export step=\(step.name) failed code=\(failure.code) message=\(failure.message)")
+            return failure
+        }
+        return nil
+    }
+
+    public static func cipherVersionLine(_ version: String?) -> String {
+        guard let version, !version.isEmpty else { return "[DbCrypto] cipher_version=none (this is not SQLCipher)" }
+        return "[DbCrypto] cipher_version=\(LogScrub.scrub(version))"
+    }
+}

@@ -1,4 +1,5 @@
 import { BlockedAddressError, InsecureAddressError, type Ports, type JvmNetRequest, type JvmNetResponse, type JvmWebViewEvent } from '../ports';
+import type { SourceCallState } from '../core-api';
 import { GatewayError } from '../net/errors';
 import type { SourceRefusalCode } from './errors';
 import type { CallBudget } from '../net/budget';
@@ -29,6 +30,10 @@ export interface JvmBridge {
   attach(): () => void;
   /** The reason the app refused a request of this call (once; it is forgotten after it is read), if it refused one. */
   takeRefusal(callId: string): SourceRefusalCode | undefined;
+  /** Tells when a source starts or stops waiting for a site verification. Returns the unsubscribe function. */
+  onCallState(listener: (e: SourceCallState) => void): () => void;
+  /** The sources with a call in a verification right now. */
+  verifyingSources(): number[];
   /** The strict-mode check and the contacted-domain recorder for a source, for callers that go through the gateway themselves. */
   hooks(sourceId: number): { admit: (host: string) => Promise<boolean>; onContact: (host: string) => Promise<void> };
 }
@@ -41,6 +46,28 @@ export interface JvmBridge {
 export function createJvmBridge(ports: Ports, deps: { gateway: Gateway; policy: HostPolicy }): JvmBridge {
   const { db } = ports;
   const running = new Map<string, JvmCallContext>();
+  /** Calls in a verification (callId to source id), and who wants to hear about it. */
+  const verifying = new Map<string, number>();
+  const stateListeners = new Set<(e: SourceCallState) => void>();
+  const isVerifying = (sourceId: number) => [...verifying.values()].includes(sourceId);
+  const tell = (e: SourceCallState) => {
+    for (const l of [...stateListeners]) {
+      try {
+        l(e);
+      } catch {
+        /* one bad listener must not stop the others */
+      }
+    }
+  };
+  function setVerifying(callId: string, on: boolean, knownSource?: number): void {
+    const sourceId = knownSource ?? running.get(callId)?.sourceId;
+    if (sourceId === undefined) return;
+    const before = isVerifying(sourceId);
+    if (on) verifying.set(callId, sourceId);
+    else verifying.delete(callId);
+    const after = isVerifying(sourceId);
+    if (before !== after) tell({ sourceId, state: after ? 'verifying' : 'working' });
+  }
   const refusals = new Map<string, SourceRefusalCode>();
   const MAX_REFUSALS = 200;
 
@@ -119,6 +146,10 @@ export function createJvmBridge(ports: Ports, deps: { gateway: Gateway; policy: 
   };
 
   async function handleWebView(event: JvmWebViewEvent): Promise<void> {
+    if (event.kind === 'solve' && 'state' in event) {
+      setVerifying(event.callId, event.state === 'started');
+      return;
+    }
     if (event.kind !== 'solved') return;
     const solved = solvedOf(event);
     if (!solved) return;
@@ -139,6 +170,8 @@ export function createJvmBridge(ports: Ports, deps: { gateway: Gateway; policy: 
     register(callId, ctx) {
       running.set(callId, ctx);
       return () => {
+        // A call that ends in the middle of a verification (no `ended` event) must not leave its source marked.
+        if (verifying.has(callId)) setVerifying(callId, false, running.get(callId)?.sourceId ?? verifying.get(callId));
         running.delete(callId);
       };
     },
@@ -147,6 +180,11 @@ export function createJvmBridge(ports: Ports, deps: { gateway: Gateway; policy: 
       refusals.delete(callId);
       return why;
     },
+    onCallState(listener) {
+      stateListeners.add(listener);
+      return () => stateListeners.delete(listener);
+    },
+    verifyingSources: () => [...new Set(verifying.values())],
     hooks: (sourceId) => deps.policy.hooks(sourceId),
     attach() {
       const jvm = ports.jvm;

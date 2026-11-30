@@ -53,7 +53,7 @@ export function PageImage({ req, label, onRatio, crop = false }: { req: PageRef;
         </button>
       </div>
     );
-  if (!image.url) return <Loader />;
+  if (!image.url) return <div className="reader__wait"><Loader /></div>;
 
   const cropped = crop && !isNoCrop(insets);
   const wx = 1 - insets.left - insets.right;
@@ -75,7 +75,11 @@ export function PageImage({ req, label, onRatio, crop = false }: { req: PageRef;
         draggable={false}
         onLoad={(e) => {
           const { naturalWidth, naturalHeight } = e.currentTarget;
-          if (naturalWidth > 0 && naturalHeight > 0) setLoaded({ w: naturalWidth, h: naturalHeight });
+          if (naturalWidth > 0 && naturalHeight > 0) {
+            setLoaded({ w: naturalWidth, h: naturalHeight });
+            // The slot learns the real proportions now, not after a later effect; with cropping the measured ratio follows.
+            if (!crop) report.current?.(naturalHeight / naturalWidth);
+          }
         }}
       />
     </div>

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithCore } from '../../testing/test-utils';
 import type { BuildInfo } from '../../platform/Platform';
@@ -84,5 +84,58 @@ describe('More shows the build number', () => {
   it('reads "Version 0.4.1 (337)"', () => {
     renderWithCore(<More />, { platform });
     expect(screen.getByText(/Version 0\.4\.1 \(337\)/)).toBeInTheDocument();
+  });
+});
+
+describe('About: Copy diagnostics log', () => {
+  const log = ['2025-11-29T21:20:00.000Z I [JvmServer] web.open call=c7 host=example.invalid ua=yes visible=false timeoutMs=120000', '2025-11-29T21:20:04.200Z I [JvmServer] web.result solved ms=4200'].join('\n');
+
+  it('has no such button where the platform keeps no log', async () => {
+    renderWithCore(<About />, { platform });
+    await screen.findByRole('list', { name: 'Build information' });
+    expect(screen.queryByRole('button', { name: 'Copy diagnostics log' })).toBeNull();
+  });
+
+  it('copies the newest lines, scrubbed once more, and confirms', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const dirty = `${log}\nopen https://leak.example.invalid/x at /private/var/mobile/y token ${'ab'.repeat(20)}`;
+    renderWithCore(<About />, { platform: { ...platform, diagnosticsLog: async () => dirty } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy diagnostics log' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = writeText.mock.calls[0]![0] as string;
+    expect(copied).toContain('web.result solved ms=4200');
+    expect(copied).not.toMatch(/leak\.example|\/private|https?:|abababab/);
+    expect(await screen.findByRole('status')).toHaveTextContent('Copied');
+  });
+
+  it('keeps at most the last 200 lines', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const many = Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n');
+    renderWithCore(<About />, { platform: { ...platform, diagnosticsLog: async () => many } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy diagnostics log' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const lines = (writeText.mock.calls[0]![0] as string).split('\n');
+    expect(lines).toHaveLength(200);
+    expect(lines[0]).toBe('line 300');
+    expect(lines.at(-1)).toBe('line 499');
+  });
+
+  it('says so when there is nothing logged yet or the log cannot be read', async () => {
+    renderWithCore(<About />, { platform: { ...platform, diagnosticsLog: async () => '' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy diagnostics log' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Nothing has been logged yet.');
+    cleanup();
+    renderWithCore(<About />, { platform: { ...platform, diagnosticsLog: async () => null } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy diagnostics log' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('The log could not be read.');
+  });
+
+  it('says so when the clipboard refuses', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) }, configurable: true });
+    renderWithCore(<About />, { platform: { ...platform, diagnosticsLog: async () => log } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy diagnostics log' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/could not copy/i);
   });
 });

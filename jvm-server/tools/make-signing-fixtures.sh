@@ -16,6 +16,7 @@ done
 "$KT" -genkeypair -alias e -keyalg EC -groupname secp256r1 -validity 3650 -dname "CN=test e" -keystore ks.p12 -storetype PKCS12 -storepass testpass -keypass testpass >/dev/null 2>&1
 "$KT" -exportcert -alias e -keystore ks.p12 -storepass testpass -file e.der >/dev/null 2>&1
 shasum -a 256 e.der | cut -d' ' -f1 > "$OUT/signer-e.sha256"
+"$KT" -genkeypair -alias w1024 -keyalg RSA -keysize 1024 -validity 3650 -dname "CN=weak test" -keystore "$OUT/weak-keys.p12" -storetype PKCS12 -storepass testpass -keypass testpass >/dev/null 2>&1 # a deliberately weak key: the verifier must refuse it
 cp ks.p12 "$OUT/test-keys.p12" # throw-away test keys (password: testpass), used to sign test archives
 mkdir -p content/dir
 printf 'first entry\n' > content/a.txt

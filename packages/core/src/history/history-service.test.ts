@@ -178,3 +178,78 @@ describe('HistoryService.remove and clear', () => {
     expect(await history.list({ limit: 10 })).toEqual([]);
   });
 });
+
+describe('HistoryService.listBySeries: one row per series (ITT-98 L25)', () => {
+  it('shows each series once, with the chapter read last, its page, when, and how many chapters were read', async () => {
+    const { history, ports, db } = await setup();
+    await history.record(1, 10); // Alpha, chapter 1
+    await ports.clock.advance(1000);
+    await history.record(2, 20); // Alpha, chapter 2
+    await ports.clock.advance(1000);
+    await history.record(4, 5); // Beta
+    await ports.clock.advance(1000);
+    await history.record(3, 30); // Alpha, chapter 3: the last one read of Alpha
+    await db.exec('UPDATE chapter SET last_page_read = 7 WHERE id = 3');
+    const rows = await history.listBySeries({ limit: 10 });
+    expect(rows.map((r) => r.mangaId)).toEqual([1, 2]); // Alpha read last, then Beta
+    expect(rows[0]).toMatchObject({ mangaId: 1, sourceId: 1, mangaTitle: 'Alpha Series', coverUrl: 'https://img.example.invalid/a.jpg', chapterId: 3, chapterName: 'Ch 3', lastPage: 7, chaptersRead: 3, durationS: 60 });
+    expect(rows[0]?.readAt).toBeGreaterThan(rows[1]?.readAt ?? Number.MAX_SAFE_INTEGER);
+    expect(rows[1]).toMatchObject({ mangaId: 2, chapterId: 4, chapterName: 'Beta 1', lastPage: 0, chaptersRead: 1, coverUrl: null });
+  });
+
+  it('a chapter read on two days counts once, and the same-day reread does not add a chapter', async () => {
+    const { history, ports } = await setup();
+    await history.record(1, 1);
+    await ports.clock.advance(25 * 60 * 60 * 1000);
+    await history.record(1, 1);
+    await history.record(2, 1);
+    const [row] = await history.listBySeries({ limit: 10 });
+    expect(row).toMatchObject({ chaptersRead: 2, chapterId: 2 });
+  });
+
+  it('filters by title like the plain list, and pages by the last read time of the series', async () => {
+    const { history, ports } = await setup();
+    await history.record(1, 1);
+    await ports.clock.advance(1000);
+    await history.record(4, 1);
+    expect((await history.listBySeries({ search: 'ALPHA', limit: 10 })).map((r) => r.mangaId)).toEqual([1]);
+    expect((await history.listBySeries({ search: '_story 100%', limit: 10 })).map((r) => r.mangaId)).toEqual([2]);
+    expect(await history.listBySeries({ search: '%', limit: 10 })).toHaveLength(1); // the percent sign is matched literally: only the series whose title has one
+    const first = await history.listBySeries({ limit: 1 });
+    expect(first.map((r) => r.mangaId)).toEqual([2]);
+    const next = await history.listBySeries({ before: first[0]?.readAt as number, limit: 1 });
+    expect(next.map((r) => r.mangaId)).toEqual([1]);
+    expect(await history.listBySeries({ before: next[0]?.readAt as number, limit: 1 })).toEqual([]);
+  });
+
+  it('removing the newest entry of a series shows the one before it; removing a series drops all its rows', async () => {
+    const { history, ports } = await setup();
+    await history.record(1, 1);
+    await ports.clock.advance(1000);
+    await history.record(2, 1);
+    const [newest] = await history.list({ limit: 1 });
+    await history.remove(newest?.id as number);
+    expect((await history.listBySeries({ limit: 10 }))[0]).toMatchObject({ chapterId: 1, chaptersRead: 1 });
+    await history.removeSeries(1);
+    expect(await history.listBySeries({ limit: 10 })).toEqual([]);
+    expect(await history.list({ limit: 10 })).toEqual([]);
+  });
+
+  it('removeSeries touches only that series', async () => {
+    const { history } = await setup();
+    await history.record(1, 1);
+    await history.record(4, 1);
+    await history.removeSeries(1);
+    expect((await history.listBySeries({ limit: 10 })).map((r) => r.mangaId)).toEqual([2]);
+  });
+
+  it('the limit is clamped like the plain list, and incognito reading adds nothing', async () => {
+    const { history, settings } = await setup();
+    await history.record(1, 1);
+    expect(await history.listBySeries({ limit: 0 })).toHaveLength(1); // at least one
+    expect(await history.listBySeries({ limit: Number.NaN })).toHaveLength(1);
+    await settings.set('incognito', true);
+    await history.record(4, 1);
+    expect((await history.listBySeries({ limit: 10 })).map((r) => r.mangaId)).toEqual([1]);
+  });
+});

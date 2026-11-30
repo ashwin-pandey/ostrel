@@ -141,9 +141,10 @@ object RpcMapping {
     private fun imagePlan(args: JsonNode): Call {
         val a = args.path(0)
         val url = a.path("url")
+        val cleaned = if (url.isTextual) cleanUrl(url.asText()) else ""
         if (!url.isTextual ||
-            !Regex("^https?://[^\\s]+$").matches(url.asText()) ||
-            url.asText().length > 2048
+            !Regex("^https?://[^\\s]+$").matches(cleaned) ||
+            cleaned.length > 2048
         ) {
             throw BadArguments("url must be an http or https address")
         }
@@ -153,10 +154,10 @@ object RpcMapping {
             if (!h.isObject) throw BadArguments("headers must be an object")
             h.fields().forEach { (k, v) ->
                 if (!v.isTextual) throw BadArguments("header values must be text")
-                headers[k] = v.asText()
+                headers[k] = cleanHeader(v.asText())
             }
         }
-        return Call("fetchImage", imageUrl = url.asText(), imageHeaders = headers, convert = ::imageAnswer)
+        return Call("fetchImage", imageUrl = cleaned, imageHeaders = headers, convert = ::imageAnswer)
     }
 
     // ---- answers
@@ -198,7 +199,7 @@ object RpcMapping {
         val out = f.objectNode()
         out.put("key", cut(url, 512))
         out.put("title", cut(m.path("title").asText("").ifEmpty { url }, 500).ifEmpty { "?" })
-        text(m, "thumbnail_url")?.let { out.put("coverUrl", cut(checked(it), 2048)) }
+        text(m, "thumbnail_url")?.let { out.put("coverUrl", cut(checked(cleanUrl(it)), 2048)) }
         text(m, "author")?.let { out.put("author", cut(it, 200)) }
         text(m, "artist")?.let { out.put("artist", cut(it, 200)) }
         text(m, "description")?.let { out.put("description", cut(it, 10_000)) }
@@ -235,8 +236,8 @@ object RpcMapping {
         if (!result.isArray) throw BadResult("expected a list of pages")
         val out = f.arrayNode()
         for (p in result) {
-            val image = text(p, "imageUrl")
-            val url = text(p, "url")?.takeIf { it.isNotEmpty() } ?: image ?: continue
+            val image = text(p, "imageUrl")?.let(::cleanUrl)
+            val url = text(p, "url")?.let(::cleanUrl)?.takeIf { it.isNotEmpty() } ?: image ?: continue
             checked(url)
             image?.let { checked(it) }
             val o = f.objectNode()
@@ -245,7 +246,7 @@ object RpcMapping {
             val headers = p.path("headers")
             if (headers.isObject && headers.size() > 0) {
                 val h = f.objectNode()
-                headers.fields().forEach { (k, v) -> if (v.isTextual) h.put(cut(k, 100), cut(v.asText(), 2048)) }
+                headers.fields().forEach { (k, v) -> if (v.isTextual) h.put(cut(k, 100), cut(cleanHeader(v.asText()), 2048)) }
                 if (h.size() > 0) o.set<ObjectNode>("headers", h)
             }
             out.add(o)
@@ -264,8 +265,25 @@ object RpcMapping {
 
     private fun text(result: JsonNode): JsonNode {
         if (!result.isTextual) throw BadResult("expected an address")
-        return result
+        return f.textNode(cleanUrl(result.asText()))
     }
+
+    private val httpStart = Regex("^https?:[\\\\/]{2}", RegexOption.IGNORE_CASE)
+
+    /**
+     * An address as an extension may return it: WordPress-style escaped slashes (`https:\/\/host\/path`) or backslashes
+     * stand for slashes in http(s) addresses (the WHATWG rule OkHttp follows), and stray spaces or control characters
+     * around it are not part of it. The host accepts only plain addresses. Values that are not http(s) addresses are
+     * only trimmed.
+     */
+    fun cleanUrl(raw: String): String {
+        val t = raw.trim { it.isWhitespace() || it.isISOControl() }
+        if (!httpStart.containsMatchIn(t)) return t
+        return t.replace("\\/", "/").replace('\\', '/')
+    }
+
+    /** A header value is changed only when it is an http(s) address (Referer, Origin); any other value is passed as it is. */
+    private fun cleanHeader(value: String): String = if (httpStart.containsMatchIn(value.trim { it.isWhitespace() || it.isISOControl() })) cleanUrl(value) else value
 
     private fun text(
         node: JsonNode,

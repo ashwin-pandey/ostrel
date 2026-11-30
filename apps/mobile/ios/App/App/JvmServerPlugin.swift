@@ -10,7 +10,17 @@ private let jvmLogger = Logger(subsystem: "ostrel", category: "JvmServer")
 /// `<private>` there). Callers only pass what is safe to publish: frame types, ids, codes, sizes and times.
 func jvmLog(_ line: String) {
     jvmLogger.notice("\(line, privacy: .public)")
+    // The same line goes to the diagnostics file, which can be pulled off the phone (os Logger lines cannot be read by
+    // `devicectl --console`). Failures are marked as warnings.
+    let bad = ["failed", "timed out", "timeout", "blocked", "no progress"].contains { line.contains($0) }
+    jvmLogFile.append(level: bad ? "W" : "I", line)
 }
+
+/// `Library/Application Support/ostrel/diagnostics/jvm.log` (and `jvm.log.1`): created when first used, at most about 256 KB each.
+let jvmLogFile: JvmLogFile = {
+    let support = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Application Support/ostrel/diagnostics", isDirectory: true)
+    return JvmLogFile(directory: support)
+}()
 
 /// Owns the on-device JVM, the loopback port and the per-launch token. JavaScript never sees the port, the token or a
 /// URL: it gets typed JSON calls only (docs/JVM_LOOPBACK_PROTOCOL.md). **Needs device**: not yet built or run.
@@ -34,13 +44,15 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "netReply", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "netFail", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takeFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "readLog", returnType: CAPPluginReturnPromise),
     ]
 
     /// The only place that knows the JSON shapes crossing the Capacitor boundary.
     enum Surface {
-        static func status(_ state: JvmLifecycle.State, heapMB: Int, launchId: String?, detail: String?, serverVersion: String?) -> [String: Any] {
+        static func status(_ state: JvmLifecycle.State, heapMB: Int, launchId: String?, detail: String?, serverVersion: String?, maxCalls: Int?) -> [String: Any] {
             JvmStatusReport.make(state: state, snapshot: JvmRuntimeSnapshot(
-                runtimeEmbedded: runtimeEmbedded(), footprintMB: footprintMB(), availableMB: availableMB(), heapSettingMB: heapMB, launchId: launchId, detail: detail, serverVersion: serverVersion))
+                runtimeEmbedded: runtimeEmbedded(), footprintMB: footprintMB(), availableMB: availableMB(), heapSettingMB: heapMB, launchId: launchId, detail: detail, serverVersion: serverVersion, maxCalls: maxCalls))
         }
 
         /// The launcher is registered by the native shim and the runtime framework is in the bundle.
@@ -66,8 +78,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         static let eventName = "jvmEvent"
         /// Emitted after a challenge is solved; JS stores the cookies in that source's jar and then calls `webSolvedAck`.
         static let webSolvedEvent = "webSolved"
-        static func solved(_ s: WebSolved) -> [String: Any] {
-            ["callId": s.callId, "sourceKey": s.sourceKey as Any, "url": s.url,
+        /// `key` is the plugin call the jar's rpc call belongs to (core's call id): JS finds the package and source by it.
+        static func solved(_ s: WebSolved, key: String?) -> [String: Any] {
+            ["callId": s.callId, "key": key as Any, "sourceKey": s.sourceKey as Any, "url": s.url,
              "cookies": s.cookies.map { ["name": $0.name, "value": $0.value, "domain": $0.domain, "path": $0.path,
                                          "secure": $0.secure, "httpOnly": $0.httpOnly, "expires": $0.expires as Any] }]
         }
@@ -85,6 +98,8 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var launchId: String?
     /// The jar's version from its last `ready`; kept after the jar stops so the status can still say which one it was.
     private var serverVersion: String?
+    /// How many calls the jar runs at once, from its last `ready` (already clamped by the handler).
+    private var maxCalls: Int?
     /// Why the last start failed; shown in the status and on the error of `start`. Cleared by the next launch and by `ready`.
     private var startFailure: String?
     private var launchStartedAt = Date()
@@ -126,7 +141,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         queue.async {
             self.startWaiters.append { error in
-                if let error { call.reject(error.localizedDescription, "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion)) }
+                if let error { call.reject(error.localizedDescription, "START_FAILED") } else { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion, maxCalls: self.maxCalls)) }
             }
             switch self.lifecycle.state {
             case .running: self.finishWaiters(nil)
@@ -143,11 +158,11 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        queue.async { self.handler != nil ? self.requestShutdown() : (); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion)) }
+        queue.async { self.handler != nil ? self.requestShutdown() : (); call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion, maxCalls: self.maxCalls)) }
     }
 
     @objc func status(_ call: CAPPluginCall) {
-        queue.async { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion)) }
+        queue.async { call.resolve(Surface.status(self.lifecycle.state, heapMB: self.heapMB, launchId: self.launchId, detail: self.startFailure, serverVersion: self.serverVersion, maxCalls: self.maxCalls)) }
     }
 
     /// `{ pkg, sourceKey?, method, args (array), timeoutMs, key }` resolves `{ value }` (untrusted JSON) or rejects with the protocol code.
@@ -165,6 +180,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard !done else { return }
                 done = true
                 if let key = call.getString("key") { self.calls[key] = nil }
+                if let rid = rpcId { self.callWaits[rid] = nil; self.stopTimerIfIdle() }
                 switch result {
                 case .success(let data): call.resolve(["value": (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) ?? NSNull()])
                 case .failure(let e): let m = Surface.error(e); call.reject(m.message, m.code)
@@ -173,10 +189,10 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             rpcId = handler.call(pkg: pkg, sourceKey: sourceKey, method: method, args: args, timeoutMs: timeout, completion: finish)
             guard let id = rpcId else { return }
             if let key = call.getString("key") { self.calls[key] = id }
-            // The host's own deadline, in case the jar never answers (jar timeout + 5 s).
-            self.queue.asyncAfter(deadline: .now() + .milliseconds(HostFrameHandler.hostDeadlineMs(forJarTimeoutMs: timeout))) {
-                if !done { jvmLog("[JvmServer] waiter timed out id=\(id) type=rpc.call"); handler.cancel(id: id); finish(.failure(RpcError(code: "timeout", message: "host deadline"))) }
-            }
+            // The host's own deadline, in case the jar never answers (the call's timeout plus 5 s of work). The time of a challenge solve
+            // does not count (`CallDeadline`): the clock stops between web.opened and web.done.
+            self.callWaits[id] = CallWait(deadline: CallDeadline(startedAt: self.monotonic(), timeoutMs: timeout), fail: { finish(.failure($0)) })
+            self.ensureTimer()
         }
     }
 
@@ -199,21 +215,48 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     /// A clock that does not move while the device sleeps, so a long wait is measured by awake time.
     private func monotonic() -> Double { ProcessInfo.processInfo.systemUptime }
 
-    private func loadsChanged() {
-        if loads.isEmpty {
-            loadTimer?.cancel(); loadTimer = nil
-            endBackgroundTask()
-            // The last load ended while the app is away: the grace period that was set aside for it is over now.
-            if backgroundedAt != nil, lifecycle.state == .running { apply(.backgroundTimerFired) }
-            return
-        }
-        if backgroundedAt != nil { beginBackgroundTask() }
+    private struct CallWait {
+        var deadline: CallDeadline
+        let fail: (RpcError) -> Void
+    }
+    private var callWaits: [String: CallWait] = [:]
+
+    private func ensureTimer() {
         guard loadTimer == nil else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1, repeating: 1)
         t.setEventHandler { [weak self] in self?.checkLoadDeadlines() }
         t.resume()
         loadTimer = t
+    }
+
+    private func stopTimerIfIdle() {
+        if loads.isEmpty && callWaits.isEmpty { loadTimer?.cancel(); loadTimer = nil }
+    }
+
+    /// A challenge solve began or ended for a call: its deadline stops and starts, and JS is told (core pauses its own clock the same way).
+    private func solveState(_ s: SolveState) {
+        let now = monotonic()
+        if var wait = callWaits[s.callId] {
+            if s.state == .started { wait.deadline.solveStarted(at: now) } else { wait.deadline.solveEnded(at: now) }
+            callWaits[s.callId] = wait
+        }
+        guard let key = calls.first(where: { $0.value == s.callId })?.key else { return }
+        let name = s.state == .started ? "started" : "ended"
+        jvmLog("[JvmServer] solve \(name)")
+        notifyListeners("solveState", data: ["key": key, "state": name])
+    }
+
+    private func loadsChanged() {
+        if loads.isEmpty {
+            stopTimerIfIdle()
+            endBackgroundTask()
+            // The last load ended while the app is away: the grace period that was set aside for it is over now.
+            if backgroundedAt != nil, lifecycle.state == .running { apply(.backgroundTimerFired) }
+            return
+        }
+        if backgroundedAt != nil { beginBackgroundTask() }
+        ensureTimer()
     }
 
     private func checkLoadDeadlines() {
@@ -225,6 +268,11 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             jvmLog("[JvmServer] waiter timed out id=\(id) type=apk.load reason=\(state == .hardTimeout ? "deadline" : "no-progress")")
             handler?.cancel(id: id)
             load.fail(RpcError(code: "timeout", message: state == .hardTimeout ? "host deadline" : "no progress from the extension runtime"))
+        }
+        for (id, wait) in callWaits where wait.deadline.expired(at: now) {
+            jvmLog("[JvmServer] waiter timed out id=\(id) type=rpc.call")
+            handler?.cancel(id: id)
+            wait.fail(RpcError(code: "timeout", message: "host deadline"))
         }
     }
 
@@ -433,6 +481,18 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// `{ text }`: a line from the JS side of the channel for the diagnostics file (scrubbed there as well).
+    @objc func log(_ call: CAPPluginCall) {
+        if let text = call.getString("text") { jvmLog(text) }
+        call.resolve()
+    }
+
+    /// `{ lines? }` resolves `{ text }`: the newest lines of the diagnostics file (200 by default, 1000 at most), oldest first.
+    @objc func readLog(_ call: CAPPluginCall) {
+        let count = min(max(call.getInt("lines") ?? 200, 1), 1000)
+        call.resolve(["text": jvmLogFile.lines(last: count).joined(separator: "\n")])
+    }
+
     @objc func netFail(_ call: CAPPluginCall) {
         guard let id = call.getString("id"), let code = call.getString("code") else { return call.reject("id and code are required", "bad_request") }
         let message = String((call.getString("message") ?? "").prefix(200))
@@ -482,34 +542,51 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                 // Called on `queue`. Core answers through `webSolvedAck`; until then the jar is not told `web.done`.
                 guard let self else { return }
                 self.solvedWaiting[solved.callId] = done
-                self.notifyListeners(Surface.webSolvedEvent, data: Surface.solved(solved))
+                let key = self.calls.first(where: { $0.value == solved.callId })?.key
+                jvmLog("[JvmServer] web.solved to core key=\(key == nil ? "none" : "known") cookies=\(solved.cookies.count)")
+                self.notifyListeners(Surface.webSolvedEvent, data: Surface.solved(solved, key: key))
             },
             afterDelay: { [weak self] seconds, fire in self?.queue.asyncAfter(deadline: .now() + seconds) { fire() } })
     }
 
     private func presentWebView(_ request: WebOpenRequest, done: @escaping (WebSolveResult) -> Void) {
         guard let host = bridge?.viewController else { return done(.failed(code: "internal")) }
-        let controller = ExtWebViewController(url: request.url, userAgent: request.userAgent, timeoutMs: request.timeoutMs) { [weak self] result in
+        let controller = ExtWebViewController(
+            url: request.url, userAgent: request.userAgent, timeoutMs: request.timeoutMs, escalateAfter: request.escalateAfter,
+            onEscalate: { [weak self] controller in self?.escalateWebView(controller) }
+        ) { [weak self] result in
             self?.dismissWebView(request.viewId)
             switch result.outcome {
-            case .solved: done(.solved(url: request.url, cookies: result.cookies))
+            case .solved: done(result.passed ? .passed(url: request.url, cookies: result.cookies) : .solved(url: request.url, cookies: result.cookies))
             case .failed(let code): done(.failed(code: code))
             }
         }
         guard let controller else { return done(.failed(code: "blocked")) }
         webControllers[request.viewId] = controller
         if request.visible {
-            let nav = UINavigationController(rootViewController: controller)
-            host.present(nav, animated: true)
+            host.present(UINavigationController(rootViewController: controller), animated: true)
         } else {
-            // Hidden: still in the view tree (a WKWebView outside a window may not run), but tiny and transparent.
+            // Hidden, but really there: full size, almost transparent, below everything, in the window, not touchable. A web view with
+            // no size or outside the window has its timers and animation frames held back, which stalls a challenge page.
             host.addChild(controller)
-            controller.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+            controller.view.frame = host.view.bounds
             controller.view.alpha = 0.01
             controller.view.isUserInteractionEnabled = false
-            host.view.addSubview(controller.view)
+            host.view.insertSubview(controller.view, at: 0)
             controller.didMove(toParent: host)
         }
+    }
+
+    /// The host's decision, after a few seconds without a clearance cookie: the same web view, with its page as it is, is shown to
+    /// the person as a sheet ("Verifying <site>"), so an interactive challenge can be completed. It closes by itself when it is solved.
+    private func escalateWebView(_ controller: ExtWebViewController) {
+        guard let host = bridge?.viewController, controller.navigationController == nil, controller.parent != nil else { return }
+        controller.willMove(toParent: nil)
+        controller.view.removeFromSuperview()
+        controller.removeFromParent()
+        controller.view.alpha = 1
+        controller.view.isUserInteractionEnabled = true
+        host.present(UINavigationController(rootViewController: controller), animated: true)
     }
 
     private func dismissWebView(_ viewId: String) {
@@ -649,6 +726,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             web: makeWebHooks(),
             log: { jvmLog($0) })
         handler.onLoadProgress = { [weak self] in self?.loadProgress($0) }
+        handler.onSolveState = { [weak self] in self?.solveState($0) }
         self.handler = handler
         socket.resume()
         handler.start()
@@ -672,7 +750,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                         if self.lifecycle.state == .starting, self.startFailure == nil { self.startFailure = JvmStartReason.connectionLost.message }
                         self.apply(.connectionLost)
                     }
-                    if handler.isReady, self.lifecycle.state == .starting { self.startDeadline?.cancel(); self.startDeadline = nil; self.startFailure = nil; self.serverVersion = handler.serverVersion; jvmLog("[JvmServer] ready after \(Int(Date().timeIntervalSince(self.launchStartedAt) * 1000)) ms"); self.apply(.ready); self.finishWaiters(nil) }
+                    if handler.isReady, self.lifecycle.state == .starting { self.startDeadline?.cancel(); self.startDeadline = nil; self.startFailure = nil; self.serverVersion = handler.serverVersion; self.maxCalls = handler.maxCalls; jvmLog("[JvmServer] ready after \(Int(Date().timeIntervalSince(self.launchStartedAt) * 1000)) ms"); self.apply(.ready); self.finishWaiters(nil) }
                     if handler.overloadedSeen { handler.clearOverloaded(); self.apply(.overloaded) }
                     self.receiveLoop(socket: socket, handler: handler)
                 }

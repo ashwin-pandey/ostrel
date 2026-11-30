@@ -46,8 +46,17 @@ object TestApkSigner {
         }
     }
 
+    private val weakStore: KeyStore by lazy {
+        KeyStore.getInstance("PKCS12").also { ks ->
+            TestApkSigner::class.java.getResourceAsStream("/signing/weak-keys.p12")!!.use { ks.load(it, "testpass".toCharArray()) }
+        }
+    }
+
     fun key(alias: String) =
         Key(keystore.getKey(alias, "testpass".toCharArray()) as PrivateKey, keystore.getCertificate(alias) as X509Certificate)
+
+    /** A deliberately weak key (RSA 1024), to show the verifier refuses it. */
+    fun weakKey() = Key(weakStore.getKey("w1024", "testpass".toCharArray()) as PrivateKey, weakStore.getCertificate("w1024") as X509Certificate)
 
     fun zip(
         entries: List<Pair<String, ByteArray>>,
@@ -144,6 +153,8 @@ object TestApkSigner {
         zip: ByteArray,
         scheme: Int,
         signers: List<Triple<Key, Algo, Fault>>,
+        /** Put a first signing-block pair with the same id that does not verify, before the real one. */
+        leadingInvalidPair: Boolean = false,
     ): ByteArray {
         val eocd = eocdOffset(zip)
         val cdOffset = ByteBuffer.wrap(zip, eocd + 16, 4).order(ByteOrder.LITTLE_ENDIAN).int
@@ -180,7 +191,12 @@ object TestApkSigner {
             }
         val value = lp(signerBlobs.fold(ByteArray(0)) { acc, b -> acc + lp(b) })
         val id = if (scheme == 3) 0xf05368c0.toInt() else 0x7109871a
-        val pair = le64((4 + value.size).toLong()) + le32(id) + value
+        var pair = le64((4 + value.size).toLong()) + le32(id) + value
+        if (leadingInvalidPair) {
+            val bad = ByteArray(value.size) { value[it] }
+            bad[bad.size / 2] = (bad[bad.size / 2].toInt() xor 0x55).toByte()
+            pair = le64((4 + bad.size).toLong()) + le32(id) + bad + pair
+        }
         val sizeOfBlock = (pair.size + 8 + 16).toLong()
         val block = le64(sizeOfBlock) + pair + le64(sizeOfBlock) + "APK Sig Block 42".toByteArray()
         val newTail = tail.copyOf()

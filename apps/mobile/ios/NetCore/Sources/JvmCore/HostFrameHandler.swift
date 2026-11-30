@@ -34,10 +34,15 @@ public struct WebOpenRequest: Equatable {
     public let userAgent: String
     public let visible: Bool
     public let timeoutMs: Int
+    /// Seconds after which a hidden view is shown to the person (the host's decision; nil for a view that is already visible).
+    public let escalateAfter: Double?
 }
 
 public enum WebSolveResult {
+    /// A clearance cookie appeared.
     case solved(url: String, cookies: [ExtCookie])
+    /// The page the solve started from loaded with no challenge in front of it (the site did not ask after all).
+    case passed(url: String, cookies: [ExtCookie])
     case failed(code: String)
 }
 
@@ -91,8 +96,35 @@ public final class HostFrameHandler {
     private var coordinator = ChallengeCoordinator()
     private var views: [String: (callId: String, host: String)] = [:]
     private var nextView = 0
+    /// When each web view was opened, for the elapsed time in the challenge story.
+    private var webOpenedAt: [String: Double] = [:]
     private var pending: [String: (Result<Data, RpcError>) -> Void] = [:]
     private var nextId = 0
+    /// Net requests in flight, by request id, with the call each belongs to (S-03).
+    private var netCallOf: [String: String] = [:]
+    /// The package of each call in flight, to check the package a request says it belongs to.
+    private var callPackage: [String: String] = [:]
+    public static let maxNetInFlightPerCall = 8
+    public static let maxNetInFlightTotal = 32
+    public var netInFlightCount: Int { netInFlight.count }
+
+    /// An id nobody can guess (80 random bits): the jar's code cannot name another call's id, and cannot invent one that the host
+    /// would take for a running call (N-02, S-01).
+    static func randomId() -> String {
+        var g = SystemRandomNumberGenerator()
+        return "c" + (0..<10).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &g)) }.joined()
+    }
+
+    private func newRequestId() -> String {
+        var id = Self.randomId()
+        while pending[id] != nil { id = Self.randomId() }
+        return id
+    }
+
+    private func releaseNet(_ id: String) -> Bool {
+        netCallOf[id] = nil
+        return netInFlight.remove(id) != nil
+    }
     private let log: ((String) -> Void)?
     private let now: () -> Double
     /// When a request was first seen (sent or received), by id, until its answer passes. For the elapsed time in the log.
@@ -101,7 +133,9 @@ public final class HostFrameHandler {
 
     public private(set) var isReady = false
     public private(set) var maxCalls = 4
-    public private(set) var libs: [Int] = []
+    public static let maxCallsLimit = 8
+    /// Library versions the jar supports, as it sends them (`"1.4"`).
+    public private(set) var libs: [String] = []
     /// The jar's version from `ready`, kept only when it is a plain version string.
     public private(set) var serverVersion: String?
     public private(set) var overloadedSeen = false
@@ -109,6 +143,11 @@ public final class HostFrameHandler {
     public private(set) var lastStatus: [String: Any]?
     /// Called for every valid `load.progress` of a load in flight.
     public var onLoadProgress: ((LoadProgress) -> Void)?
+    /// Called when a challenge solve starts for a call (the host accepted its `web.open`) and when it ends (`web.done`, a failed
+    /// solve, a closed view, the end of the call, or the connection closing). Once per solve and per edge.
+    public var onSolveState: ((SolveState) -> Void)?
+    /// The call each running solve belongs to, by view.
+    private var solving: [String: String] = [:]
 
     public init(send: @escaping (Data) -> Void, close: @escaping (Int) -> Void,
                 net: @escaping (JvmNetRequest, @escaping (NetOutcome) -> Void) -> Void, netAbort: ((String) -> Void)? = nil, web: WebHooks? = nil,
@@ -138,9 +177,9 @@ public final class HostFrameHandler {
         guard timeoutMs > 0, timeoutMs <= Self.maxTimeoutMs else {
             completion(.failure(RpcError(code: "bad_request", message: "timeoutMs out of range"))); return nil
         }
-        nextId += 1
-        let id = "c\(nextId)"
+        let id = newRequestId()
         pending[id] = completion
+        callPackage[id] = pkg
         var frame: [String: Any] = ["v": 1, "t": "rpc.call", "id": id, "pkg": pkg, "method": method, "args": args, "timeoutMs": timeoutMs]
         if let sourceKey { frame["sourceKey"] = sourceKey }
         emit(frame)
@@ -181,8 +220,7 @@ public final class HostFrameHandler {
 
     private func sendRequest(_ type: String, _ fields: [String: Any], _ completion: @escaping (Result<Data, RpcError>) -> Void) -> String? {
         guard isReady else { completion(.failure(RpcError(code: "internal", message: "jar not ready"))); return nil }
-        nextId += 1
-        let id = "c\(nextId)"
+        let id = newRequestId()
         pending[id] = completion
         var frame: [String: Any] = ["v": 1, "t": type, "id": id]
         for (k, v) in fields { frame[k] = v }
@@ -201,18 +239,36 @@ public final class HostFrameHandler {
         for viewId in Array(views.keys) { closeView(viewId) }
         let inFlight = netInFlight
         netInFlight = []
+        netCallOf = [:]
         for id in inFlight { netAbort?(id) }
         let all = pending
         pending = [:]
+        callPackage = [:]
         for (_, done) in all { done(.failure(RpcError(code: "internal", message: "connection closed"))) }
     }
 
     public func receive(_ data: Data) {
         switch FrameEnvelope.parse(data) {
-        case .failure(.tooLarge): close(4413)
+        case .failure(.tooLarge): refuseOversized(data)
         case .failure: close(4400)
         case .success(let frame): handle(frame)
         }
+    }
+
+    /// A frame over the limit used to close the whole channel, so one oversized request from one extension ended every extension's
+    /// calls. A `net.request` is now answered with `net.err` (too_large) and the channel stays; anything else, or a frame whose header
+    /// cannot be read from its first bytes, still closes it.
+    private func refuseOversized(_ data: Data) {
+        let head = String(decoding: data.prefix(1024), as: UTF8.self)
+        func match(_ pattern: String) -> String? {
+            guard let r = head.range(of: pattern, options: .regularExpression) else { return nil }
+            return String(head[r])
+        }
+        guard match("\"t\"\\s*:\\s*\"net\\.request\"") != nil,
+              let found = match("\"id\"\\s*:\\s*\"[A-Za-z0-9_-]{1,64}\""),
+              let id = found.split(separator: "\"").dropFirst(2).first.map(String.init) else { return close(4413) }
+        flow("[JvmServer] <- net.request too large id=\(id)")
+        netErr(id, "too_large", "the request frame is over 1 MiB")
     }
 
     private func handle(_ frame: FrameEnvelope) {
@@ -221,8 +277,9 @@ public final class HostFrameHandler {
         if !isReady {
             guard frame.type == "ready" else { return close(4400) }
             isReady = true
-            maxCalls = (obj["maxCalls"] as? Int) ?? 4
-            libs = (obj["libs"] as? [Int]) ?? []
+            // What the jar says about itself is bounded: no huge concurrency, and only plain library versions.
+            maxCalls = (obj["maxCalls"] as? Int).map { min(max($0, 1), Self.maxCallsLimit) } ?? 4
+            libs = Array(((obj["libs"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { $0.range(of: "^[0-9][0-9.]{0,15}$", options: .regularExpression) != nil }.prefix(16))
             serverVersion = (obj["server"] as? String).flatMap { $0.range(of: "^[A-Za-z0-9._+-]{1,64}$", options: .regularExpression) != nil ? $0 : nil }
             return
         }
@@ -234,7 +291,7 @@ public final class HostFrameHandler {
         case "load.progress": handleLoadProgress(frame.id, obj)
         case "net.request": handleNet(frame.id, obj)
         case "net.abort":
-            if let target = obj["target"] as? String, netInFlight.remove(target) != nil { netAbort?(target) }
+            if let target = obj["target"] as? String, releaseNet(target) { netAbort?(target) }
         case "web.open": handleWebOpen(frame.id, obj)
         case "web.close": handleWebClose(frame.id, obj)
         case "web.eval": webErr(frame.id, "unsupported", "web.eval is not supported")
@@ -253,6 +310,7 @@ public final class HostFrameHandler {
 
     private func finish(_ id: String, _ obj: [String: Any]) {
         guard let done = pending.removeValue(forKey: id) else { return }
+        callPackage[id] = nil
         for (viewId, v) in views where v.callId == id { closeView(viewId) }
         coordinator.finish(callId: id)
         if (obj["ok"] as? Bool) == true {
@@ -270,6 +328,10 @@ public final class HostFrameHandler {
     private func handleNet(_ id: String, _ obj: [String: Any]) {
         guard let callId = obj["callId"] as? String, let method = obj["method"] as? String, let url = obj["url"] as? String else { return close(4400) }
         guard Self.allowedMethods.contains(method) else { return netErr(id, "unsupported_method", "only GET, POST and HEAD") }
+        // The jar says which package a request belongs to; it has to be the package of the call the host knows under that id.
+        if let claimed = obj["pkg"] {
+            guard let pkg = claimed as? String, Self.isSafePkg(pkg), callPackage[callId] == pkg else { return netErr(id, "blocked", "the request does not belong to that call's package") }
+        }
         let body = obj["body"] as? [String: Any]
         let file = body?["file"] as? String
         if let file, !FrameEnvelope.isSafeFileName(file) { return netErr(id, "blocked", "bad body file name") }
@@ -279,13 +341,18 @@ public final class HostFrameHandler {
         let b64 = body?["b64"] as? String
         if let b64, b64.utf8.count / 4 * 3 > Self.maxInlineBodyBytes { return netErr(id, "too_large", "inline body over 64 KiB; use a file") }
         guard !netInFlight.contains(id) else { return netErr(id, "internal", "duplicate request id") }
+        // The jar's own cap of 8 per call is not binding for hostile code: the host keeps its own, so memory and queues stay bounded.
+        guard netInFlight.count < Self.maxNetInFlightTotal, netCallOf.values.filter({ $0 == callId }).count < Self.maxNetInFlightPerCall else {
+            return netErr(id, "blocked", "too many requests in flight")
+        }
         let request = JvmNetRequest(id: id, callId: callId, method: method, url: url, headers: headers, bodyFile: file,
                                     bodyBase64: b64, timeoutMs: min((obj["timeoutMs"] as? Int) ?? Self.maxTimeoutMs, Self.maxTimeoutMs),
                                     bodyBytes: declared)
         netInFlight.insert(id)
+        netCallOf[id] = callId
         net(request) { [weak self] outcome in
             // Dropped when the jar aborted the request, the connection closed, or an answer was already sent.
-            guard let self, self.netInFlight.remove(id) != nil else { return }
+            guard let self, self.releaseNet(id) else { return }
             func keep(_ headers: [[String]]) -> [[String]] {
                 headers.filter { h in
                     guard let name = h.first?.lowercased() else { return false }
@@ -310,62 +377,128 @@ public final class HostFrameHandler {
 
     private func closeView(_ viewId: String) {
         guard let v = views.removeValue(forKey: viewId) else { return }
+        webOpenedAt[viewId] = nil
+        endSolve(viewId)
         _ = coordinator.event(.closedByUser, forCall: v.callId)
         web?.cancel(viewId)
     }
 
     private func handleWebClose(_ id: String, _ obj: [String: Any]) {
         guard let viewId = obj["viewId"] as? String else { return close(4400) }
+        flow(WebFlowLog.closed(view: viewId, known: views[viewId] != nil))
         guard views[viewId] != nil else { return webErr(id, "not_found", "unknown viewId") }
         closeView(viewId)
     }
 
+    private func endSolve(_ viewId: String) {
+        guard let callId = solving.removeValue(forKey: viewId) else { return }
+        onSolveState?(SolveState(callId: callId, state: .ended))
+    }
+
+    private func flow(_ line: @autoclosure () -> String) { if log != nil { log?(line()) } }
+    private func msSince(_ start: Double) -> Int { Int(((now() - start) * 1000).rounded()) }
+
     private func handleWebOpen(_ id: String, _ obj: [String: Any]) {
-        guard let web else { return webErr(id, "unsupported", "no extension web view on this build") }
         guard let callId = obj["callId"] as? String, let url = obj["url"] as? String else { return close(4400) }
-        guard let ua = obj["userAgent"] as? String, ExtWebPolicy.userAgentsMatch(webView: ua, http: web.expectedUserAgent),
-              ExtWebPolicy.isUsableUserAgent(ua) else { return webErr(id, "blocked", "User-Agent must be the host's") }
-        guard ExtWebPolicy.allowsNavigation(to: url), let host = URL(string: url)?.host?.lowercased() else { return webErr(id, "blocked", "url not allowed") }
         let timeout = min(max((obj["timeoutMs"] as? Int) ?? Self.maxTimeoutMs, 1), Self.maxTimeoutMs)
-        guard coordinator.begin(callId: callId, host: host) == .start else { return webErr(id, "busy", "a solve is already running or attempts are used up") }
+        let requestedVisible = (obj["visible"] as? Bool) ?? false
+        flow(WebFlowLog.opened(call: callId, url: url, hasUserAgent: obj["userAgent"] is String, visible: requestedVisible, timeoutMs: timeout))
+        guard let web else {
+            flow(WebFlowLog.policyBlocked(reason: "no-web-view"))
+            return webErr(id, "unsupported", "no extension web view on this build")
+        }
+        // The jar names the package of the call too (`pkg`); it has to be the package of the call the host knows under that id.
+        if let claimed = obj["pkg"], !((claimed as? String).map { Self.isSafePkg($0) && callPackage[callId] == $0 } ?? false) {
+            flow(WebFlowLog.policyBlocked(reason: "package"))
+            return webErr(id, "blocked", "web.open does not belong to that call's package")
+        }
+        // A web view belongs to a call the host itself has in flight: its ids are random, so the jar's code cannot name another one.
+        guard pending[callId] != nil else {
+            flow(WebFlowLog.policyBlocked(reason: "unknown-call"))
+            return webErr(id, "blocked", "web.open must belong to a running call")
+        }
+        guard let ua = obj["userAgent"] as? String, ExtWebPolicy.userAgentsMatch(webView: ua, http: web.expectedUserAgent),
+              ExtWebPolicy.isUsableUserAgent(ua) else {
+            flow(WebFlowLog.policyBlocked(reason: "user-agent"))
+            return webErr(id, "blocked", "User-Agent must be the host's")
+        }
+        guard ExtWebPolicy.allowsNavigation(to: url), let host = URL(string: url)?.host?.lowercased() else {
+            flow(WebFlowLog.policyBlocked(reason: "url-\(ExtWebPolicy.refusalReason(for: url) ?? "host")"))
+            return webErr(id, "blocked", "url not allowed")
+        }
+        // The host decides what the person sees: the first attempt is always hidden, and a visible view is possible only as a retry
+        // after a hidden attempt of the same call failed, and only when the jar asks for it.
+        let visible = requestedVisible && coordinator.attempts(forCall: callId) >= 1
+        switch coordinator.begin(callId: callId, host: host) {
+        case .start: break
+        case .refused(let why):
+            flow(WebFlowLog.policyBlocked(reason: why == .hostBusy ? "busy" : "attempts"))
+            return webErr(id, "busy", "a solve is already running or attempts are used up")
+        }
+        flow(WebFlowLog.policyAllowed)
         nextView += 1
         let viewId = "v\(nextView)"
         views[viewId] = (callId, host)
+        webOpenedAt[viewId] = now()
         let request = WebOpenRequest(viewId: viewId, callId: callId, sourceKey: obj["sourceKey"] as? String, url: url, userAgent: ua,
-                                     visible: (obj["visible"] as? Bool) ?? false, timeoutMs: timeout)
+                                     visible: visible, timeoutMs: timeout, escalateAfter: visible ? nil : ExtWebPolicy.escalationSeconds)
+        flow(WebFlowLog.view(id: viewId, visible: visible))
         emit(["v": 1, "t": "web.opened", "id": id, "viewId": viewId])
+        solving[viewId] = callId
+        onSolveState?(SolveState(callId: callId, state: .started))
         web.open(request) { [weak self] result in self?.webFinished(viewId, request, host, result) }
     }
 
     private func webFinished(_ viewId: String, _ request: WebOpenRequest, _ host: String, _ result: WebSolveResult) {
         guard let v = views[viewId] else { return } // closed by the jar or its call ended: nothing to report
+        let started = webOpenedAt[viewId] ?? now()
         func done(_ ok: Bool, _ code: String?) {
             var f: [String: Any] = ["v": 1, "t": "web.done", "id": viewId, "viewId": viewId, "ok": ok]
             if let code { f["code"] = code }
+            webOpenedAt[viewId] = nil
+            endSolve(viewId)
+            flow(WebFlowLog.done(ok: ok, code: code))
             emit(f)
         }
         switch result {
         case .failed(let code):
+            flow(WebFlowLog.result(solved: false, code: code, ms: msSince(started)))
             views[viewId] = nil
             _ = coordinator.event(code == "timeout" ? .timedOut : (code == "aborted" ? .closedByUser : .navigationFailed), forCall: v.callId)
             done(false, code)
-        case .solved(let url, let cookies):
+        case .solved(let url, let cookies), .passed(let url, let cookies):
+            var passed = false
+            if case .passed = result { passed = true }
+            flow(passed ? WebFlowLog.result(passed: true, ms: msSince(started)) : WebFlowLog.result(solved: true, code: nil, ms: msSince(started)))
             let kept = ExtCookieFilter.filter(cookies, forHost: host)
-            guard ExtCookieFilter.hasClearance(kept, forHost: host), let web else {
+            let clearance = ExtCookieFilter.hasClearance(kept, forHost: host)
+            flow(WebFlowLog.handoff(total: cookies.count, kept: kept.count, clearance: clearance))
+            // A solve needs the clearance cookie. A page that simply loaded (nothing was asked of it) needs nothing: with no cookies
+            // to hand over the jar's retry can go ahead; with cookies they go to core like any others.
+            if passed && kept.isEmpty {
+                views[viewId] = nil
+                _ = coordinator.event(.loaded(hasClearance: false), forCall: v.callId)
+                return done(true, nil)
+            }
+            guard clearance || passed, let web else {
                 views[viewId] = nil
                 _ = coordinator.event(.navigationFailed, forCall: v.callId)
                 return done(false, "internal")
             }
+            let ackStarted = now()
+            flow(WebFlowLog.ackWaiting)
             web.afterDelay(Self.solvedAckTimeoutSeconds) { [weak self] in
                 guard let self, self.views[viewId] != nil else { return }
+                self.flow(WebFlowLog.ackTimeout(ms: self.msSince(ackStarted)))
                 self.views[viewId] = nil
                 _ = self.coordinator.event(.navigationFailed, forCall: v.callId)
                 done(false, "internal")
             }
             web.solved(WebSolved(callId: request.callId, sourceKey: request.sourceKey, url: url, cookies: kept)) { [weak self] in
                 guard let self, self.views[viewId] != nil else { return }
+                self.flow(WebFlowLog.ackOk(ms: self.msSince(ackStarted)))
                 self.views[viewId] = nil
-                _ = self.coordinator.event(.loaded(hasClearance: true), forCall: v.callId)
+                _ = self.coordinator.event(.loaded(hasClearance: clearance), forCall: v.callId)
                 done(true, nil)
             }
         }
@@ -467,3 +600,57 @@ public struct LoadDeadline: Equatable {
         return .running
     }
 }
+
+// MARK: Challenge solves and the call clock
+
+/// A challenge solve began or ended for a call (`callId` is the jar's id of the call, as the host knows it).
+public struct SolveState: Equatable {
+    public enum State: Equatable { case started, ended }
+    public let callId: String
+    public let state: State
+    public init(callId: String, state: State) { self.callId = callId; self.state = state }
+}
+
+/// The host's deadline for one `rpc.call`: the call's timeout plus a few seconds, counted in time spent working. While a challenge
+/// solve runs the clock stands still, for at most `maxSolveSeconds` per solve and for the first `maxSolves` solves of the call: a
+/// solve is the person's or the page's time, not the extension's (core pauses its own clock and the jar its own in the same way).
+/// Pure, with the clock passed in (seconds on a monotonic clock).
+public struct CallDeadline: Equatable {
+    public static let maxSolves = 2
+    public static let maxSolveSeconds = 120.0
+    public static let graceSeconds = 5.0
+
+    private let start: Double
+    private let budget: Double
+    private var paused = 0.0
+    private var counted = 0
+    private var running: Double?
+    private var active = false
+
+    public init(startedAt: Double, timeoutMs: Int) {
+        start = startedAt
+        budget = Double(min(max(timeoutMs, 1), HostFrameHandler.maxTimeoutMs)) / 1000 + Self.graceSeconds
+    }
+
+    public mutating func solveStarted(at now: Double) {
+        guard !active else { return }
+        active = true
+        if counted < Self.maxSolves {
+            counted += 1
+            running = now
+        }
+    }
+
+    public mutating func solveEnded(at now: Double) {
+        guard active else { return }
+        active = false
+        if let r = running { paused += min(max(now - r, 0), Self.maxSolveSeconds) }
+        running = nil
+    }
+
+    public func expired(at now: Double) -> Bool {
+        let current = running.map { min(max(now - $0, 0), Self.maxSolveSeconds) } ?? 0
+        return (now - start) - (paused + current) >= budget
+    }
+}
+

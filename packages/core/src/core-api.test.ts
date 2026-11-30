@@ -7,13 +7,13 @@ describe('frozen Core API surface', () => {
   it('lists exactly the namespaces and methods agreed in T0.6 (changing this needs an interface-change commit)', () => {
     expect(CORE_API_SURFACE).toEqual({
       repos: ['list', 'preview', 'add', 'refresh', 'remove'],
-      sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'preferences', 'setPreference', 'contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
+      sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'subscribeCallState', 'verifyingSources', 'preferences', 'setPreference', 'contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
       browse: ['popular', 'latest', 'search', 'filters', 'globalSearch'],
       library: ['upsertFromSource', 'setInLibrary', 'list'],
       categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
       manga: ['get', 'refresh', 'setReadingMode', 'url'],
       chapters: ['pages', 'pageRefs', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],
-      history: ['record', 'list', 'remove', 'clear'],
+      history: ['record', 'list', 'remove', 'clear', 'listBySeries', 'removeSeries'],
       images: ['load', 'prefetch', 'pin', 'clear', 'usage'],
       settings: ['get', 'set', 'subscribe'],
       backup: ['export', 'restore'],

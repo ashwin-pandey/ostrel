@@ -99,14 +99,13 @@ describe('contrast of the choices (measured)', () => {
     expect(ratio(WHITE, resolveToken('--brand-fill-pressed'))).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('dark scheme: the lighter logo rust is a fill with dark text (white would be 2.94:1)', () => {
+  it('dark scheme: the fill is dark enough for white text (decision D7), and the pressed state is darker, not lighter', () => {
     const dark = declarations(shell.slice(shell.indexOf('@media (prefers-color-scheme: dark)')));
-    const fill = dark.get('--brand-fill')!;
-    expect(fill.toLowerCase()).toBe('#e8764f');
-    expect(ratio(WHITE, fill)).toBe(2.94);
-    const on = resolveToken('--ink-800');
-    expect(dark.get('--fg-on-brand')).toBe('var(--ink-800)');
-    expect(ratio(on, fill)).toBeGreaterThanOrEqual(4.5);
+    expect(dark.get('--fg-on-brand')).toBe('#fff');
+    const fill = resolveToken('--rust-600');
+    expect(dark.get('--brand-fill')).toBe('var(--rust-600)');
+    expect(ratio(WHITE, fill)).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(WHITE, dark.get('--brand-fill-pressed')!)).toBeGreaterThanOrEqual(ratio(WHITE, fill));
   });
 });
 

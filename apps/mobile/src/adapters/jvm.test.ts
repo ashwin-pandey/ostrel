@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BlockedAddressError, HttpTimeoutError } from '@ostrel/core';
-import { createIosJvm, INSTALL_TIMEOUT_MS, readJvmRuntimeInfo, type JvmPluginLike } from './jvm';
+import { createIosJvm, INSTALL_TIMEOUT_MS, readJvmDiagnosticsLog, readJvmRuntimeInfo, type JvmPluginLike } from './jvm';
 
 const installedFromJar = { pkg: 'com.example.ext', name: 'X', versionName: '1.0', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [{ key: '1', name: 'S', lang: 'en', homeUrl: 'https://s.example.invalid' }] };
 const inspectedFromJar = { pkg: 'com.example.ext', versionCode: 3, libVersion: 16, signerSha256: 'ab'.repeat(32), androidPermissions: ['android.permission.INTERNET'], sources: [] };
 const listeners = new Map<string, (data: unknown) => void>();
 const solvedPayload = { callId: 'c1', sourceKey: 's1', url: 'https://example.invalid/a', cookies: [{ name: 'cf_clearance', value: 'v', domain: '.example.invalid', path: '/', secure: true, httpOnly: true }] };
 const tick = () => new Promise((r) => setTimeout(r, 0));
+/** What the adapter wrote to the diagnostics file through the plugin, one line each. */
+const logged = (calls: { method: string; arg: unknown }[]) => calls.filter((c) => c.method === 'log').map((c) => (c.arg as { text: string }).text).join('\n');
 
 function plugin(over: Partial<JvmPluginLike> = {}) {
   listeners.clear();
@@ -28,6 +30,7 @@ function plugin(over: Partial<JvmPluginLike> = {}) {
     netReply: rec('netReply', undefined),
     netFail: rec('netFail', undefined),
     takeFile: rec('takeFile', undefined),
+    log: rec('log', undefined),
     installApk: rec('installApk', { value: installedFromJar }),
     uninstallApk: rec('uninstallApk', undefined),
     inspectApk: rec('inspectApk', { value: inspectedFromJar }),
@@ -187,29 +190,61 @@ describe('contract: nothing for this channel takes a url, port or token', () => 
 });
 
 describe('web solved relay (J7.1)', () => {
+  /** A call in flight, so the adapter knows which package and source the jar's challenge belongs to. */
+  async function withCall(jvm: ReturnType<typeof createIosJvm>) {
+    void jvm.call({ pkg: 'p.one', sourceKey: 's1', callId: 'core-1', method: 'm', args: [] }).catch(() => {});
+    await tick();
+  }
+  const payload = { ...solvedPayload, callId: 'c7', key: 'core-1', cookies: [{ name: 'cf_clearance', value: 'v', domain: '.example.invalid', path: '/', secure: true, httpOnly: true, expires: 1_900_000_000 }] };
+  const pendingCall = () => plugin({ call: (() => new Promise(() => undefined)) as never });
+
+  it('tells core which package and source the solve is for, with the cookies in core own shape (expiry in milliseconds)', async () => {
+    const { p } = pendingCall();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onWebViewEvent((e) => void seen.push(e));
+    await withCall(jvm);
+    listeners.get('webSolved')!(payload);
+    await tick();
+    expect(seen).toEqual([
+      { kind: 'solved', pkg: 'p.one', sourceKey: 's1', url: 'https://example.invalid/a', cookies: [{ name: 'cf_clearance', value: 'v', domain: '.example.invalid', path: '/', secure: true, httpOnly: true, expires: 1_900_000_000_000 }] },
+    ]);
+  });
+
+  it('a session cookie (no expiry) stays a session cookie', async () => {
+    const { p } = pendingCall();
+    const jvm = createIosJvm(p);
+    const seen: { cookies: { expires: number | null }[] }[] = [];
+    jvm.onWebViewEvent(((e: never) => void seen.push(e)) as never);
+    await withCall(jvm);
+    listeners.get('webSolved')!({ ...payload, cookies: [{ ...payload.cookies[0], expires: null }, { ...payload.cookies[0], name: 'b', expires: undefined }] });
+    await tick();
+    expect(seen[0]!.cookies.map((c) => c.expires)).toEqual([null, null]);
+  });
+
   it('hands the solve to every listener and acks only after all of them resolved', async () => {
-    const { p, calls } = plugin();
+    const { p, calls } = pendingCall();
     const jvm = createIosJvm(p);
     let release!: () => void;
     const seen: unknown[] = [];
     jvm.onWebViewEvent(((e: unknown) => { seen.push(e); return new Promise<void>((r) => (release = r)); }) as never);
     jvm.onWebViewEvent(() => {});
+    await withCall(jvm);
+    listeners.get('webSolved')!(payload);
     await tick();
-    listeners.get('webSolved')!(solvedPayload);
-    await tick();
-    expect(seen).toEqual([{ kind: 'solved', data: solvedPayload }]);
+    expect(seen).toHaveLength(1);
     expect(calls.some((c) => c.method === 'webSolvedAck')).toBe(false);
     release();
     await tick();
-    expect(calls.filter((c) => c.method === 'webSolvedAck').map((c) => c.arg)).toEqual([{ callId: 'c1' }]);
+    expect(calls.filter((c) => c.method === 'webSolvedAck').map((c) => c.arg)).toEqual([{ callId: 'c7' }]);
   });
 
   it('does not ack when a listener fails or when nobody listens', async () => {
-    const { p, calls } = plugin();
+    const { p, calls } = pendingCall();
     const jvm = createIosJvm(p);
     jvm.onWebViewEvent((() => Promise.reject(new Error('store failed'))) as never);
-    await tick();
-    listeners.get('webSolved')!(solvedPayload);
+    await withCall(jvm);
+    listeners.get('webSolved')!(payload);
     await tick();
     expect(calls.some((c) => c.method === 'webSolvedAck')).toBe(false);
 
@@ -217,6 +252,50 @@ describe('web solved relay (J7.1)', () => {
     createIosJvm(none.p);
     await tick();
     expect(listeners.has('webSolved')).toBe(false);
+  });
+
+  it('a solve for a call that is not running is dropped without an ack, and says so in the log', async () => {
+    const { p, calls } = pendingCall();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onWebViewEvent((e) => void seen.push(e));
+    await tick();
+    listeners.get('webSolved')!({ ...payload, key: 'gone' });
+    await tick();
+    expect(seen).toEqual([]);
+    expect(calls.some((c) => c.method === 'webSolvedAck')).toBe(false);
+    expect(logged(calls)).toContain('web.solved dropped reason=unknown-call');
+  });
+
+  it('without a key the one running call of that source is used; two candidates are not guessed between', async () => {
+    const { p } = pendingCall();
+    const jvm = createIosJvm(p);
+    const seen: { pkg: string }[] = [];
+    jvm.onWebViewEvent(((e: never) => void seen.push(e)) as never);
+    await withCall(jvm);
+    const noKey: Record<string, unknown> = { ...payload };
+    delete noKey.key;
+    listeners.get('webSolved')!(noKey);
+    await tick();
+    expect(seen.map((e) => e.pkg)).toEqual(['p.one']);
+    void jvm.call({ pkg: 'p.two', sourceKey: 's1', callId: 'core-2', method: 'm', args: [] }).catch(() => {});
+    await tick();
+    listeners.get('webSolved')!(noKey);
+    await tick();
+    expect(seen).toHaveLength(1);
+  });
+
+  it('cookies that are not complete are dropped, and a solve with none left is not relayed', async () => {
+    const { p } = pendingCall();
+    const jvm = createIosJvm(p);
+    const seen: { cookies: unknown[] }[] = [];
+    jvm.onWebViewEvent(((e: never) => void seen.push(e)) as never);
+    await withCall(jvm);
+    listeners.get('webSolved')!({ ...payload, cookies: [{ name: 5 }, payload.cookies[0]] });
+    listeners.get('webSolved')!({ ...payload, cookies: [{ name: 5 }, 'x'] });
+    await tick();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.cookies).toHaveLength(1);
   });
 
   it('ignores malformed payloads and stops relaying after the last unsubscribe', async () => {
@@ -233,6 +312,80 @@ describe('web solved relay (J7.1)', () => {
     off();
     await tick();
     expect(listeners.has('webSolved')).toBe(false);
+  });
+
+  it('logs the relay and the ack without any address, cookie name or value', async () => {
+    const { p, calls } = pendingCall();
+    const jvm = createIosJvm(p);
+    jvm.onWebViewEvent(() => {});
+    await withCall(jvm);
+    listeners.get('webSolved')!(payload);
+    await tick();
+    const text = logged(calls);
+    expect(text).toMatch(/web\.solved relay cookies=1 listeners=1/);
+    expect(text).toMatch(/web\.solved acked ms=\d+/);
+    expect(text).not.toMatch(/example\.invalid|cf_clearance|https?:/);
+  });
+});
+
+describe('diagnostics lines from the JS side (J7 diagnostics)', () => {
+  const frame = (over: Record<string, unknown> = {}) => ({ id: 'n1', key: 'core-1', method: 'GET', url: 'https://example.invalid/a', headers: [['Accept', 'x']], timeoutMs: 1000, ...over });
+  async function setupNet(handler: Parameters<ReturnType<typeof createIosJvm>['setNetworkHandler']>[0]) {
+    const { p, calls } = plugin({ call: (() => new Promise(() => undefined)) as never });
+    const jvm = createIosJvm(p);
+    jvm.setNetworkHandler(handler);
+    void jvm.call({ pkg: 'p.one', sourceKey: 's1', callId: 'core-1', method: 'm', args: [] }).catch(() => {});
+    await tick();
+    return { jvm, calls };
+  }
+
+  it('counts the requests of a call and says whether each carried a Cookie header, never the value', async () => {
+    const { calls } = await setupNet(async () => ({ status: 200, headers: { 'Set-Cookie': ['a=1', 'b=2'] } }));
+    listeners.get('netRequest')!(frame());
+    await tick();
+    listeners.get('netRequest')!(frame({ id: 'n2', headers: [['Cookie', 'secret=value']] }));
+    await tick();
+    const text = logged(calls);
+    expect(text).toContain('net call=core-1 n=1 method=GET cookie=no');
+    expect(text).toContain('net call=core-1 n=2 method=GET cookie=yes');
+    expect(text).not.toContain('secret');
+    expect(text).toContain('net answered call=core-1 n=2 status=200 setCookie=2');
+  });
+
+  it('logs a refused or failed request with its protocol code only', async () => {
+    const { calls } = await setupNet(async () => { throw Object.assign(new Error('boom https://example.invalid'), { code: 'blocked' }); });
+    listeners.get('netRequest')!(frame());
+    await tick();
+    const text = logged(calls);
+    expect(text).toMatch(/net failed call=core-1 n=1 code=blocked/);
+    expect(text).not.toMatch(/example\.invalid|boom/);
+  });
+
+  it('a plugin without the log method works as before', async () => {
+    const { p } = plugin({ call: (() => new Promise(() => undefined)) as never });
+    delete (p as { log?: unknown }).log;
+    const jvm = createIosJvm(p);
+    jvm.setNetworkHandler(async () => ({ status: 200, headers: {} }));
+    void jvm.call({ pkg: 'p.one', callId: 'core-1', method: 'm', args: [] }).catch(() => {});
+    await tick();
+    listeners.get('netRequest')!(frame());
+    await tick();
+    expect(true).toBe(true);
+  });
+});
+
+describe('the diagnostics log for a bug report', () => {
+  it('reads the newest lines from the plugin, scrubbed again', async () => {
+    const { p, calls } = plugin({ readLog: async (a: unknown) => { calls.push({ method: 'readLog', arg: a }); return { text: 'a line\nopen https://leak.example.invalid/x at /private/var/mobile/y\nok' }; } } as never);
+    const text = await readJvmDiagnosticsLog(p);
+    expect(calls.find((c) => c.method === 'readLog')!.arg).toEqual({ lines: 200 });
+    expect(text).not.toMatch(/leak\.example|\/private|https?:/);
+    expect(text).toContain('a line');
+  });
+
+  it('is null when the plugin cannot say', async () => {
+    const { p } = plugin({ readLog: async () => { throw new Error('plugin not implemented'); } } as never);
+    expect(await readJvmDiagnosticsLog(p)).toBeNull();
   });
 });
 
@@ -645,5 +798,162 @@ describe('the long first load of an extension', () => {
     await tick();
     listeners.get('loadProgress')!({ pkg: 'a.b', step: 'starting', elapsedMs: 5000 });
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('status: how many calls the jar runs at once', () => {
+  const running = (extra: Record<string, unknown>) => createIosJvm(plugin({ status: async () => ({ state: 'running', heapMB: 512, ...extra }) }).p).status();
+  it('is passed on while running, so core sizes its gate to it', async () => {
+    expect((await running({ maxCalls: 6 })).maxCalls).toBe(6);
+  });
+  it('is clamped to 1 through 8, and ignored when it is not a whole number', async () => {
+    expect((await running({ maxCalls: 500 })).maxCalls).toBe(8);
+    expect((await running({ maxCalls: 0 })).maxCalls).toBe(1);
+    expect((await running({ maxCalls: 2.5 })).maxCalls).toBeUndefined();
+    expect((await running({ maxCalls: 'many' })).maxCalls).toBeUndefined();
+    expect((await running({})).maxCalls).toBeUndefined();
+  });
+  it('is not reported while the runtime is not running', async () => {
+    expect((await createIosJvm(plugin({ status: async () => ({ state: 'stopped', maxCalls: 4 }) }).p).status()).maxCalls).toBeUndefined();
+  });
+});
+
+describe('what the runtime says about an APK is bounded (S-06)', () => {
+  const answer = (over: Record<string, unknown>) => ({ ...installedFromJar, ...over });
+  const inspect = (over: Record<string, unknown>) => createIosJvm(plugin({ inspectApk: async () => ({ value: answer(over) }) } as never).p).inspectApk({ path: 'a.apk' });
+  const refused = (over: Record<string, unknown>) => expect(inspect(over)).rejects.toMatchObject({ code: 'internal' });
+
+  it.each([[Number.NaN], [Number.POSITIVE_INFINITY], [-1], [1.5], [2 ** 31], [Number.MAX_SAFE_INTEGER + 2]])('versionCode %s is refused', async (n) => {
+    await refused({ versionCode: n });
+  });
+  it.each([[Number.NaN], [-4], [3.5], [100_000]])('libVersion %s is refused', async (n) => {
+    await refused({ libVersion: n });
+  });
+  it('the largest Android version code and zero are fine', async () => {
+    expect((await inspect({ versionCode: 2_147_483_647 })).versionCode).toBe(2_147_483_647);
+    expect((await inspect({ versionCode: 0 })).versionCode).toBe(0);
+  });
+  it('a source key that is empty or too long is refused (a cut key would name another source), a long name is cut', async () => {
+    await refused({ sources: [{ key: '', name: 'S', lang: 'en' }] });
+    await refused({ sources: [{ key: 'k'.repeat(129), name: 'S', lang: 'en' }] });
+    const out = await inspect({ sources: [{ key: 'k', name: 'N'.repeat(500), lang: 'en' }] });
+    expect(out.sources[0]!.name).toHaveLength(200);
+  });
+  it('a language that is not a plain code is refused', async () => {
+    await refused({ sources: [{ key: 'k', name: 'S', lang: 'en US/../x' }] });
+    await refused({ sources: [{ key: 'k', name: 'S', lang: 'l'.repeat(17) }] });
+  });
+  it('at most 500 sources are taken', async () => {
+    const many = Array.from({ length: 800 }, (_, i) => ({ key: `k${i}`, name: 'S', lang: 'en' }));
+    expect((await inspect({ sources: many })).sources).toHaveLength(500);
+  });
+  it('a home address is kept only when it is a plain http or https address of reasonable length', async () => {
+    const homes = ['https://ok.example.invalid/', 'http://ok.example.invalid/', 'javascript:alert(1)', 'ftp://x.example.invalid/', 'file:///etc/passwd', 'data:text/html,x', `https://x.example.invalid/${'a'.repeat(3000)}`, 'not a url'];
+    const out = await inspect({ sources: homes.map((homeUrl, i) => ({ key: `k${i}`, name: 'S', lang: 'en', homeUrl })) });
+    expect(out.sources.map((s) => s.homeUrl)).toEqual(['https://ok.example.invalid/', 'http://ok.example.invalid/', undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+  it('permissions are bounded in number and length, and anything but text is dropped', async () => {
+    const perms = [...Array.from({ length: 300 }, (_, i) => `android.permission.P${i}`), 'x'.repeat(500)];
+    const out = await inspect({ androidPermissions: perms });
+    expect(out.androidPermissions).toHaveLength(200);
+    expect(out.androidPermissions!.every((p) => p.length <= 200)).toBe(true);
+    expect((await inspect({ androidPermissions: ['android.permission.INTERNET', 5, 'x'.repeat(500)] })).androidPermissions).toEqual(['android.permission.INTERNET']);
+  });
+  it('the memory readings of the runtime are finite and not negative', async () => {
+    const info = await readJvmRuntimeInfo(plugin({ status: async () => ({ state: 'running', runtimeEmbedded: true, heapMB: Number.NaN, footprintMB: -5, availableMB: Number.POSITIVE_INFINITY }) }).p);
+    expect(info.heapSettingMb).toBeUndefined();
+    expect(info.footprintMb).toBeUndefined();
+    expect(info.availableMb).toBeUndefined();
+  });
+  it('the status heap setting must be a sensible number, and the launch id a short plain string', async () => {
+    expect((await createIosJvm(plugin({ status: async () => ({ state: 'running', heapMB: -3, launchId: 'x'.repeat(200) }) }).p).status())).toEqual({ state: 'running' });
+  });
+});
+
+describe('challenge solve events for core (the call clock)', () => {
+  const pending = () => plugin({ call: (() => new Promise(() => undefined)) as never });
+  async function withCall(jvm: ReturnType<typeof createIosJvm>, key = 'core-1') {
+    void jvm.call({ pkg: 'p.one', sourceKey: 's1', callId: key, method: 'm', args: [] }).catch(() => {});
+    await tick();
+  }
+
+  it('relays the host solve edges as solve events under core own call id', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onWebViewEvent((e) => void seen.push(e));
+    await withCall(jvm);
+    expect(listeners.has('solveState')).toBe(true);
+    listeners.get('solveState')!({ key: 'core-1', state: 'started' });
+    listeners.get('solveState')!({ key: 'core-1', state: 'ended' });
+    expect(seen).toEqual([
+      { kind: 'solve', callId: 'core-1', state: 'started' },
+      { kind: 'solve', callId: 'core-1', state: 'ended' },
+    ]);
+  });
+
+  it('an end for a call that already finished is still relayed (core tolerates it), a start for an unknown call is not', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    const seen: { state: string }[] = [];
+    jvm.onWebViewEvent(((e: never) => void seen.push(e)) as never);
+    await tick();
+    listeners.get('solveState')!({ key: 'gone', state: 'started' });
+    expect(seen).toEqual([]);
+    listeners.get('solveState')!({ key: 'gone', state: 'ended' });
+    expect(seen.map((e) => e.state)).toEqual(['ended']);
+  });
+
+  it('ignores a payload that is not a key and a known state', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onWebViewEvent((e) => void seen.push(e));
+    await withCall(jvm);
+    const fire = listeners.get('solveState')!;
+    for (const bad of [null, 'x', { key: 5, state: 'started' }, { key: 'core-1', state: 'paused' }, { state: 'started' }, { key: '', state: 'started' }]) fire(bad);
+    expect(seen).toEqual([]);
+  });
+
+  it('needs no ack and does not touch the solved relay', async () => {
+    const { p, calls } = pending();
+    const jvm = createIosJvm(p);
+    jvm.onWebViewEvent(() => {});
+    await withCall(jvm);
+    listeners.get('solveState')!({ key: 'core-1', state: 'started' });
+    await tick();
+    expect(calls.some((c) => c.method === 'webSolvedAck')).toBe(false);
+  });
+
+  it('listens to the plugin only while someone listens', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    expect(listeners.has('solveState')).toBe(false);
+    const off = jvm.onWebViewEvent(() => {});
+    await tick();
+    expect(listeners.has('solveState')).toBe(true);
+    off();
+    await tick();
+    expect(listeners.has('solveState')).toBe(false);
+  });
+
+  it('a listener that throws does not stop the others', async () => {
+    const { p } = pending();
+    const jvm = createIosJvm(p);
+    const seen: unknown[] = [];
+    jvm.onWebViewEvent(() => { throw new Error('bad listener'); });
+    jvm.onWebViewEvent((e) => void seen.push(e));
+    await withCall(jvm);
+    listeners.get('solveState')!({ key: 'core-1', state: 'started' });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('logs the edges without any address', async () => {
+    const { p, calls } = pending();
+    const jvm = createIosJvm(p);
+    jvm.onWebViewEvent(() => {});
+    await withCall(jvm);
+    listeners.get('solveState')!({ key: 'core-1', state: 'started' });
+    expect(logged(calls)).toMatch(/solve started call=core-1/);
   });
 });

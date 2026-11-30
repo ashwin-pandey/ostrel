@@ -1,0 +1,14 @@
+diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+index 36f7ada..2c66b27 100644
+--- a/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
++++ b/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+@@ -41,6 +41,9 @@ class NetworkHelper(
+                         WebViewCloudflareSolver(context, cookieJar),
+                     ),
+                 ).addInterceptor(MegaPlayCompatInterceptor())
++                // Extensions use this client by default: a bot-protection challenge is solved in the host's web view
++                // and the request retried.
++                .addInterceptor(mextensionserver.net.ChallengeInterceptor(::setSolvedUA))
+                 .connectTimeout(30, TimeUnit.SECONDS)
+                 .readTimeout(30, TimeUnit.SECONDS)
+                 .callTimeout(2, TimeUnit.MINUTES)

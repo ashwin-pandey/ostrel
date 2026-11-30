@@ -1,6 +1,7 @@
 import { SandboxError, SandboxTimeout, type CallRequest, type Runner } from '@ostrel/source-runtime';
 import type { JvmPort } from '../ports';
 import { isNotLoaded, type JvmPackageLoader } from './jvm-loader';
+import type { JvmCallGate } from './jvm-gate';
 
 export type JvmRunnerOptions = {
   /** Wall-clock budget per call in ms (default 45 000, like the JS runner). A stuck JVM thread cannot be killed, so the budget is enforced here too. */
@@ -9,9 +10,37 @@ export type JvmRunnerOptions = {
   heapLimitMb?: () => Promise<number>;
   /** Loads a package again when the JVM has forgotten it (before the first call of a launch, and after `not_loaded`). */
   loader?: JvmPackageLoader;
+  /** Every call into the JVM takes a place here first: source calls go before image calls and never wait behind them. */
+  gate?: JvmCallGate;
+  /** Sleeps between the retries of a `busy` answer (default: a real timer). Core passes its clock's. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Longest one challenge solve may last, in ms, while the call's own clock is stopped (default 120 s). */
+  solveMs?: number;
   /** Longest the start of the JVM plus the load of a package may take, before the call's own clock starts (default 10 minutes, the jar's cap). */
   prepareMs?: number;
 };
+
+/** The jar's answer when it already runs as many calls as it takes: not a fault of the extension. */
+export function isBusy(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (code === 'busy') return true;
+  return e instanceof Error && /too many calls at once/.test(e.message);
+}
+
+/** The runtime stayed busy through every retry. Not counted against the extension. */
+export class JvmBusyError extends SandboxError {
+  readonly code = 'BUSY' as const;
+  constructor(cause?: unknown) {
+    super('the extension runtime is busy, try again in a moment', cause === undefined ? {} : { cause });
+    this.name = 'JvmBusyError';
+  }
+}
+
+/** Solves per call that stop its clock (a third one does not), each at most `solveMs`. */
+export const MAX_SOLVES = 2;
+export const SOLVE_MS = 120_000;
+export const BUSY_RETRIES = 3;
+export const BUSY_RETRY_MS = 250;
 
 /** No call may ask for more than this, whatever `budgetMs` says (the host's own deadline is the call timeout plus 5 s). */
 export const MAX_JVM_CALL_MS = 120_000;
@@ -24,9 +53,16 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
   const watchdogMs = opts.watchdogMs ?? 45_000;
   let disposed = false;
   let starting: Promise<void> | undefined;
+  /** The pausable clocks of the calls that are running, by core's call id, so a solve event can stop the right one. */
+  const clocks = new Map<string, { start(): void; end(): void }>();
+  const solveMs = opts.solveMs ?? SOLVE_MS;
+  const unsubscribe = jvm.onWebViewEvent((event) => {
+    if (event.kind === 'solve' && 'state' in event) clocks.get(event.callId)?.[event.state === 'started' ? 'start' : 'end']();
+  });
 
   async function ensureRunning(): Promise<void> {
     const status = await jvm.status();
+    if (typeof status.maxCalls === 'number' && status.maxCalls > 0) opts.gate?.setCapacity(status.maxCalls);
     if (status.state === 'running') return;
     if (status.state === 'unavailable') throw new SandboxError(`the Android extension runtime is not available${status.detail ? `: ${status.detail}` : ''}`, { fatal: true });
     starting ??= (async () => {
@@ -84,7 +120,7 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
   }
 
   /** One call into the JVM under its own wall-clock budget. */
-  async function once(req: CallRequest & { kind: 'jvm' }): Promise<unknown> {
+  async function onceRaw(req: CallRequest & { kind: 'jvm' }): Promise<unknown> {
     const aborted = () => new SandboxError('the call was aborted', { fatal: true });
     if (req.signal?.aborted) throw aborted();
     const budgetMs = Math.min(req.budgetMs ?? watchdogMs, MAX_JVM_CALL_MS);
@@ -92,11 +128,43 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
     // Settles first: the JVM answer, the budget, or the caller's abort. Either of the last two also stops the work in the JVM.
+    let solveTimer: ReturnType<typeof setTimeout> | undefined;
     const ended = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        inner.abort();
-        reject(new SandboxTimeout(`source call exceeded its wall-clock budget of ${budgetMs} ms`, { fatal: true }));
-      }, budgetMs);
+      // The call's own clock: it stops while the host solves a challenge for this call (at most MAX_SOLVES times, each at most
+      // `solveMs`), so the time spent waiting for the person's site check is not charged to the source.
+      let remaining = budgetMs;
+      let armedAt = 0;
+      let solving = false;
+      let solves = 0;
+      const arm = () => {
+        armedAt = performance.now();
+        timer = setTimeout(() => {
+          inner.abort();
+          reject(new SandboxTimeout(`source call exceeded its wall-clock budget of ${budgetMs} ms`, { fatal: true }));
+        }, remaining);
+      };
+      arm();
+      if (req.callId !== undefined) {
+        clocks.set(req.callId, {
+          start() {
+            if (solving || solves >= MAX_SOLVES) return;
+            solves++;
+            solving = true;
+            if (timer !== undefined) clearTimeout(timer);
+            remaining = Math.max(1, remaining - (performance.now() - armedAt));
+            solveTimer = setTimeout(() => {
+              inner.abort();
+              reject(new SandboxTimeout(`the site verification took longer than ${Math.round(solveMs / 1000)} s`, { fatal: true }));
+            }, solveMs);
+          },
+          end() {
+            if (!solving) return;
+            solving = false;
+            if (solveTimer !== undefined) clearTimeout(solveTimer);
+            arm();
+          },
+        });
+      }
       onAbort = () => {
         inner.abort();
         reject(aborted());
@@ -115,7 +183,40 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
       throw err;
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      if (solveTimer !== undefined) clearTimeout(solveTimer);
+      if (req.callId !== undefined) clocks.delete(req.callId);
       if (onAbort) req.signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  const sleep = opts.sleep ?? ((ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(t);
+      reject(new SandboxError('the call was aborted', { fatal: true }));
+    }, { once: true });
+  }));
+
+  /**
+   * The call, inside a place in the gate (so the jar is never offered more than it takes) and outside the call's own clock. If the
+   * jar still answers `busy` the place is given back and the call is tried again after a short wait; it ends as a JvmBusyError,
+   * never as a fault of the extension.
+   */
+  async function once(req: CallRequest & { kind: 'jvm' }): Promise<unknown> {
+    for (let attempt = 0; ; attempt++) {
+      const release = opts.gate ? await opts.gate.acquire('source', { key: req.pkg, ...(req.signal ? { signal: req.signal } : {}) }).catch((e: unknown) => {
+        throw new SandboxError(e instanceof Error ? e.message : 'the call was aborted', { fatal: true, cause: e });
+      }) : () => undefined;
+      try {
+        return await onceRaw(req);
+      } catch (e) {
+        const cause = (e as { cause?: unknown }).cause ?? e;
+        if (!isBusy(cause)) throw e;
+        if (attempt >= BUSY_RETRIES) throw new JvmBusyError(e);
+      } finally {
+        release();
+      }
+      await sleep(BUSY_RETRY_MS * (attempt + 1), req.signal);
     }
   }
 
@@ -141,6 +242,7 @@ export function createJvmRunner(jvm: JvmPort, opts: JvmRunnerOptions = {}): Runn
     },
     dispose() {
       disposed = true;
+      unsubscribe();
     },
   };
 }

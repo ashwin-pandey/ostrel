@@ -214,3 +214,16 @@ describe('APK update checker (ITT-98 J5.4)', () => {
     expect((await s.core.repos.list())[0]?.keyChanged).toBe(true);
   });
 });
+
+describe('what the runtime says about an APK is bounded before it reaches the screen (security review)', () => {
+  it('permission names are plain, unique and at most 200; anything else is dropped', async () => {
+    const { core, repo, jvm } = await setup();
+    const many = Array.from({ length: 300 }, (_, i) => `android.permission.P${i}`);
+    jvm.inspect = (path) => ({ ...inspectFor(() => [ONE])(path), androidPermissions: ['android.permission.INTERNET', 'android.permission.INTERNET', '<script>', 'x'.repeat(201), 'a b', ...many] });
+    const plan = await core.sources.planInstall(repo.id, ONE.pkg);
+    expect(plan.androidPermissions).toHaveLength(200);
+    expect(plan.androidPermissions?.[0]).toBe('android.permission.INTERNET');
+    expect(plan.androidPermissions).not.toContain('<script>');
+  });
+});
+
