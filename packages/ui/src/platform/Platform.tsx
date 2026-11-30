@@ -30,7 +30,7 @@ export type BuildInfo = {
 export type DeviceInfo = { osVersion: string; model: string };
 
 /** The Android extension runtime as the phone reports it. */
-export type RuntimeInfo = { embedded: boolean; state: string; heapLimitMb?: number; serverVersion?: string };
+export type RuntimeInfo = { embedded: boolean; state: string; heapLimitMb?: number; serverVersion?: string; /** Memory the runtime's process holds now, and what the phone has free (MB), when the phone can say. */ footprintMb?: number; availableMb?: number; /** The plain reason when the state is an error. */ detail?: string };
 
 export type PickedFile = { name: string; bytes: Uint8Array };
 

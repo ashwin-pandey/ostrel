@@ -26,6 +26,7 @@ export const moreRoutes = {
   backup: '/more/backup',
   advanced: '/more/advanced',
   installStatus: '/more/advanced/install-status',
+  extensionRuntime: '/more/advanced/extension-runtime',
   about: '/more/about',
   categories: '/more/categories',
   downloads: '/more/downloads',

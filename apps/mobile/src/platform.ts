@@ -65,6 +65,8 @@ export function createIosPlatform(opts: {
         state: info.state ?? 'unknown',
         ...(info.heapSettingMb === undefined ? {} : { heapLimitMb: info.heapSettingMb }),
         ...(info.serverVersion === undefined ? {} : { serverVersion: info.serverVersion }),
+        ...(info.footprintMb === undefined ? {} : { footprintMb: info.footprintMb }),
+        ...(info.availableMb === undefined ? {} : { availableMb: info.availableMb }),
       };
     },
     projectContact: null,

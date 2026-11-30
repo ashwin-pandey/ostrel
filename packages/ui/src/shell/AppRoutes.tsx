@@ -17,6 +17,7 @@ import { RepoSources } from '../screens/browse/RepoSources';
 import { SourcesList } from '../screens/browse/SourcesList';
 import { About } from '../screens/settings/About';
 import { Advanced } from '../screens/settings/Advanced';
+import { ExtensionRuntime } from '../screens/settings/ExtensionRuntime';
 import { Backup } from '../screens/settings/Backup';
 import { InstallStatus } from '../screens/settings/InstallStatus';
 import { More } from '../screens/settings/More';
@@ -51,6 +52,7 @@ export function AppRoutes() {
         <Route path={moreRoutes.downloads} element={<DownloadQueue />} />
         <Route path={moreRoutes.storage} element={<DataAndStorage />} />
         <Route path={moreRoutes.advanced} element={<Advanced />} />
+        <Route path={moreRoutes.extensionRuntime} element={<ExtensionRuntime />} />
         <Route path={moreRoutes.installStatus} element={<InstallStatus />} />
         <Route path="*" element={<Navigate to={routes.library} replace />} />
       </Route>
