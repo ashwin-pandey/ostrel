@@ -1,0 +1,55 @@
+name: release
+# Builds the UNSIGNED release .ipa for a version tag and prepares a DRAFT GitHub release with it. Nothing is published: you
+# review the draft and publish it yourself. Push a tag that matches package.json, for example: git tag v0.5.2 && git push origin v0.5.2
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the build number is the commit count
+      - name: The tag must match package.json
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VER="$(node -p "require('./package.json').version")"
+          [ "$TAG" = "$VER" ] || { echo "tag $GITHUB_REF_NAME does not match package.json version $VER" >&2; exit 1; }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm guard
+      - name: Use the newest Xcode on the runner
+        run: |
+          X="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          echo "DEVELOPER_DIR=$X/Contents/Developer" >> "$GITHUB_ENV"
+          echo "Using $X"
+      - name: Build the unsigned release file
+        run: scripts/release-ios.sh
+      - name: Write the source file for sideloading tools
+        run: |
+          VER="$(node -p "require('./package.json').version")"
+          BUILD="$(git rev-list --count HEAD)"
+          NOTES="$(awk -v v="$VER" '$0 ~ "^## " v " " {f=1; next} /^## /{f=0} f' CHANGELOG.md | sed '/^$/d' | tr '\n' ' ' | cut -c1-400)"
+          OSTREL_BUILD="$BUILD" pnpm tsx scripts/make-source-feed.ts "$GITHUB_REPOSITORY" ".release/Ostrel-$VER-unsigned.ipa" .release/source.json "$NOTES"
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER="$(node -p "require('./package.json').version")"
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Ostrel $VER" \
+            --notes "Unsigned build for sideloading with your own Apple ID. See the README. Check the .sha256 file against the .ipa. Runs sandboxed packages only." \
+            ".release/Ostrel-$VER-unsigned.ipa" ".release/Ostrel-$VER-unsigned.ipa.sha256" ".release/source.json"
