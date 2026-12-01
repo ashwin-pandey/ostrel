@@ -98,7 +98,7 @@ describe('MangaDetail', () => {
     expect(await screen.findByRole('link', { name: /Chapter 2/ })).toHaveAttribute('href', '/manga/1/read/2');
   });
 
-  it('long-press enters selection mode and the action bar offers Mark read, Unread, Download and Bookmark', async () => {
+  it('long-press enters selection mode and the action bar offers Mark read, Mark previous as read, Unread, Download and Bookmark', async () => {
     vi.useFakeTimers();
     try {
       setup();
@@ -112,7 +112,7 @@ describe('MangaDetail', () => {
       });
       expect(screen.getByText('1 selected')).toBeInTheDocument();
       const bar = screen.getByRole('toolbar', { name: 'Chapter actions' });
-      expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Mark read', 'Unread', 'Download', 'Bookmark']);
+      expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Mark read', 'Mark previous as read', 'Unread', 'Download', 'Bookmark']);
       expect(within(bar).getByRole('button', { name: 'Download' })).toBeEnabled(); // one chapter is selected
     } finally {
       vi.useRealTimers();
@@ -307,6 +307,39 @@ describe('MangaDetail', () => {
       setup({ manga: { inLibrary: false } });
       await screen.findByRole('button', { name: 'Add to library' });
       expect(screen.queryByRole('button', { name: 'Categories' })).toBeNull();
+    });
+  });
+
+  describe('marking chapters read in bulk', () => {
+    it('Mark all as read marks every unread chapter of the series read in one call', async () => {
+      const { chaptersSvc } = setup();
+      await userEvent.click(await screen.findByRole('button', { name: 'Mark all as read' }));
+      await waitFor(() => expect(chaptersSvc.setRead).toHaveBeenCalledTimes(1));
+      expect([...(chaptersSvc.setRead.mock.calls[0]![0] as number[])].sort()).toEqual([1, 2, 3]);
+      expect(chaptersSvc.setRead.mock.calls[0]![1]).toBe(true);
+    });
+
+    it('there is nothing to mark when every chapter is already read, so no button', async () => {
+      setup({ chapters: [chapter({ id: 2, name: 'Chapter 2', position: 0, read: true }), chapter({ id: 1, name: 'Chapter 1', position: 1, read: true })] });
+      await screen.findByText('2 chapters');
+      expect(screen.queryByRole('button', { name: 'Mark all as read' })).toBeNull();
+    });
+
+    it('with one chapter selected, Mark previous as read marks the older chapters (not that one)', async () => {
+      const { chaptersSvc } = setup();
+      await userEvent.click(await screen.findByRole('button', { name: 'Select chapters' }));
+      await userEvent.click(screen.getByRole('checkbox', { name: /Chapter 2/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Mark previous as read' }));
+      await waitFor(() => expect(chaptersSvc.setRead).toHaveBeenCalledWith([1], true));
+    });
+
+    it('the oldest chapter has nothing before it, and two selected chapters give no "previous"', async () => {
+      setup();
+      await userEvent.click(await screen.findByRole('button', { name: 'Select chapters' }));
+      await userEvent.click(screen.getByRole('checkbox', { name: /Chapter 1/ }));
+      expect(screen.getByRole('button', { name: 'Mark previous as read' })).toBeDisabled();
+      await userEvent.click(screen.getByRole('checkbox', { name: /Chapter 2/ }));
+      expect(screen.queryByRole('button', { name: 'Mark previous as read' })).toBeNull();
     });
   });
 });

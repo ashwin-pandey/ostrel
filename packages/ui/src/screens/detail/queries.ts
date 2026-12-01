@@ -30,7 +30,7 @@ export function useRefreshManga(id: number) {
 export function useChapterActions(mangaId: number) {
   const core = useCore();
   const client = useQueryClient();
-  const done = () => Promise.all([client.invalidateQueries({ queryKey: mangaKeys.one(mangaId) }), client.invalidateQueries({ queryKey: libraryKeys.all })]);
+  const done = () => Promise.all([client.invalidateQueries({ queryKey: mangaKeys.one(mangaId) }), client.invalidateQueries({ queryKey: libraryKeys.all }), client.invalidateQueries({ queryKey: ['updates'] })]);
   return {
     setRead: useMutation({ mutationFn: (a: { ids: number[]; read: boolean }) => core.chapters.setRead(a.ids, a.read), onSuccess: done }),
     setBookmark: useMutation({ mutationFn: (a: { ids: number[]; bookmark: boolean }) => core.chapters.setBookmark(a.ids, a.bookmark), onSuccess: done }),

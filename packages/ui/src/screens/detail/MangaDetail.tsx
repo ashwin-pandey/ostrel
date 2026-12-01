@@ -147,6 +147,12 @@ export function MangaDetail() {
     else setInLibrary.mutate({ value: true });
   };
 
+  /** The chapters read before this one: those the source lists after it (it lists the newest first). */
+  const olderThan = (id: number) => {
+    const at = chapters.find((c) => c.id === id);
+    return at ? chapters.filter((c) => c.position > at.position) : [];
+  };
+  const unread = chapters.filter((c) => !c.read);
   const chosen = chapters.filter((c) => selected?.has(c.id));
   const finishSelection = { onSuccess: () => setSelected(null) };
   const toggle = (id: number) =>
@@ -256,6 +262,11 @@ export function MangaDetail() {
         <span>{chapterCount}</span>
         {!selected ? (
           <span className="detail__count-actions">
+            {unread.length > 0 ? (
+              <button type="button" className="icon-btn" aria-label="Mark all as read" disabled={actions.setRead.isPending} onClick={() => actions.setRead.mutate({ ids: unread.map((c) => c.id), read: true })}>
+                <CheckCheck size={20} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            ) : null}
             <button type="button" className="icon-btn" aria-label="Sort chapters" onClick={() => setSortOpen(true)}>
               <ArrowUpDown size={20} strokeWidth={1.5} aria-hidden="true" />
             </button>
@@ -278,6 +289,8 @@ export function MangaDetail() {
           busy={actions.setRead.isPending || actions.setBookmark.isPending}
           onRead={() => actions.setRead.mutate({ ids: [...selected], read: true }, finishSelection)}
           onUnread={() => actions.setRead.mutate({ ids: [...selected], read: false }, finishSelection)}
+          // One chapter selected: every older chapter of the series (reading order is the reverse of the list, newest first).
+          {...(selected.size === 1 ? { onPreviousRead: () => actions.setRead.mutate({ ids: olderThan([...selected][0] as number).map((c) => c.id), read: true }, finishSelection), previousDisabled: olderThan([...selected][0] as number).length === 0 } : {})}
           onBookmark={() => actions.setBookmark.mutate({ ids: [...selected], bookmark: !chosen.every((c) => c.bookmark) }, finishSelection)}
           onDownload={() => {
             setDownloadError(null);

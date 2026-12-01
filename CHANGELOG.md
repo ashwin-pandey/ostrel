@@ -29,6 +29,8 @@ set by `scripts/ios-install.sh`.
 - Fix: every bottom sheet (filters, categories and the others) closes when you drag its handle down, as the grab bar suggests.
 - New: the Sources tab has a Languages filter to show only the languages you pick, with Select all and Unselect all buttons. It is remembered between launches.
 - New: you can remove an installed source (the bin button on each source of the Sources tab). If series from it are in your library, it refuses and asks you to remove them first, with one button that takes all of them out of your library. Their downloaded chapters and reading history stay. A removed source can be installed again from its repository as a fresh install.
+- Fix: the Updates page shows only unread chapters, newest first. A chapter that you read leaves the list.
+- New: a Mark all as read button on a series page, and Mark previous as read when you select one chapter (it marks the older chapters read, not that one). Starting a series at chapter 20 does not mark chapters 1 to 19 read on its own.
 - Diagnostics: when a site rejects an Android extension's request (HTTP 400 and up), the log now records the shape of the request (kind, size, counts), never an address or any text, to find out why a search fails with HTTP 400.
 
 ## 0.5.2 (2026-11-30) - Android extensions keep running when you leave the app

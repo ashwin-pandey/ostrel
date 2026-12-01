@@ -85,6 +85,24 @@ describe('feed', () => {
     expect((await feed.feed({ limit: 10 })).map((i) => i.chapterName)).toEqual(['Mixed', 'Safe']);
   });
 
+  it('unreadOnly leaves out the chapters that are already read', async () => {
+    const { feed, chapter } = await setup();
+    await chapter(1, 1, 'Alpha 5', T0 + 1000, 0, { read: 1 });
+    await chapter(2, 1, 'Alpha 6', T0 + 2000);
+    await chapter(3, 2, 'Beta 9', T0 + 3000, 0, { read: 1 });
+    expect((await feed.feed({ limit: 10 })).map((i) => i.chapterName)).toEqual(['Beta 9', 'Alpha 6', 'Alpha 5']); // by default everything found
+    expect((await feed.feed({ limit: 10, unreadOnly: true })).map((i) => i.chapterName)).toEqual(['Alpha 6']);
+  });
+
+  it('unreadOnly pages by found_at like the full feed', async () => {
+    const { feed, chapter } = await setup();
+    for (let i = 1; i <= 5; i++) await chapter(i, 1, `Alpha ${i}`, T0 + i * 1000, i, { read: i % 2 });
+    const first = await feed.feed({ limit: 1, unreadOnly: true });
+    expect(first.map((i) => i.chapterName)).toEqual(['Alpha 4']);
+    const next = await feed.feed({ limit: 5, unreadOnly: true, before: first[0]!.foundAt });
+    expect(next.map((i) => i.chapterName)).toEqual(['Alpha 2']);
+  });
+
   it('reports the read and downloaded flags', async () => {
     const { feed, chapter } = await setup();
     await chapter(1, 1, 'Done', T0, 0, { read: 1, downloaded: 1 });

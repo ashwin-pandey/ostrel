@@ -538,8 +538,8 @@ export interface UpdateService {
   cancel(): void;
   status(): UpdateStatus;
   subscribe(fn: (s: UpdateStatus) => void): () => void;
-  /** New chapters of library series, newest first; `before` is a `foundAt` cursor. */
-  feed(opts: { before?: number; limit: number }): Promise<UpdateItem[]>;
+  /** New chapters of library series, newest first; `before` is a `foundAt` cursor; `unreadOnly` leaves out the chapters already read. */
+  feed(opts: { before?: number; limit: number; unreadOnly?: boolean }): Promise<UpdateItem[]>;
 }
 
 export interface StorageService {

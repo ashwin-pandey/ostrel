@@ -20,7 +20,7 @@ const MAX_LIMIT = 200;
  * for series still in the library, honoring the hideNsfw setting. `before` is a `found_at` cursor (exclusive): two chapters with
  * the same `found_at` that straddle a page boundary could be skipped (the same trade-off as the history list, accepted for now).
  */
-export function createFeed(ports: Pick<Ports, 'db'>, deps: { settings: Pick<SettingsService, 'get'> }): { feed(opts: { before?: number; limit: number }): Promise<UpdateItem[]> } {
+export function createFeed(ports: Pick<Ports, 'db'>, deps: { settings: Pick<SettingsService, 'get'> }): { feed(opts: { unreadOnly?: boolean; before?: number; limit: number }): Promise<UpdateItem[]> } {
   const { db } = ports;
   return {
     async feed(opts) {
@@ -30,6 +30,7 @@ export function createFeed(ports: Pick<Ports, 'db'>, deps: { settings: Pick<Sett
         where.push('c.found_at < ?');
         params.push(opts.before);
       }
+      if (opts.unreadOnly) where.push('c.read = 0');
       if (await deps.settings.get('hideNsfw')) where.push("p.content_warning = 'safe'");
       const limit = Math.min(Math.max(Math.trunc(Number.isFinite(opts.limit) ? opts.limit : 50), 1), MAX_LIMIT);
       const rows = await db.query<Row>(

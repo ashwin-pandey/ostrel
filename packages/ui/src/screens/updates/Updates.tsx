@@ -53,7 +53,8 @@ export function Updates() {
   const feed = useFeed();
   const run = useMutation({ mutationFn: () => core.updates.run({ trigger: 'manual' }), onSuccess: () => void feed.refetch() });
 
-  const items = (feed.data?.pages ?? []).flat();
+  // Only unread chapters: core is asked for those, and one that was read since the list was fetched is left out too.
+  const items = (feed.data?.pages ?? []).flat().filter((i) => !i.read);
   const days = group(items, Date.now());
   const busy = run.isPending || status.running;
   const result = run.data;

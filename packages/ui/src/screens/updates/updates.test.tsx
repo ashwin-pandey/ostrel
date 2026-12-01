@@ -65,14 +65,21 @@ describe('the Updates feed', () => {
     expect(screen.getByTestId('where').textContent).toBe('/manga/2/read/11');
   });
 
-  it('rows show whether the chapters are read or downloaded', async () => {
+  it('shows only unread chapters: it asks core for the unread ones, and never lists one that is read', async () => {
     const f = feed();
-    f[0] = { ...f[0]!, read: true };
+    f[0] = { ...f[0]!, read: true }; // read since the list was fetched
+    const fake = createFakeOffline({ feed: f });
+    render(fake);
+    await screen.findByText('Ember Line');
+    expect(screen.queryByText('Orbit Garden')).toBeNull();
+    expect(fake.updates.feed).toHaveBeenCalledWith(expect.objectContaining({ unreadOnly: true }));
+  });
+
+  it('rows show whether the chapters are downloaded', async () => {
+    const f = feed();
     f[3] = { ...f[3]!, downloaded: true };
     render(createFakeOffline({ feed: f }));
-    const read = (await screen.findByText('Orbit Garden')).closest('li')!;
-    expect(read).toHaveClass('urow--read');
-    const downloaded = screen.getByText('Ember Line').closest('li')!;
+    const downloaded = (await screen.findByText('Ember Line')).closest('li')!;
     expect(within(downloaded).getByRole('img', { name: 'Downloaded' })).toBeInTheDocument();
     expect(screen.getByText('Paper Lanterns').closest('li')).not.toHaveClass('urow--read');
   });
@@ -88,10 +95,10 @@ describe('the Updates feed', () => {
     const fake = createFakeOffline({ feed: [...many, ...rest] });
     render(fake);
     await screen.findByText('Series 0');
-    expect(fake.updates.feed).toHaveBeenCalledWith({ limit: 50 });
+    expect(fake.updates.feed).toHaveBeenCalledWith({ limit: 50, unreadOnly: true });
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
     expect(await screen.findByText('Older Series')).toBeInTheDocument();
-    expect(fake.updates.feed).toHaveBeenLastCalledWith({ before: many[49]!.foundAt, limit: 50 });
+    expect(fake.updates.feed).toHaveBeenLastCalledWith({ before: many[49]!.foundAt, limit: 50, unreadOnly: true });
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 });
