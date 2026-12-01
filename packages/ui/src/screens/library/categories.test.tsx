@@ -41,20 +41,39 @@ describe('Categories', () => {
     expect(fns.setHidden).toHaveBeenCalledWith(3, false);
   });
 
-  it('move buttons reorder by id; the first cannot move up and the last cannot move down', async () => {
+  it('each row gives the name the room: only the eye and one actions button sit next to it', async () => {
+    setup();
+    const list = await screen.findByRole('list', { name: 'Categories' });
+    for (const li of within(list).getAllByRole('listitem')) expect(within(li).getAllByRole('button')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /^Move / })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Rename / })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Delete / })).toBeNull();
+  });
+
+  it('the actions button opens a menu for that category with its name as the title', async () => {
+    setup();
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Plan to read' }));
+    const dialog = screen.getByRole('dialog', { name: 'Plan to read' });
+    for (const label of ['Rename', 'Move up', 'Move down', 'Delete']) expect(within(dialog).getByRole('button', { name: label })).toBeInTheDocument();
+  });
+
+  it('move reorders by id; the first cannot move up and the last cannot move down', async () => {
     const { fns } = setup();
-    await screen.findByText('Plan to read');
-    expect(screen.getByRole('button', { name: 'Move Reading up' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Move Private down' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Move Plan to read up' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Reading' }));
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move up' })).toBeDisabled();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move down' }));
     expect(fns.reorder).toHaveBeenCalledWith([2, 1, 3]);
-    await userEvent.click(screen.getByRole('button', { name: 'Move Reading down' }));
-    expect(fns.reorder).toHaveBeenLastCalledWith([2, 1, 3]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Private' }));
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move down' })).toBeDisabled();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move up' }));
+    expect(fns.reorder).toHaveBeenLastCalledWith([1, 3, 2]);
   });
 
   it('rename opens a sheet with the current name and saves the new one', async () => {
     const { fns } = setup();
-    await userEvent.click(await screen.findByRole('button', { name: 'Rename Reading' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Reading' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rename' }));
     const dialog = screen.getByRole('dialog', { name: 'Rename category' });
     const input = within(dialog).getByLabelText('Name');
     expect(input).toHaveValue('Reading');
@@ -86,9 +105,14 @@ describe('Categories', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
+  const openDelete = async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Reading' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  };
+
   it('delete asks first, says the series stay, then removes only the category', async () => {
     const { fns } = setup();
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete Reading' }));
+    await openDelete();
     const dialog = screen.getByRole('dialog', { name: 'Delete this category?' });
     expect(within(dialog).getByText(/series in it stay in your library/i)).toBeInTheDocument();
     expect(fns.remove).not.toHaveBeenCalled();
@@ -98,9 +122,18 @@ describe('Categories', () => {
 
   it('cancelling the delete removes nothing', async () => {
     const { fns } = setup();
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete Reading' }));
+    await openDelete();
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(fns.remove).not.toHaveBeenCalled();
+  });
+
+  it('the empty page has its own New category button', async () => {
+    const { fns } = setup({ list: async () => [] });
+    await userEvent.click(await screen.findByRole('button', { name: 'New category' }));
+    const dialog = screen.getByRole('dialog', { name: 'New category' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Favourites');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(fns.create).toHaveBeenCalledWith('Favourites');
   });
 
   it('has no accessibility violations', async () => {

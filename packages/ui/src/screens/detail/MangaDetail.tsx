@@ -1,7 +1,7 @@
 import { Loading } from '../../components/Loading';
 import { CoverTile } from '../../components/Cover';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpDown, CheckCheck, Download, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
+import { ArrowUpDown, CheckCheck, Download, FolderOpen, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Category, Manga } from '@ostrel/core';
 import { useLocation, useNavigate, useParams } from 'react-router';
@@ -29,7 +29,7 @@ import { availableSorts, sortChapters, useChapterSort } from './chapter-sort';
 import { ChapterList } from './ChapterList';
 import { ChapterSortSheet } from './ChapterSortSheet';
 import { ChapterSelectionBar } from './ChapterSelectionBar';
-import { mangaKeys, resumeTarget, useChapterActions, useManga, useRefreshManga, useSetInLibrary } from './queries';
+import { mangaKeys, resumeTarget, useChapterActions, useManga, useRefreshManga, useSetCategories, useSetInLibrary } from './queries';
 
 const STATUS: Record<Manga['status'], { label: string; tone: ChipTone }> = {
   unknown: { label: 'Unknown', tone: 'ink' },
@@ -58,6 +58,8 @@ export function MangaDetail() {
   const refreshKind = useErrorKind(refresh.error);
   const actions = useChapterActions(mangaId);
   const setInLibrary = useSetInLibrary(mangaId);
+  const setCategories = useSetCategories(mangaId);
+  const [categoryEdit, setCategoryEdit] = useState<{ categories: Category[]; current: number[] } | null>(null);
 
   // A series that was only seen in a list has no chapters and was never checked: fetch its details and chapters once on
   // open. The ref keeps a failure from retrying by itself; Retry and Refresh are the user's.
@@ -123,6 +125,20 @@ export function MangaDetail() {
   const chapterCount = `${chapters.length} chapter${chapters.length === 1 ? '' : 's'}`;
   const description = manga.description ?? '';
 
+  /** Opens the picker for a series that is already in the library, with every category and the ones it is in now. */
+  const openCategories = async () => {
+    const [all, current] = await Promise.all([
+      client.fetchQuery({ queryKey: libraryKeys.categories, queryFn: () => core.categories.list(), staleTime: 0 }),
+      core.library.categoryIdsOf(manga.id),
+    ]);
+    setCategoryEdit({ categories: [...all].sort((a, b) => a.sort - b.sort), current });
+  };
+  const createCategory = async (name: string) => {
+    const made = await core.categories.create(name);
+    await client.invalidateQueries({ queryKey: libraryKeys.categories });
+    return made;
+  };
+
   const toggleLibrary = async () => {
     if (manga.inLibrary) return setInLibrary.mutate({ value: false });
     const categories = await client.ensureQueryData({ queryKey: libraryKeys.categories, queryFn: () => core.categories.list() });
@@ -183,6 +199,12 @@ export function MangaDetail() {
               <Heart size={22} strokeWidth={1.5} fill={manga.inLibrary ? 'currentColor' : 'none'} aria-hidden="true" />
               {manga.inLibrary ? 'In library' : 'Add to library'}
             </button>
+            {manga.inLibrary ? (
+              <button type="button" className="detail__act" onClick={() => void openCategories()}>
+                <FolderOpen size={22} strokeWidth={1.5} aria-hidden="true" />
+                Categories
+              </button>
+            ) : null}
             <button type="button" className="detail__act" aria-label="Download chapters" onClick={() => setDownloadOpen(true)}>
               <Download size={22} strokeWidth={1.5} aria-hidden="true" />
               Download
@@ -281,7 +303,26 @@ export function MangaDetail() {
           categories={picker}
           busy={setInLibrary.isPending}
           onClose={() => setPicker(null)}
-          onAdd={(ids) => setInLibrary.mutate({ value: true, categoryIds: ids.length > 0 ? ids : undefined }, { onSuccess: () => setPicker(null) })}
+          onCreate={createCategory}
+          onConfirm={(ids) => setInLibrary.mutate({ value: true, categoryIds: ids.length > 0 ? ids : undefined }, { onSuccess: () => setPicker(null) })}
+        />
+      ) : null}
+
+      {categoryEdit ? (
+        <CategoryPickerSheet
+          title="Categories"
+          subtitle="Pick any number. None keeps it under All."
+          confirmLabel="Save"
+          categories={categoryEdit.categories}
+          initial={categoryEdit.current}
+          busy={setCategories.isPending}
+          {...(setCategories.isError ? { error: 'The categories could not be saved. Try again.' } : {})}
+          onClose={() => {
+            setCategoryEdit(null);
+            setCategories.reset();
+          }}
+          onCreate={createCategory}
+          onConfirm={(ids) => setCategories.mutate(ids, { onSuccess: () => setCategoryEdit(null) })}
         />
       ) : null}
     </main>

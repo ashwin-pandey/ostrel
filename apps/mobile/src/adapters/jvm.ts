@@ -340,6 +340,25 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
       // diagnostics never break the channel
     }
   };
+  /** The kind of a body from its Content-Type, as a word: never the type itself or anything else a site or a person wrote. */
+  const bodyKind = (contentType: string | undefined): string => {
+    const c = (contentType ?? '').toLowerCase();
+    if (c === '') return 'none';
+    if (c.includes('x-www-form-urlencoded')) return 'form';
+    if (c.includes('json')) return 'json';
+    if (c.includes('multipart')) return 'multipart';
+    if (c.includes('html')) return 'html';
+    if (c.startsWith('text/')) return 'text';
+    return 'other';
+  };
+  const queryCount = (url: string): number => {
+    try {
+      const q = new URL(url).search;
+      return q.length > 1 ? q.slice(1).split('&').length : 0;
+    } catch {
+      return 0;
+    }
+  };
   const netCounts = new Map<string, number>();
   const short = (key: string) => key.slice(0, 12);
 
@@ -370,6 +389,13 @@ export function createIosJvm(plugin: JvmPluginLike = registerPlugin<JvmPluginLik
       if (res.bodyPath !== undefined) reply.bodyPath = res.bodyPath;
       else if (res.body !== undefined && res.body.length > 0) reply.bodyB64 = toBase64(res.body);
       diag(`net answered call=${short(f.key)} n=${n} status=${res.status} setCookie=${Object.entries(res.headers).filter(([h]) => h.toLowerCase() === 'set-cookie').reduce((sum, [, vs]) => sum + vs.length, 0)}`);
+      // A request the site rejected: only its shape is logged (kinds, counts and sizes), so a mistake on our side shows up
+      // (a body of the wrong kind, a header missing) without writing down an address, a name or any text.
+      if (res.status >= 400) {
+        const reqType = f.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1];
+        const respType = Object.entries(res.headers).find(([name]) => name.toLowerCase() === 'content-type')?.[1]?.[0];
+        diag(`net rejected call=${short(f.key)} n=${n} status=${res.status} method=${f.method} req=${bodyKind(reqType)} reqBytes=${req.body?.length ?? 0} query=${queryCount(f.url)} headers=${f.headers.length} resp=${bodyKind(respType)} respBytes=${res.body?.length ?? 0}`);
+      }
       await plugin.netReply(reply).catch(() => {});
     } catch (e) {
       if (!controller.signal.aborted) {

@@ -272,6 +272,10 @@ export interface LibraryService {
   /** Keyed by (sourceId, remote key). Updates an existing row. */
   upsertFromSource(sourceId: number, manga: SManga): Promise<Manga>;
   setInLibrary(mangaId: number, value: boolean, categoryIds?: number[]): Promise<void>;
+  /** The categories a series is in, by id. */
+  categoryIdsOf(mangaId: number): Promise<number[]>;
+  /** Puts a series that is already in the library into exactly these categories (none: only under All). Unknown categories change nothing. */
+  setCategories(mangaId: number, categoryIds: number[]): Promise<void>;
   list(query: LibraryQuery): Promise<LibraryItem[]>;
 }
 
@@ -439,6 +443,8 @@ export type SettingsMap = {
   updateExcludedCategoryIds: number[];
   /** When the last library update run checked at least one series; null before the first. */
   lastUpdateRunAt: number | null;
+  /** The languages shown on the Sources tab, by code (for example `en`); null shows every language. */
+  sourceLanguages: string[] | null;
 };
 export type SettingKey = keyof SettingsMap;
 
@@ -570,7 +576,7 @@ export const CORE_API_SURFACE = {
   repos: ['list', 'preview', 'add', 'refresh', 'remove'],
   sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'subscribeCallState', 'verifyingSources', 'preferences', 'setPreference', 'contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
   browse: ['popular', 'latest', 'search', 'filters', 'globalSearch'],
-  library: ['upsertFromSource', 'setInLibrary', 'list'],
+  library: ['upsertFromSource', 'setInLibrary', 'categoryIdsOf', 'setCategories', 'list'],
   categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
   manga: ['get', 'refresh', 'setReadingMode', 'url'],
   chapters: ['pages', 'pageRefs', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],

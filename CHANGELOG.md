@@ -24,6 +24,11 @@ set by `scripts/ios-install.sh`.
 - Fix: the Retry button on a chapter page that failed to load now works in the paged reader. It was covered by an invisible tap area, so pressing it only showed or hid the controls.
 - Fix: a chapter image that hangs no longer blocks the rest until the app is restarted. Every image fetch now has a 60 second limit, a cancelled Android extension image call gives its place back at once, and Retry starts a fresh fetch instead of rejoining a stuck one.
 - Fix: the history rows and the series page show the real poster, not just the first letter of the title.
+- Fix: the Categories page gives the name the room. Each category has only an eye and one actions button; rename, reorder and delete are in that menu. An empty page has its own New category button.
+- New: a series that is already in your library can be put into one or several categories (the new Categories button on its page), and a category can be created right there.
+- Fix: every bottom sheet (filters, categories and the others) closes when you drag its handle down, as the grab bar suggests.
+- New: the Sources tab has a Languages filter to show only the languages you pick. It is remembered between launches.
+- Diagnostics: when a site rejects an Android extension's request (HTTP 400 and up), the log now records the shape of the request (kind, size, counts), never an address or any text, to find out why a search fails with HTTP 400.
 
 ## 0.5.2 (2026-11-30) - Android extensions keep running when you leave the app
 

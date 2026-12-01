@@ -46,6 +46,16 @@ export function useSetInLibrary(mangaId: number) {
   });
 }
 
+/** Puts a series that is already in the library into exactly these categories. */
+export function useSetCategories(mangaId: number) {
+  const core = useCore();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: number[]) => core.library.setCategories(mangaId, ids),
+    onSuccess: () => client.invalidateQueries({ queryKey: libraryKeys.all }),
+  });
+}
+
 export type ResumeTarget = { chapter: Chapter; fresh: boolean };
 
 /**

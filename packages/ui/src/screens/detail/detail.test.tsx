@@ -30,7 +30,7 @@ const setup = (o: Opts = {}) => {
     }),
     url: vi.fn(async () => null),
   };
-  const library = { setInLibrary: vi.fn(async () => undefined) };
+  const library = { setInLibrary: vi.fn(async () => undefined), categoryIdsOf: vi.fn(async () => [5]), setCategories: vi.fn(async () => undefined) };
   const overrides = {
     manga: mangaSvc,
     chapters: chaptersSvc,
@@ -254,5 +254,59 @@ describe('MangaDetail', () => {
     const { container } = setup({ manga: { coverUrl: 'https://img.example.invalid/c.jpg', sourceId: 70 }, extra: { images: { load } }, platform: { fileUrl: (p: string) => `app://${p}` } });
     await screen.findByText('Orbit Garden');
     await waitFor(() => expect(container.querySelector('.detail__head .cv img')).toHaveAttribute('src', 'app://covers/a.jpg'));
+  });
+
+  describe('categories of a series that is already in the library', () => {
+    const cats = [category({ id: 5, name: 'Reading' }), category({ id: 6, name: 'Plan to read' }), category({ id: 7, name: 'Private', hidden: true })];
+
+    it('a Categories button opens the picker with the current categories ticked, and saves the new choice', async () => {
+      const { library } = setup({ extra: { categories: { list: async () => cats } } });
+      await userEvent.click(await screen.findByRole('button', { name: 'Categories' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Categories' });
+      await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: 'Reading' })).toBeChecked());
+      expect(within(dialog).getByRole('checkbox', { name: 'Plan to read' })).not.toBeChecked();
+      expect(within(dialog).getByRole('checkbox', { name: 'Private' })).toBeInTheDocument(); // hidden ones can still be chosen
+      await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Plan to read' }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(library.setCategories).toHaveBeenCalledWith(1, [5, 6]));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('unticking everything saves an empty list, so the series stays under All only', async () => {
+      const { library } = setup({ extra: { categories: { list: async () => cats } } });
+      await userEvent.click(await screen.findByRole('button', { name: 'Categories' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Categories' });
+      await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: 'Reading' })).toBeChecked());
+      await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Reading' }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(library.setCategories).toHaveBeenCalledWith(1, []));
+    });
+
+    it('a new category can be created right in the picker, and is ticked', async () => {
+      const create = vi.fn(async (name: string) => category({ id: 9, name }));
+      const { library } = setup({ extra: { categories: { list: async () => cats, create } } });
+      await userEvent.click(await screen.findByRole('button', { name: 'Categories' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Categories' });
+      await userEvent.type(within(dialog).getByLabelText('New category'), 'Finished');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+      await waitFor(() => expect(create).toHaveBeenCalledWith('Finished'));
+      await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: 'Finished' })).toBeChecked());
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(library.setCategories).toHaveBeenCalledWith(1, [5, 9]));
+    });
+
+    it('with no categories yet the picker says so and still lets one be created', async () => {
+      setup({ extra: { categories: { list: async () => [], create: async (name: string) => category({ id: 4, name }) } } });
+      await userEvent.click(await screen.findByRole('button', { name: 'Categories' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Categories' });
+      expect(within(dialog).getByText(/no categories yet/i)).toBeInTheDocument();
+      expect(within(dialog).getByLabelText('New category')).toBeInTheDocument();
+    });
+
+    it('a series that is not in the library has no Categories button (adding it offers the picker instead)', async () => {
+      setup({ manga: { inLibrary: false } });
+      await screen.findByRole('button', { name: 'Add to library' });
+      expect(screen.queryByRole('button', { name: 'Categories' })).toBeNull();
+    });
   });
 });

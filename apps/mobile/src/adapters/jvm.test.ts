@@ -358,6 +358,23 @@ describe('diagnostics lines from the JS side (J7 diagnostics)', () => {
     expect(text).toContain('net answered call=core-1 n=2 status=200 setCookie=2');
   });
 
+  it('a rejected request (HTTP 400 and up) logs its shape, kinds and sizes only, never an address, a name or a value', async () => {
+    const body = Buffer.from('s=Secret Name&page=1').toString('base64');
+    const { calls } = await setupNet(async () => ({ status: 400, headers: { 'Content-Type': ['application/json; charset=utf-8'] }, body: new TextEncoder().encode('{"error":"Bad Request for https://example.invalid/secret"}') }));
+    listeners.get('netRequest')!(frame({ method: 'POST', url: 'https://example.invalid/api?q=Secret+Name&page=2', headers: [['Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8'], ['X-Requested-With', 'XMLHttpRequest']], bodyB64: body }));
+    await tick();
+    const text = logged(calls);
+    expect(text).toMatch(/net rejected call=core-1 n=1 status=400 method=POST req=form reqBytes=20 query=2 headers=2 resp=json respBytes=\d+/);
+    expect(text).not.toMatch(/Secret|example\.invalid|https?:|XMLHttpRequest|api/);
+  });
+
+  it('a successful request logs no extra line', async () => {
+    const { calls } = await setupNet(async () => ({ status: 200, headers: {} }));
+    listeners.get('netRequest')!(frame());
+    await tick();
+    expect(logged(calls)).not.toContain('net rejected');
+  });
+
   it('logs a refused or failed request with its protocol code only', async () => {
     const { calls } = await setupNet(async () => { throw Object.assign(new Error('boom https://example.invalid'), { code: 'blocked' }); });
     listeners.get('netRequest')!(frame());

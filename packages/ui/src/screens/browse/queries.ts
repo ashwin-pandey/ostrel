@@ -10,6 +10,7 @@ export const keys = {
   allAvailable: ['available'] as const,
   pkgRows: ['sources', 'pkgs'] as const,
   entries: ['sources', 'entries'] as const,
+  languages: ['sources', 'languages'] as const,
   updates: ['sources', 'updates'] as const,
   installPlan: (repoId: number, pkgId: string) => ['plan', 'install', repoId, pkgId] as const,
   updatePlan: (pkgRowId: number) => ['plan', 'update', pkgRowId] as const,
@@ -56,6 +57,18 @@ export function useHideNsfw() {
     },
   });
   return { value: query.data, ready: query.isSuccess, settled: query.isSuccess || query.isError, set: set.mutate };
+}
+
+/** The languages shown on the Sources tab (null: all of them), remembered between launches. */
+export function useSourceLanguages() {
+  const core = useCore();
+  const client = useQueryClient();
+  const query = useQuery({ queryKey: keys.languages, queryFn: () => core.settings.get('sourceLanguages') });
+  const set = useMutation({
+    mutationFn: (value: string[] | null) => core.settings.set('sourceLanguages', value),
+    onSuccess: (_d, value) => client.setQueryData(keys.languages, value),
+  });
+  return { value: query.data, ready: query.isSuccess, set: set.mutate };
 }
 
 /** Core downloads and verifies the package here; the plan is dropped from the cache as soon as it is unused. */

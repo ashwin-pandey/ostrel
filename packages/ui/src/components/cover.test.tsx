@@ -21,9 +21,9 @@ describe('Cover recovers from a failed load', () => {
     const { container, connectivity } = setup(load, false);
     await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
     expect(screen.getByText('Z')).toBeInTheDocument(); // the letter tile
-    await act(async () => undefined); // the failed cover is now waiting for the connection
+    await waitFor(() => expect(connectivity.listeners()).toBe(1)); // the failed cover is now waiting for the connection
     await act(async () => connectivity.set(true));
-    await waitFor(() => expect(container.querySelector('img')).not.toBeNull(), { timeout: 4000 });
+    await waitFor(() => expect(container.querySelector('img')).not.toBeNull(), { timeout: 3000 });
     expect(load).toHaveBeenCalledTimes(2);
     expect(container.querySelector('img')).toHaveAttribute('src', 'app://covers/a.jpg');
   });
@@ -39,6 +39,7 @@ describe('Cover recovers from a failed load', () => {
     fireEvent.error(img);
     expect(container.querySelector('img')).toBeNull(); // the tile while the image is broken
     load.mockResolvedValue({ path: 'covers/b.jpg', mime: 'image/jpeg' });
+    await waitFor(() => expect(connectivity.listeners()).toBe(1)); // the broken cover is waiting for the connection
     await act(async () => connectivity.set(true)); // a reconnect refetches a broken cover
     await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', 'app://covers/b.jpg'));
   });

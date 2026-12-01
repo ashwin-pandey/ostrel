@@ -9,7 +9,7 @@ describe('frozen Core API surface', () => {
       repos: ['list', 'preview', 'add', 'refresh', 'remove'],
       sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'subscribeCallState', 'verifyingSources', 'preferences', 'setPreference', 'contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
       browse: ['popular', 'latest', 'search', 'filters', 'globalSearch'],
-      library: ['upsertFromSource', 'setInLibrary', 'list'],
+      library: ['upsertFromSource', 'setInLibrary', 'categoryIdsOf', 'setCategories', 'list'],
       categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
       manga: ['get', 'refresh', 'setReadingMode', 'url'],
       chapters: ['pages', 'pageRefs', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],

@@ -4,6 +4,7 @@ import type { LibraryQuery } from '../core-api';
 import { createCore } from '../core';
 import { createFakePorts } from '../testing/fakes';
 import { createCategoryService } from './categories';
+import { CategoryNotFoundError, MangaNotFoundError, NotInLibraryError } from './errors';
 import { createLibraryService } from './library-service';
 import { createSettingsService } from '../settings/settings-service';
 
@@ -446,5 +447,57 @@ describe('LibraryService.list and the hideNsfw setting', () => {
     expect(titles(await library.list(Q({ hideNsfw: false })))).toHaveLength(3);
     await settings.set('hideNsfw', false);
     expect(titles(await library.list(Q({ hideNsfw: true })))).toEqual(['Title safe']);
+  });
+});
+
+describe('LibraryService.setCategories and categoryIdsOf (ITT-98)', () => {
+  it('puts a series that is already in the library into several categories, and reads them back', async () => {
+    const env = await setup();
+    const c1 = await env.categories.create('One');
+    const c2 = await env.categories.create('Two');
+    const m = await inLib(env, 1, 'x');
+    expect(await env.library.categoryIdsOf(m.id)).toEqual([]);
+    await env.library.setCategories(m.id, [c2.id, c1.id, c2.id]);
+    expect(await env.library.categoryIdsOf(m.id)).toEqual([c1.id, c2.id]); // duplicates ignored, in id order
+  });
+
+  it('replaces the earlier categories, and an empty list takes the series out of all of them', async () => {
+    const env = await setup();
+    const c1 = await env.categories.create('One');
+    const c2 = await env.categories.create('Two');
+    const m = await inLib(env, 1, 'x', {}, [c1.id]);
+    await env.library.setCategories(m.id, [c2.id]);
+    expect(await env.library.categoryIdsOf(m.id)).toEqual([c2.id]);
+    await env.library.setCategories(m.id, []);
+    expect(await env.library.categoryIdsOf(m.id)).toEqual([]);
+    expect((await env.library.list(Q())).map((i) => i.title)).toEqual(['Title x']); // still in the library, under All
+  });
+
+  it('the series shows under each of its categories in the library list', async () => {
+    const env = await setup();
+    const c1 = await env.categories.create('One');
+    const c2 = await env.categories.create('Two');
+    const a = await inLib(env, 1, 'a');
+    await inLib(env, 1, 'b');
+    await env.library.setCategories(a.id, [c1.id, c2.id]);
+    expect(titles(await env.library.list(Q({ categoryId: c1.id })))).toEqual(['Title a']);
+    expect(titles(await env.library.list(Q({ categoryId: c2.id })))).toEqual(['Title a']);
+  });
+
+  it('an unknown category changes nothing', async () => {
+    const env = await setup();
+    const c1 = await env.categories.create('One');
+    const m = await inLib(env, 1, 'x', {}, [c1.id]);
+    await expect(env.library.setCategories(m.id, [c1.id, 999])).rejects.toBeInstanceOf(CategoryNotFoundError);
+    expect(await env.library.categoryIdsOf(m.id)).toEqual([c1.id]);
+  });
+
+  it('an unknown series, and a series that is not in the library, are refused with a clear error', async () => {
+    const env = await setup();
+    const c1 = await env.categories.create('One');
+    await expect(env.library.setCategories(999, [c1.id])).rejects.toBeInstanceOf(MangaNotFoundError);
+    const outside = await env.library.upsertFromSource(1, sm('y'));
+    await expect(env.library.setCategories(outside.id, [c1.id])).rejects.toBeInstanceOf(NotInLibraryError);
+    await expect(env.library.categoryIdsOf(999)).rejects.toBeInstanceOf(MangaNotFoundError);
   });
 });

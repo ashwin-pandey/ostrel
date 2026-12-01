@@ -215,6 +215,8 @@ export function fakeConnectivity(initial = true) {
   const listeners = new Set<(online: boolean) => void>();
   return {
     online: () => online,
+    /** How many listeners are waiting: a test must wait for the one it needs before it flips the state, or the change is missed. */
+    listeners: () => listeners.size,
     subscribe: (fn: (online: boolean) => void) => {
       listeners.add(fn);
       return () => void listeners.delete(fn);

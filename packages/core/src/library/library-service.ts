@@ -1,7 +1,7 @@
 import type { SManga } from '@ostrel/shared';
 import type { ImageService, LibraryService, SettingsService } from '../core-api';
 import type { Ports } from '../ports';
-import { CategoryNotFoundError, MangaNotFoundError, SourceNotFoundError } from './errors';
+import { CategoryNotFoundError, MangaNotFoundError, NotInLibraryError, SourceNotFoundError } from './errors';
 import { buildLibraryQuery } from './query';
 import { toLibraryItem, toManga, type LibraryRow, type MangaRow } from './rows';
 
@@ -42,7 +42,34 @@ export function createLibraryService(ports: Pick<Ports, 'db' | 'clock'>, options
       }
     });
 
+  /** Throws unless the series exists, and unless every category does. Returns the ids without duplicates. */
+  const checkedIds = async (tx: { query<T>(sql: string, params?: unknown[]): Promise<T[]> }, ids: number[]): Promise<number[]> => {
+    const unique = [...new Set(ids)];
+    if (unique.length > 0) {
+      const found = await tx.query<{ id: number }>(`SELECT id FROM category WHERE id IN (${unique.map(() => '?').join(',')})`, unique);
+      const have = new Set(found.map((r) => r.id));
+      const missing = unique.find((id) => !have.has(id));
+      if (missing !== undefined) throw new CategoryNotFoundError(missing);
+    }
+    return unique;
+  };
+
   return {
+    async categoryIdsOf(mangaId) {
+      if ((await db.query('SELECT 1 FROM manga WHERE id = ?', [mangaId])).length === 0) throw new MangaNotFoundError(mangaId);
+      return (await db.query<{ category_id: number }>('SELECT category_id FROM manga_category WHERE manga_id = ? ORDER BY category_id', [mangaId])).map((r) => r.category_id);
+    },
+
+    setCategories: (mangaId, categoryIds) =>
+      db.transaction(async (tx) => {
+        const row = await tx.query<{ in_library: number }>('SELECT in_library FROM manga WHERE id = ?', [mangaId]);
+        if (row.length === 0) throw new MangaNotFoundError(mangaId);
+        if (row[0]?.in_library !== 1) throw new NotInLibraryError(mangaId);
+        const ids = await checkedIds(tx, categoryIds);
+        await tx.exec('DELETE FROM manga_category WHERE manga_id = ?', [mangaId]);
+        for (const id of ids) await tx.exec('INSERT INTO manga_category(manga_id, category_id) VALUES (?, ?)', [mangaId, id]);
+      }),
+
     upsertFromSource: (sourceId, s: SManga) =>
       db.transaction(async (tx) => {
         const src = await tx.query<{ content_type: string }>('SELECT p.content_type AS content_type FROM source s JOIN source_pkg p ON p.id = s.source_pkg_id WHERE s.id = ?', [sourceId]);
