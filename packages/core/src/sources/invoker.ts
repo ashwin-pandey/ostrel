@@ -2,7 +2,7 @@ import { FilterDefSchema, HttpOrHttpsUrlSchema, MangaPageJvmSchema, MangaPageSch
 import { SandboxError, SandboxMemory, SandboxTimeout, type Runner } from '@ostrel/source-runtime';
 import type { SourceHealth, SourceInfo, SourceMethod, SourceService } from '../core-api';
 import type { SourcePkgRow } from '../db/schema';
-import { createCallBudget, type CallBudget } from '../net/budget';
+import { createCallBudget, DEFAULT_BUDGET, JVM_BUDGET, type CallBudget } from '../net/budget';
 import type { GatewayError } from '../net/errors';
 import { createGateway, type Gateway } from '../net/gateway';
 import type { Ports } from '../ports';
@@ -11,7 +11,10 @@ import type { CallRegistry } from './call-registry';
 import { createHostApi, type LogLine } from './host-api';
 import type { JvmBridge } from './jvm-bridge';
 import type { SourceRefusalCode } from './errors';
-import { JvmBusyError } from './jvm-runner';
+import { JvmBusyError, MAX_JVM_CALL_MS } from './jvm-runner';
+
+/** The calls into an Android extension that may page through a whole list (a series' chapter list, a chapter's pages): they get the longest time a call may have. */
+const JVM_LONG_METHODS: ReadonlySet<string> = new Set(['getChapters', 'getPages']);
 import type { SettingValue } from '../core-api';
 import { toSourcePkg } from './rows';
 
@@ -233,7 +236,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
     };
     const logs: string[] = [];
     const log = (l: LogLine) => logs.push(`${l.level}: ${l.message}`);
-    const inner: CallBudget = createCallBudget();
+    const inner: CallBudget = createCallBudget(backend === 'jvm' ? JVM_BUDGET : DEFAULT_BUDGET);
     const state: { breach?: string } = {};
     const noteBreach = (e: unknown) => {
       if ((e as GatewayError | undefined)?.name === 'GatewayError' && String((e as GatewayError).code).startsWith('BUDGET_')) state.breach ??= (e as GatewayError).code;
@@ -278,7 +281,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
               }
             }
           }
-          raw = await runner.call({ kind: 'jvm', pkg: pkg.pkgId, callId, sourceKey: source.key, method, args, signal: controller.signal });
+          raw = await runner.call({ kind: 'jvm', pkg: pkg.pkgId, callId, sourceKey: source.key, method, args, signal: controller.signal, ...(JVM_LONG_METHODS.has(method) ? { budgetMs: MAX_JVM_CALL_MS } : {}) });
         } finally {
           unregister?.();
           refusal = options.jvmBridge?.takeRefusal(callId); // always read, so the record never outlives the call

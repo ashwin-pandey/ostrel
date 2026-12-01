@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { JVM_BUDGET } from '../net/limits';
 import { createCore } from '../core';
 import { classifyError } from '../library/connectivity';
 import { createGateway } from '../net/gateway';
@@ -169,7 +170,7 @@ describe('review: abuse and classification (ITT-98 L19)', () => {
     let lastError: unknown;
     jvm.onCall = async (c) => {
       id = c.callId as string;
-      for (let i = 0; i < 100; i++) {
+      for (let i = 0; i < JVM_BUDGET.requests + 100; i++) {
         try {
           await net(id, 'https://evil.example.net/x');
         } catch (e) {
@@ -182,7 +183,7 @@ describe('review: abuse and classification (ITT-98 L19)', () => {
     expect((lastError as GatewayError).code).toBe('BUDGET_REQUESTS'); // refusals cost budget like any request
     const list = await core.sources.contactedDomains(1);
     expect(list.filter((d) => d.host === 'evil.example.net')).toHaveLength(1);
-    expect(list[0]?.count).toBeLessThanOrEqual(41);
+    expect(list[0]?.count).toBeLessThanOrEqual(JVM_BUDGET.requests + 1);
     expect(bridge.takeRefusal(id)).toBeUndefined();
   });
 

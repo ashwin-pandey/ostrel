@@ -124,3 +124,48 @@ describe('invoke for a jvm package (ITT-98 J4.2)', () => {
     expect(jvm.calls[0]?.signal?.aborted).toBe(true);
   });
 });
+
+// An Android extension often loads a chapter list one small page at a time, one request per page. The per-call limits made for
+// the lightweight JavaScript sources (40 requests, 45 s) cut those calls off every time, and a retry started again from page 1.
+describe('call limits for an Android extension that pages its lists (ITT-98)', () => {
+  const stubBridge = () => {
+    const budgets: Array<{ chargeRequest(): void; chargeBytes(n: number): void }> = [];
+    const bridge = { register: (_id: string, call: { budget: (typeof budgets)[number] }) => (budgets.push(call.budget), () => undefined), takeRefusal: () => undefined, hooks: () => ({}) };
+    return { budgets, bridge: bridge as unknown as NonNullable<Parameters<typeof createInvoker>[1]>['jvmBridge'] };
+  };
+  const withBridge = async () => {
+    const base = await setup();
+    const { budgets, bridge } = stubBridge();
+    const invoker = createInvoker(base.ports, { jvmBridge: bridge, jvmRunner: createJvmRunner(base.jvm, { watchdogMs: 45_000 }) });
+    return { ...base, invoker, budgets };
+  };
+
+  it('allows 300 requests in one call, as a series with hundreds of chapters needs', async () => {
+    const { jvm, invoker, budgets } = await withBridge();
+    jvm.onCall = () => {
+      for (let i = 0; i < 300; i++) budgets[0]?.chargeRequest();
+      return [{ key: 'c1', name: 'Chapter 1', number: 1 }];
+    };
+    await expect(invoker.invoke(1, 'getChapters', [{ key: 'a', title: 'A' }])).resolves.toHaveLength(1);
+  });
+
+  it('still stops a runaway call: more than 400 requests in one call is refused', async () => {
+    const { jvm, invoker, budgets } = await withBridge();
+    jvm.onCall = () => {
+      for (let i = 0; i < 1000; i++) budgets[0]?.chargeRequest();
+      return [{ key: 'c1', name: 'Chapter 1', number: 1 }];
+    };
+    await expect(invoker.invoke(1, 'getChapters', [{ key: 'a', title: 'A' }])).rejects.toBeInstanceOf(SourceError);
+    expect((await invoker.health())[0]?.errors24h).toBeGreaterThan(0);
+  });
+
+  it('gives the long methods (the chapter list, page lists) up to 120 s, and the others the normal 45 s', async () => {
+    const { jvm, invoker } = await withBridge();
+    jvm.onCall = () => [{ key: 'c1', name: 'Chapter 1', number: 1 }];
+    await invoker.invoke(1, 'getChapters', [{ key: 'a', title: 'A' }]).catch(() => undefined);
+    expect(jvm.calls.at(-1)).toMatchObject({ method: 'getChapters', budgetMs: 120_000 });
+    jvm.onCall = () => ({ items: [{ key: 'a', title: 'A' }], hasNext: false });
+    await invoker.invoke(1, 'getPopular', [1]);
+    expect(jvm.calls.at(-1)).toMatchObject({ method: 'getPopular', budgetMs: 45_000 });
+  });
+});
