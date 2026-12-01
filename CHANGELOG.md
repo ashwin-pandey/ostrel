@@ -16,6 +16,11 @@ set by `scripts/ios-install.sh`.
 
 
 
+
+## 0.5.3 (2026-12-01) - Android extensions with long chapter lists load
+
+- Fix: a series of an Android extension that loads its chapter list a page at a time no longer fails with "something went wrong". These calls now get up to 400 requests and 120 seconds (the chapter list and page lists), instead of the 40 requests and 45 seconds made for the lightweight JavaScript sources. A runaway call is still stopped.
+
 ## 0.5.2 (2026-11-30) - Android extensions keep running when you leave the app
 
 - Fix: Android extensions no longer stop working after you leave the app for more than 30 seconds. The Java runtime used to be shut down in the background and could not start again until Ostrel was closed and reopened ("restart needed"). It now stays alive, and a memory warning asks it to trim instead of stopping it.
