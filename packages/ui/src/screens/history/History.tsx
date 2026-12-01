@@ -1,4 +1,5 @@
 import { BusyButton } from '../../components/BusyButton';
+import { CoverTile } from '../../components/Cover';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, History as HistoryIcon, Play, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -124,9 +125,7 @@ export function History() {
               <ul className="history-list" aria-label={g.label}>
                 {g.items.map(({ latest: i, earlier, ids }) => (
                   <li key={i.mangaId} className="crow crow--series">
-                    <div className={`cv cv--sm cv--c${i.mangaId % 6}`} aria-hidden="true">
-                      <span className="cv__letter">{(i.mangaTitle.trim()[0] ?? '?').toUpperCase()}</span>
-                    </div>
+                    <CoverTile id={i.mangaId} sourceId={i.sourceId} title={i.mangaTitle} coverUrl={i.coverUrl} className="cv--sm" decorative />
                     <div className="crow__text">
                       <Link to={mangaRoutes.detail(i.mangaId)} className="t">
                         {i.mangaTitle}

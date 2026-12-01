@@ -21,6 +21,9 @@ set by `scripts/ios-install.sh`.
 
 - Fix: a series of an Android extension that loads its chapter list a page at a time no longer fails with "something went wrong". These calls now get up to 400 requests and 120 seconds (the chapter list and page lists), instead of the 40 requests and 45 seconds made for the lightweight JavaScript sources. A runaway call is still stopped.
 - Fix: opening a series of an Android extension no longer fails when its chapter list is long. The series details are now requested first and the chapter list after them, instead of both at once, so the quick details request is no longer stuck behind dozens of chapter pages and cut off at 45 seconds.
+- Fix: the Retry button on a chapter page that failed to load now works in the paged reader. It was covered by an invisible tap area, so pressing it only showed or hid the controls.
+- Fix: a chapter image that hangs no longer blocks the rest until the app is restarted. Every image fetch now has a 60 second limit, a cancelled Android extension image call gives its place back at once, and Retry starts a fresh fetch instead of rejoining a stuck one.
+- Fix: the history rows and the series page show the real poster, not just the first letter of the title.
 
 ## 0.5.2 (2026-11-30) - Android extensions keep running when you leave the app
 

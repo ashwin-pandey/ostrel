@@ -376,7 +376,14 @@ export interface HistoryService {
  * `url` is the page url. When `imageUrl` is absent and the source implements `getImageUrl`, the image service resolves
  * it first (two-step sources); otherwise `url` is the image.
  */
-export type ImageRequest = { sourceId: number; url: string; imageUrl?: string; headers?: Record<string, string> };
+export type ImageRequest = {
+  sourceId: number;
+  url: string;
+  imageUrl?: string;
+  headers?: Record<string, string>;
+  /** A retry of an image that failed or seems stuck: do not join a fetch that is already running, abandon it and start again. */
+  fresh?: boolean;
+};
 export type ImageMime = 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif' | 'image/avif';
 /** `path` is app-relative; the shell turns it into a displayable URL (convertFileSrc on Capacitor). */
 export type LoadedImage = { path: string; mime: ImageMime; size: number };

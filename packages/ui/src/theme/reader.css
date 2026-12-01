@@ -87,6 +87,9 @@
 .reader__fail {
   text-align: center;
   padding: 16px;
+  /* Above the paged reader's tap zones, which cover the whole page: without this the Retry button never gets the tap. */
+  position: relative;
+  z-index: 2;
 }
 .reader__chrome {
   position: absolute;

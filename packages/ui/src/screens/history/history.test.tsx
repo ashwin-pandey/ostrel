@@ -118,4 +118,13 @@ describe('History', () => {
     await screen.findByText('Orbit Garden');
     expect(await run(container)).toEqual([]);
   });
+
+  it('shows the series poster, not just its first letter, when the cover has loaded', async () => {
+    const load = vi.fn().mockResolvedValue({ path: 'covers/a.jpg', mime: 'image/jpeg', size: 1 });
+    const items = [historyItem({ id: 1, mangaId: 1, sourceId: 7, mangaTitle: 'Orbit Garden', coverUrl: 'https://img.example.invalid/c.jpg', readAt: at(0, 9) })];
+    const history = { list: vi.fn(async () => items), remove: vi.fn(), clear: vi.fn(), record: vi.fn() };
+    const { container } = renderWithCore(<History />, { overrides: { history, images: { load } } as never, platform: { fileUrl: (p: string) => `app://${p}` } });
+    await screen.findByText('Orbit Garden');
+    await waitFor(() => expect(container.querySelector('.crow .cv img')).toHaveAttribute('src', 'app://covers/a.jpg'));
+  });
 });

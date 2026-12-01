@@ -1,4 +1,5 @@
 import { Loading } from '../../components/Loading';
+import { CoverTile } from '../../components/Cover';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpDown, CheckCheck, Download, Globe, Heart, ListChecks, Play, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -166,9 +167,7 @@ export function MangaDetail() {
       {!selected ? (
         <>
           <div className="detail__head">
-            <div className={`cv cv--lg cv--c${manga.id % 6}`} aria-hidden="true">
-              <span className="cv__letter">{(manga.title.trim()[0] ?? '?').toUpperCase()}</span>
-            </div>
+            <CoverTile id={manga.id} sourceId={manga.sourceId} title={manga.title} coverUrl={manga.coverUrl} className="cv--lg" decorative />
             <div className="detail__meta">
               <h2 className="detail__title">{manga.title}</h2>
               {people ? <div className="detail__people">{people}</div> : null}

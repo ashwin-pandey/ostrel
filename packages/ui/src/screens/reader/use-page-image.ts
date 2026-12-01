@@ -44,7 +44,8 @@ export function usePageImage(ref: PageRef | null): PageImageState {
       };
     }
     setResult({ url: null, state: 'loading' });
-    core.images.load(toImageRequest(request), abort.signal).then(
+    // A retry (the person pressed Retry, or the connection came back) must not rejoin a fetch that is already stuck.
+    core.images.load({ ...toImageRequest(request), ...(attempt > 0 ? { fresh: true } : {}) }, abort.signal).then(
       (loaded) => {
         if (abort.signal.aborted) return;
         shown = platform.fileUrl(loaded.path);

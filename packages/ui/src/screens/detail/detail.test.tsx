@@ -248,4 +248,11 @@ describe('MangaDetail', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Select chapters' }));
     expect(await run(container)).toEqual([]);
   });
+
+  it('shows the poster of the series in its header, not just its first letter', async () => {
+    const load = vi.fn().mockResolvedValue({ path: 'covers/a.jpg', mime: 'image/jpeg', size: 1 });
+    const { container } = setup({ manga: { coverUrl: 'https://img.example.invalid/c.jpg', sourceId: 70 }, extra: { images: { load } }, platform: { fileUrl: (p: string) => `app://${p}` } });
+    await screen.findByText('Orbit Garden');
+    await waitFor(() => expect(container.querySelector('.detail__head .cv img')).toHaveAttribute('src', 'app://covers/a.jpg'));
+  });
 });

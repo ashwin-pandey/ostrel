@@ -1,4 +1,4 @@
-export type ImageErrorCode = 'NOT_AN_IMAGE' | 'TOO_LARGE' | 'BAD_STATUS' | 'BUSY';
+export type ImageErrorCode = 'NOT_AN_IMAGE' | 'TOO_LARGE' | 'BAD_STATUS' | 'BUSY' | 'TIMEOUT';
 
 /** The server answered, but not with a usable image. Nothing was cached. */
 export class ImageError extends Error {

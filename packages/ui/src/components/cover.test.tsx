@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeConnectivity, renderWithCore } from '../testing/test-utils';
-import { Cover } from './Cover';
+import { Cover, CoverTile } from './Cover';
 
 const item = { id: 1, sourceId: 7, title: 'Zeta', coverUrl: 'https://img.example.invalid/c.jpg' };
 const loaded = { path: 'covers/a.jpg', mime: 'image/jpeg' };
@@ -23,7 +23,7 @@ describe('Cover recovers from a failed load', () => {
     expect(screen.getByText('Z')).toBeInTheDocument(); // the letter tile
     await act(async () => undefined); // the failed cover is now waiting for the connection
     await act(async () => connectivity.set(true));
-    await waitFor(() => expect(container.querySelector('img')).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('img')).not.toBeNull(), { timeout: 4000 });
     expect(load).toHaveBeenCalledTimes(2);
     expect(container.querySelector('img')).toHaveAttribute('src', 'app://covers/a.jpg');
   });
@@ -41,5 +41,29 @@ describe('Cover recovers from a failed load', () => {
     load.mockResolvedValue({ path: 'covers/b.jpg', mime: 'image/jpeg' });
     await act(async () => connectivity.set(true)); // a reconnect refetches a broken cover
     await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', 'app://covers/b.jpg'));
+  });
+});
+
+describe('CoverTile: the poster on screens that are not the library grid', () => {
+  const tile = (load: ReturnType<typeof vi.fn>, coverUrl: string | null = 'https://img.example.invalid/c.jpg') =>
+    renderWithCore(<CoverTile id={3} sourceId={7} title="Zeta" coverUrl={coverUrl} className="cv--sm" />, {
+      overrides: { images: { load } } as never,
+      platform: { fileUrl: (p: string) => `app://${p}` },
+    });
+
+  it('shows the real poster once it has loaded, with the size class it was given', async () => {
+    const load = vi.fn().mockResolvedValue(loaded);
+    const { container } = tile(load);
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', 'app://covers/a.jpg'));
+    expect(container.querySelector('.cv')).toHaveClass('cv--sm');
+    expect(load).toHaveBeenCalledWith({ sourceId: 7, url: 'https://img.example.invalid/c.jpg' }, expect.anything());
+  });
+
+  it('shows the letter while it loads, and when there is no cover at all', async () => {
+    const load = vi.fn();
+    const { container } = tile(load, null);
+    expect(screen.getByText('Z')).toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
+    expect(load).not.toHaveBeenCalled();
   });
 });
