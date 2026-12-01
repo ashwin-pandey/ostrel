@@ -341,10 +341,16 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
     invoke,
 
     async getMangaUpdate(sourceId, manga: SManga, opts) {
-      const [details, chapters] = await Promise.allSettled([
-        opts.details ? invoke<SManga>(sourceId, 'getMangaDetails', [manga]) : Promise.resolve(null),
-        opts.chapters ? invoke<Awaited<ReturnType<SourceService['getMangaUpdate']>>['chapters']>(sourceId, 'getChapters', [manga]) : Promise.resolve([]),
-      ]);
+      const getDetails = () => (opts.details ? invoke<SManga>(sourceId, 'getMangaDetails', [manga]) : Promise.resolve(null));
+      const getChapters = () => (opts.chapters ? invoke<Awaited<ReturnType<SourceService['getMangaUpdate']>>['chapters']>(sourceId, 'getChapters', [manga]) : Promise.resolve([]));
+      // An Android extension queues its own requests (about one a second), so a quick details call started next to a long chapter list
+      // would wait behind dozens of chapter pages and time out. For those the details go first, one after the other. JS sources are not
+      // queued like that and keep running the two side by side.
+      const row = await load(sourceId).catch(() => undefined);
+      const [details, chapters] =
+        row?.backend === 'jvm'
+          ? [(await Promise.allSettled([getDetails()]))[0] as PromiseSettledResult<SManga | null>, (await Promise.allSettled([getChapters()]))[0] as PromiseSettledResult<Awaited<ReturnType<SourceService['getMangaUpdate']>>['chapters']>]
+          : await Promise.allSettled([getDetails(), getChapters()]);
       if (details.status === 'rejected') throw details.reason;
       if (chapters.status === 'rejected') throw chapters.reason;
       return { manga: details.value ?? manga, chapters: chapters.value };

@@ -20,6 +20,7 @@ set by `scripts/ios-install.sh`.
 ## 0.5.3 (2026-12-01) - Android extensions with long chapter lists load
 
 - Fix: a series of an Android extension that loads its chapter list a page at a time no longer fails with "something went wrong". These calls now get up to 400 requests and 120 seconds (the chapter list and page lists), instead of the 40 requests and 45 seconds made for the lightweight JavaScript sources. A runaway call is still stopped.
+- Fix: opening a series of an Android extension no longer fails when its chapter list is long. The series details are now requested first and the chapter list after them, instead of both at once, so the quick details request is no longer stuck behind dozens of chapter pages and cut off at 45 seconds.
 
 ## 0.5.2 (2026-11-30) - Android extensions keep running when you leave the app
 

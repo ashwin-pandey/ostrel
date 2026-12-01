@@ -169,3 +169,37 @@ describe('call limits for an Android extension that pages its lists (ITT-98)', (
     expect(jvm.calls.at(-1)).toMatchObject({ method: 'getPopular', budgetMs: 45_000 });
   });
 });
+
+// An extension queues its own requests (about one a second), so a series refresh that asks for the details and the chapter list
+// at the same moment leaves the one quick details request waiting behind dozens of chapter pages, and it timed out at 45 s even
+// though the chapter list finished (ITT-98).
+describe('a series refresh on an Android extension asks for the details first, then the chapters', () => {
+  it('never has the details call and the chapter call running at the same time', async () => {
+    const { jvm, invoker } = await setup();
+    let running = 0;
+    let most = 0;
+    const order: string[] = [];
+    jvm.onCall = async (c) => {
+      running++;
+      most = Math.max(most, running);
+      order.push(String(c.method));
+      await new Promise((r) => setTimeout(r, 15));
+      running--;
+      return c.method === 'getChapters' ? [{ key: 'c1', name: 'Chapter 1', number: 1 }] : { key: 'a', title: 'A' };
+    };
+    const out = await invoker.getMangaUpdate(1, { key: 'a', title: 'A' }, { details: true, chapters: true });
+    expect(most).toBe(1);
+    expect(order).toEqual(['getMangaDetails', 'getChapters']);
+    expect(out.chapters).toHaveLength(1);
+  });
+
+  it('still returns the chapters when the details call fails, and reports the details failure first', async () => {
+    const { jvm, invoker } = await setup();
+    jvm.onCall = (c) => {
+      if (c.method === 'getMangaDetails') throw new Error('details failed');
+      return [{ key: 'c1', name: 'Chapter 1', number: 1 }];
+    };
+    await expect(invoker.getMangaUpdate(1, { key: 'a', title: 'A' }, { details: true, chapters: true })).rejects.toBeTruthy();
+    expect(jvm.calls.map((x) => x.method)).toEqual(['getMangaDetails', 'getChapters']);
+  });
+});
