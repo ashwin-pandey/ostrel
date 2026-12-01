@@ -119,6 +119,36 @@ export function useRemoveRepo() {
   });
 }
 
+/**
+ * Removes an installed package. Core refuses (UninstallBlockedError) while series of it are in the library; the downloaded
+ * chapters and the reading history of series that are not in the library are kept.
+ */
+export function useUninstallSource() {
+  const core = useCore();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (pkgRowId: number) => core.sources.uninstall(pkgRowId),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: keys.entries }),
+        client.invalidateQueries({ queryKey: keys.pkgRows }),
+        client.invalidateQueries({ queryKey: keys.updates }),
+        client.invalidateQueries({ queryKey: keys.allAvailable }),
+        client.invalidateQueries({ queryKey: ['library'] }),
+      ]),
+  });
+}
+
+/** Takes every series of an installed package out of the library (so that the package can be removed). */
+export function useRemoveSourceSeries() {
+  const core = useCore();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (pkgRowId: number) => core.library.removeAllFromSource(pkgRowId),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['library'] }),
+  });
+}
+
 export function useRefreshRepos() {
   const core = useCore();
   const client = useQueryClient();

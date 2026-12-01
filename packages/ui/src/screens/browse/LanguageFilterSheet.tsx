@@ -5,7 +5,7 @@ export type LanguageOption = { lang: string; count: number };
 
 /**
  * Which languages the Sources tab shows. Every language that has an installed source is listed with its count; unticking one
- * hides it. Ticking all of them again means "all", which is stored as null so a language installed later shows up too.
+ * hides it. Ticking all of them again, or Select all, means "all", which is stored as null so a language installed later shows up too. Unselect all hides every language.
  */
 export function LanguageFilterSheet({ options, selected, onChange, onClose }: { options: LanguageOption[]; selected: string[] | null; onChange: (next: string[] | null) => void; onClose: () => void }) {
   const all = options.map((o) => o.lang);
@@ -27,11 +27,14 @@ export function LanguageFilterSheet({ options, selected, onChange, onClose }: { 
         ))}
       </ul>
       <div className="btns">
-        {selected !== null ? (
-          <button type="button" className="btn" onClick={() => onChange(null)}>
-            Show all
-          </button>
-        ) : null}
+        <button type="button" className="btn" disabled={current.length === all.length} onClick={() => onChange(null)}>
+          Select all
+        </button>
+        <button type="button" className="btn" disabled={current.length === 0} onClick={() => onChange([])}>
+          Unselect all
+        </button>
+      </div>
+      <div className="btns">
         <button type="button" className="btn btn--primary" onClick={onClose}>
           Done
         </button>

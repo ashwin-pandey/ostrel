@@ -538,6 +538,120 @@ describe('revoke, enable, uninstall', () => {
     expect((await planAndInstall(core, repo.id)).enabled).toBe(true);
   });
 
+  describe('removing a source and the series of your library (real counting, no injected count)', () => {
+    const seriesOf = async (core: Core, ports: Ports, key: string, inLibrary: boolean) => {
+      const source = (await sourceRows(ports))[0] as { id: number };
+      const m = await core.library.upsertFromSource(source.id, { key, title: `Series ${key}` });
+      if (inLibrary) await core.library.setInLibrary(m.id, true);
+      return m;
+    };
+
+    it('refuses to uninstall a source while series from it are in the library, and changes nothing', async () => {
+      const { ports, core, repo } = await setup();
+      const p = await planAndInstall(core, repo.id);
+      await seriesOf(core, ports, 'a', true);
+      await seriesOf(core, ports, 'b', true);
+      await expect(core.sources.uninstall(p.id)).rejects.toMatchObject({ name: 'UninstallBlockedError', libraryRows: 2 });
+      expect((await pkgRows(ports))[0]).toMatchObject({ enabled: 1 });
+      expect((await ports.files.list(`sources/${KEY_A.signingKey}/${ID}/1`)).length).toBe(2);
+    });
+
+    it('a series that is only browsed or read (not in the library) does not block it, and its record and history stay', async () => {
+      const { ports, core, repo } = await setup();
+      const p = await planAndInstall(core, repo.id);
+      const m = await seriesOf(core, ports, 'a', false);
+      await expect(core.sources.uninstall(p.id)).resolves.toBeUndefined();
+      expect(await ports.files.list(`sources/${KEY_A.signingKey}/${ID}`)).toEqual([]); // the package files are gone
+      expect((await pkgRows(ports))[0]).toMatchObject({ enabled: 0, trusted_at: null }); // the record stays: the series points at it
+      expect(await ports.db.query('SELECT id FROM manga WHERE id = ?', [m.id])).toHaveLength(1);
+    });
+
+    it('with no series at all the package is deleted completely', async () => {
+      const { ports, core, repo } = await setup();
+      const p = await planAndInstall(core, repo.id);
+      await core.sources.uninstall(p.id);
+      expect(await pkgRows(ports)).toEqual([]);
+    });
+
+    it('removeAllFromSource takes every series of the package out of the library, keeps their records, and returns how many', async () => {
+      const { ports, core, repo } = await setup();
+      await planAndInstall(core, repo.id);
+      const a = await seriesOf(core, ports, 'a', true);
+      await seriesOf(core, ports, 'b', true);
+      await seriesOf(core, ports, 'c', false);
+      const pkgRowId = (await pkgRows(ports))[0]!.id;
+      expect(await core.library.removeAllFromSource(pkgRowId)).toBe(2);
+      expect(await ports.db.query('SELECT id FROM manga WHERE in_library = 1')).toEqual([]);
+      expect(await ports.db.query('SELECT id FROM manga WHERE id = ?', [a.id])).toHaveLength(1);
+      expect(await core.library.removeAllFromSource(pkgRowId)).toBe(0);
+    });
+
+    it('after the library series are removed the source can be uninstalled, and installed again from the repository as a fresh install', async () => {
+      const { ports, core, repo } = await setup();
+      const p = await planAndInstall(core, repo.id);
+      await seriesOf(core, ports, 'a', true);
+      await core.library.removeAllFromSource(p.id);
+      await core.sources.uninstall(p.id);
+      expect((await core.sources.available(repo.id))[0]).toMatchObject({ state: 'available', pkgRowId: null });
+      const again = await planAndInstall(core, repo.id);
+      expect(again.id).toBe(p.id); // the same record, so the series records are connected again
+      expect((await core.sources.available(repo.id))[0]).toMatchObject({ state: 'installed' });
+    });
+  });
+
+  describe('a source removed while library series use it can be installed again from its repository, as a fresh install', () => {
+    const removedWithLibrary = async (packages = [pkg(ID)]) => {
+      const env = await setup({ packages });
+      const core = await createCore(env.ports, { libraryRowCount: async () => 3 });
+      const first = await planAndInstall(core, env.repo.id);
+      await core.sources.uninstall(first.id, { keepLibrary: true });
+      return { ...env, core, firstId: first.id };
+    };
+
+    it('the repository lists it as available to install again, not as installed', async () => {
+      const { core, repo } = await removedWithLibrary();
+      const [entry] = await core.sources.available(repo.id);
+      expect(entry).toMatchObject({ pkgId: ID, state: 'available', installedVersion: null, pkgRowId: null });
+    });
+
+    it('installing it again re-uses the same record, so the library series are connected to it again', async () => {
+      const { ports, core, repo, firstId } = await removedWithLibrary();
+      const again = await planAndInstall(core, repo.id);
+      expect(again.id).toBe(firstId);
+      expect(await pkgRows(ports)).toHaveLength(1);
+      expect((await pkgRows(ports))[0]).toMatchObject({ enabled: 1 });
+      expect((await pkgRows(ports))[0]?.trusted_at).not.toBeNull();
+      expect((await core.sources.available(repo.id))[0]).toMatchObject({ state: 'installed', pkgRowId: firstId });
+    });
+
+    it('a newer version in the repository installs as a fresh install, not as "already installed"', async () => {
+      const { ports, core, repo, serve, firstId } = await removedWithLibrary();
+      await serve([pkg(ID, { version: 2 })]);
+      const again = await planAndInstall(core, repo.id);
+      expect(again).toMatchObject({ id: firstId, version: 2 });
+      expect((await pkgRows(ports))[0]).toMatchObject({ version: 2, enabled: 1 });
+    });
+
+    it('the code check of the earlier install does not block a fresh install of the same version', async () => {
+      const { core, repo, serve } = await removedWithLibrary([pkg(ID, { code: 'var __ostrel={default:{}};//first' })]);
+      await serve([pkg(ID, { code: 'var __ostrel={default:{}};//rebuilt' })]);
+      await expect(planAndInstall(core, repo.id)).resolves.toMatchObject({ version: 1 });
+    });
+
+    it('an older version than ever installed before is still refused', async () => {
+      const { core, repo, serve } = await removedWithLibrary([pkg(ID, { version: 2 })]);
+      await serve([pkg(ID, { version: 1 })]);
+      await expect(planAndInstall(core, repo.id)).rejects.toBeInstanceOf(DowngradeError);
+    });
+
+    it('a package that was only revoked (not removed) is still listed as installed', async () => {
+      const { core, repo } = await setup();
+      const p = await planAndInstall(core, repo.id);
+      await core.sources.revoke(p.id);
+      expect((await core.sources.available(repo.id))[0]).toMatchObject({ state: 'installed', pkgRowId: p.id });
+    });
+  });
+
   it('repo removal leaves the installed package disabled with repo_id NULL', async () => {
     const { ports, core, repo } = await setup();
     await planAndInstall(core, repo.id);

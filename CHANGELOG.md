@@ -27,7 +27,8 @@ set by `scripts/ios-install.sh`.
 - Fix: the Categories page gives the name the room. Each category has only an eye and one actions button; rename, reorder and delete are in that menu. An empty page has its own New category button.
 - New: a series that is already in your library can be put into one or several categories (the new Categories button on its page), and a category can be created right there.
 - Fix: every bottom sheet (filters, categories and the others) closes when you drag its handle down, as the grab bar suggests.
-- New: the Sources tab has a Languages filter to show only the languages you pick. It is remembered between launches.
+- New: the Sources tab has a Languages filter to show only the languages you pick, with Select all and Unselect all buttons. It is remembered between launches.
+- New: you can remove an installed source (the bin button on each source of the Sources tab). If series from it are in your library, it refuses and asks you to remove them first, with one button that takes all of them out of your library. Their downloaded chapters and reading history stay. A removed source can be installed again from its repository as a fresh install.
 - Diagnostics: when a site rejects an Android extension's request (HTTP 400 and up), the log now records the shape of the request (kind, size, counts), never an address or any text, to find out why a search fails with HTTP 400.
 
 ## 0.5.2 (2026-11-30) - Android extensions keep running when you leave the app

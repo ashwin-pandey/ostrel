@@ -1,4 +1,4 @@
-import { Compass, Languages } from 'lucide-react';
+import { Compass, Languages, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { Chip, ContentTypeChip, ContentWarningChip } from '../../components/Chip';
@@ -9,6 +9,7 @@ import { languageName, languageTag } from '../../lib/format';
 import { browseRoutes } from '../../routes';
 import { describeError } from './errors';
 import { LanguageFilterSheet } from './LanguageFilterSheet';
+import { RemoveSource } from './RemoveSource';
 import { SourceRow } from './SourceRow';
 import { UpdateApproval } from './UpdateApproval';
 import { useApplyUpdate, usePkgRows, useSourceEntries, useSourceLanguages, useSourceUpdates, useUpdatePlan } from './queries';
@@ -23,6 +24,7 @@ export function SourcesList() {
   const apply = useApplyUpdate();
   const languages = useSourceLanguages();
   const [languagesOpen, setLanguagesOpen] = useState(false);
+  const [removing, setRemoving] = useState<number | null>(null);
 
   if (entries.isError) return <InlineError message={describeError(entries.error)} onRetry={() => void entries.refetch()} />;
   if (!entries.data) return null;
@@ -115,6 +117,9 @@ export function SourcesList() {
                       </Link>
                     </>
                   ) : null}
+                  <button type="button" className="icon-btn" aria-label={`Remove ${source.name}`} aria-haspopup="dialog" onClick={() => setRemoving(source.id)}>
+                    <Trash2 size={20} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
                   {update ? (
                     <button type="button" className="btn btn--primary btn--sm btn--touch" aria-label={`Review update of ${source.name}`} onClick={() => setTarget(source.pkgRowId)}>
                       Review
@@ -128,6 +133,10 @@ export function SourcesList() {
           </ul>
         </section>
       ))}
+      {(() => {
+        const target = entries.data.find((s) => s.id === removing);
+        return target ? <RemoveSource source={target} siblings={entries.data.filter((s) => s.pkgRowId === target.pkgRowId)} onClose={() => setRemoving(null)} /> : null;
+      })()}
       {languagesOpen ? (
         <LanguageFilterSheet options={allGroups.map(([lang, list]) => ({ lang, count: list.length }))} selected={picked} onChange={(next) => languages.set(next)} onClose={() => setLanguagesOpen(false)} />
       ) : null}

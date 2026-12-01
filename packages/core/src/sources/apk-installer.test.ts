@@ -122,6 +122,62 @@ describe('APK installer: plan and install (ITT-98 J5.2)', () => {
   });
 });
 
+describe('APK installer: removing an extension and installing it again (ITT-98)', () => {
+  const seriesOf = async (s: Awaited<ReturnType<typeof setup>>, key: string, inLibrary: boolean) => {
+    const source = (await s.ports.db.query<{ id: number }>('SELECT id FROM source ORDER BY id'))[0] as { id: number };
+    const m = await s.core.library.upsertFromSource(source.id, { key, title: `Series ${key}` });
+    if (inLibrary) await s.core.library.setInLibrary(m.id, true);
+    return m;
+  };
+
+  it('refuses to uninstall while series of it are in the library, and changes nothing', async () => {
+    const s = await setup();
+    const pkg = await s.install();
+    await seriesOf(s, 'a', true);
+    await expect(s.core.sources.uninstall(pkg.id)).rejects.toMatchObject({ name: 'UninstallBlockedError', libraryRows: 1 });
+    expect(s.jvm.installed.size).toBe(1);
+    expect((await rowOf(s.ports))?.['enabled']).toBe(1);
+  });
+
+  it('after the library series are removed it uninstalls (the record stays for the series of history) and is available again', async () => {
+    const s = await setup();
+    const pkg = await s.install();
+    const m = await seriesOf(s, 'a', true);
+    expect(await s.core.library.removeAllFromSource(pkg.id)).toBe(1);
+    await s.core.sources.uninstall(pkg.id);
+    expect(s.jvm.installed.size).toBe(0);
+    expect(await s.ports.files.list(`sources/${APK_SIGNER}/com.example.one`)).toEqual([]);
+    expect(await s.ports.db.query('SELECT id FROM manga WHERE id = ?', [m.id])).toHaveLength(1);
+    expect(await s.core.sources.available(s.repo.id)).toMatchObject([{ pkgId: 'com.example.one', state: 'available', installedVersion: null, pkgRowId: null }]);
+  });
+
+  it('installing it again is a fresh install over the kept record, with the same id, and a newer version is fine', async () => {
+    const s = await setup();
+    const pkg = await s.install();
+    await seriesOf(s, 'a', false); // read, not in the library
+    await s.core.sources.uninstall(pkg.id);
+    s.state.extensions = [{ ...ONE, versionCode: 2 }];
+    s.publish();
+    await s.core.repos.refresh(s.repo.id);
+    const again = await s.install();
+    expect(again.id).toBe(pkg.id);
+    expect(again.version).toBe(2);
+    expect(s.jvm.installed.size).toBe(1);
+    expect(await s.core.sources.available(s.repo.id)).toMatchObject([{ state: 'installed', installedVersion: 2 }]);
+  });
+
+  it('an older version than ever installed is still refused', async () => {
+    const s = await setup({ extensions: [{ ...ONE, versionCode: 2 }] });
+    const pkg = await s.install();
+    await seriesOf(s, 'a', false);
+    await s.core.sources.uninstall(pkg.id);
+    s.state.extensions = [{ ...ONE, versionCode: 1 }];
+    s.publish();
+    await s.core.repos.refresh(s.repo.id);
+    await expect(s.install()).rejects.toBeInstanceOf(DowngradeError);
+  });
+});
+
 describe('APK installer: updates and trust (ITT-98 J5.3)', () => {
   const V2: ApkFixture = { ...ONE, versionCode: 2 };
 

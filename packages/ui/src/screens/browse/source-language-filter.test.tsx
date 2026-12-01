@@ -64,6 +64,27 @@ describe('the Sources tab can show only the languages you pick', () => {
     await waitFor(() => expect(set).toHaveBeenLastCalledWith('sourceLanguages', null));
   });
 
+  it('Select all and Unselect all tick or untick every language at once', async () => {
+    const { set } = setup();
+    await userEvent.click(await screen.findByRole('button', { name: /Languages/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Languages' });
+    const boxes = () => within(dialog).getAllByRole('checkbox');
+    expect(within(dialog).getByRole('button', { name: 'Select all' })).toBeDisabled(); // everything is ticked already
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Unselect all' }));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith('sourceLanguages', []));
+    await waitFor(() => expect(boxes().every((b) => !(b as HTMLInputElement).checked)).toBe(true));
+    expect(within(dialog).getByRole('button', { name: 'Unselect all' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Select all' }));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith('sourceLanguages', null));
+    await waitFor(() => expect(boxes().every((b) => (b as HTMLInputElement).checked)).toBe(true));
+  });
+
+  it('with nothing selected the list says so and offers to show all languages', async () => {
+    setup([]);
+    expect(await screen.findByText(/No sources in the languages you picked/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Languages: None/ })).toBeInTheDocument();
+  });
+
   it('a saved choice is applied the moment the tab opens', async () => {
     setup(['es']);
     await screen.findByText('Charlie');

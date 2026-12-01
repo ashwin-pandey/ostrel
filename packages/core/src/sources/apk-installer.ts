@@ -29,7 +29,7 @@ export type ApkInstallerContext = {
   existingFor(signingKey: string, pkgId: string): Promise<SourcePkgRow | null>;
   setting(key: string): Promise<string | undefined>;
   setSetting(tx: DbTx, key: string, value: string): Promise<void>;
-  settingsKey: { maxVersion(signingKey: string, pkgId: string): string; codeSha(pkgRowId: number): string };
+  settingsKey: { maxVersion(signingKey: string, pkgId: string): string; codeSha(pkgRowId: number): string; removed(pkgRowId: number): string };
   randomId(): string;
 };
 
@@ -178,6 +178,7 @@ export function createApkInstaller(ctx: ApkInstallerContext) {
           );
         }
         await setSetting(tx, settingsKey.maxVersion(repo.signing_key, entry.pkg), String(entry.versionCode));
+        await tx.exec('DELETE FROM app_setting WHERE key = ?', [settingsKey.removed(rowId)]); // installed (again): no longer removed
         await setSetting(tx, settingsKey.codeSha(rowId), h.sha);
         return rowId;
       });
@@ -208,7 +209,9 @@ export function createApkInstaller(ctx: ApkInstallerContext) {
       if (!repo) throw new RepoNotFoundError(repoId);
       if (repo.key_changed === 1) return [];
       const { extensions } = await loadApkCache(ports, repo);
-      const installed = await db.query<SourcePkgRow>('SELECT * FROM source_pkg WHERE signing_key = ?', [repo.signing_key]);
+      // A package that was removed (its record kept for the series that point at it) is available to install again, as a fresh install.
+      const removed = new Set((await db.query<{ key: string }>("SELECT key FROM app_setting WHERE key LIKE 'pkg_removed:%'")).map((r) => Number(r.key.slice('pkg_removed:'.length))));
+      const installed = (await db.query<SourcePkgRow>('SELECT * FROM source_pkg WHERE signing_key = ?', [repo.signing_key])).filter((r) => !removed.has(r.id));
       return extensions.map((e) => {
         const row = installed.find((r) => r.pkg_id === e.pkg);
         const state: AvailablePackage['state'] = !row ? 'available' : row.version < e.versionCode ? 'update' : 'installed';
@@ -233,7 +236,11 @@ export function createApkInstaller(ctx: ApkInstallerContext) {
         const { repo, held: h, info, dir } = await reverify('i', plan.repoId, plan.pkgId, plan.sha256);
         try {
           const existing = await existingFor(repo.signing_key, h.entry.pkg);
-          if (existing) {
+          if (existing && (await setting(settingsKey.removed(existing.id))) !== undefined) {
+            // Removed earlier, the record kept for the series that point at it: a fresh install, never older than any before.
+            const max = await setting(settingsKey.maxVersion(repo.signing_key, h.entry.pkg));
+            if (max !== undefined && h.entry.versionCode < Number(max)) throw new DowngradeError('a newer version of this package was installed before');
+          } else if (existing) {
             if (existing.trusted_at === null && existing.version === h.entry.versionCode) {
               const stored = await setting(settingsKey.codeSha(existing.id));
               if (stored !== undefined && stored !== h.sha) throw new PackageVerifyError('HASH_MISMATCH', 'the APK differs from what was installed before');

@@ -274,6 +274,8 @@ export interface LibraryService {
   setInLibrary(mangaId: number, value: boolean, categoryIds?: number[]): Promise<void>;
   /** The categories a series is in, by id. */
   categoryIdsOf(mangaId: number): Promise<number[]>;
+  /** Takes every series of one installed package out of the library (their records, chapters and history stay). Returns how many were in it. */
+  removeAllFromSource(pkgRowId: number): Promise<number>;
   /** Puts a series that is already in the library into exactly these categories (none: only under All). Unknown categories change nothing. */
   setCategories(mangaId: number, categoryIds: number[]): Promise<void>;
   list(query: LibraryQuery): Promise<LibraryItem[]>;
@@ -576,7 +578,7 @@ export const CORE_API_SURFACE = {
   repos: ['list', 'preview', 'add', 'refresh', 'remove'],
   sources: ['list', 'listSources', 'available', 'planInstall', 'install', 'checkUpdates', 'planUpdate', 'applyUpdate', 'setEnabled', 'setPinned', 'jvmStatus', 'subscribeCallState', 'verifyingSources', 'preferences', 'setPreference', 'contactedDomains', 'approveHost', 'revokeHost', 'jvmStrictMode', 'setJvmStrictMode', 'jvmHeapLimitMb', 'setJvmHeapLimitMb', 'revoke', 'revokeAll', 'uninstall', 'health', 'invoke', 'getMangaUpdate'],
   browse: ['popular', 'latest', 'search', 'filters', 'globalSearch'],
-  library: ['upsertFromSource', 'setInLibrary', 'categoryIdsOf', 'setCategories', 'list'],
+  library: ['upsertFromSource', 'setInLibrary', 'categoryIdsOf', 'setCategories', 'removeAllFromSource', 'list'],
   categories: ['list', 'create', 'rename', 'reorder', 'setHidden', 'remove'],
   manga: ['get', 'refresh', 'setReadingMode', 'url'],
   chapters: ['pages', 'pageRefs', 'novelContent', 'setRead', 'setBookmark', 'saveProgress', 'url'],

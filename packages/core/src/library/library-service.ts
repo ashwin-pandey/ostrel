@@ -54,7 +54,13 @@ export function createLibraryService(ports: Pick<Ports, 'db' | 'clock'>, options
     return unique;
   };
 
-  return {
+  const api: LibraryService = {
+    async removeAllFromSource(pkgRowId) {
+      const rows = await db.query<{ id: number }>('SELECT m.id AS id FROM manga m JOIN source s ON s.id = m.source_id WHERE s.source_pkg_id = ? AND m.in_library = 1', [pkgRowId]);
+      for (const r of rows) await api.setInLibrary(r.id, false); // the same path as removing one series, so covers are unpinned too
+      return rows.length;
+    },
+
     async categoryIdsOf(mangaId) {
       if ((await db.query('SELECT 1 FROM manga WHERE id = ?', [mangaId])).length === 0) throw new MangaNotFoundError(mangaId);
       return (await db.query<{ category_id: number }>('SELECT category_id FROM manga_category WHERE manga_id = ? ORDER BY category_id', [mangaId])).map((r) => r.category_id);
@@ -116,4 +122,5 @@ export function createLibraryService(ports: Pick<Ports, 'db' | 'clock'>, options
       return (await db.query<LibraryRow>(sql, params)).map(toLibraryItem);
     },
   };
+  return api;
 }
