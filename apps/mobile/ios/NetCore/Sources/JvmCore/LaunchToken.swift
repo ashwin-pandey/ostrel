@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if canImport(Security)
 import Security
 #endif
@@ -10,6 +13,16 @@ public struct LaunchToken: CustomStringConvertible, CustomDebugStringConvertible
     public static let byteCount = 32
 
     public let value: String
+
+    /// SHA-256 of the token's text (its UTF-8 bytes) as lower-case hex. The host sends this hash, never the secret, when it first
+    /// connects; the jar keeps only the hash and accepts a later connection only from whoever knows the secret.
+    public var sha256Hex: String {
+        #if canImport(CryptoKit)
+        return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        #else
+        return ""
+        #endif
+    }
 
     init(value: String) { self.value = value }
 

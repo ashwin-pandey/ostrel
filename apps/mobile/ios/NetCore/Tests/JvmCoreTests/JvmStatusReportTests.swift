@@ -79,4 +79,11 @@ final class JvmStatusMaxCallsTests: XCTestCase {
         let s = JvmRuntimeSnapshot(runtimeEmbedded: true, footprintMB: nil, availableMB: nil, heapSettingMB: 512, maxCalls: 500)
         XCTAssertEqual(JvmStatusReport.make(state: .running, snapshot: s)["maxCalls"] as? Int, HostFrameHandler.maxCallsLimit)
     }
+
+    func testReconnectingIsReportedAsStartingSoCallsWaitForIt() {
+        let snapshot = JvmRuntimeSnapshot(runtimeEmbedded: true, footprintMB: nil, availableMB: nil, heapSettingMB: 512)
+        let report = JvmStatusReport.make(state: .reconnecting, snapshot: snapshot)
+        XCTAssertEqual(report["state"] as? String, "starting")
+        XCTAssertEqual(report["restartNeeded"] as? Bool, false)
+    }
 }

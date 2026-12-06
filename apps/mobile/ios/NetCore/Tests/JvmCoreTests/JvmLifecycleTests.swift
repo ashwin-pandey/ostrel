@@ -65,10 +65,57 @@ final class JvmLifecycleTests: XCTestCase {
         XCTAssertEqual(l.state, .needsRelaunch)
     }
 
-    func testConnectionLossWhileRunningFailsPendingAndNeedsRelaunch() {
+    func testConnectionLossWhileRunningFailsPendingAndTriesToReconnect() {
         var l = running()
-        XCTAssertEqual(l.handle(.connectionLost), [.failPending(code: "internal")])
+        XCTAssertEqual(l.handle(.connectionLost), [.failPending(code: "reconnect"), .reconnect], "the VM is still there: only the connection to it is gone")
+        XCTAssertEqual(l.state, .reconnecting)
+    }
+
+    func testASuccessfulReconnectGoesBackToRunning() {
+        var l = running()
+        _ = l.handle(.connectionLost)
+        XCTAssertEqual(l.handle(.reconnected), [])
+        XCTAssertEqual(l.state, .running)
+        XCTAssertEqual(l.handle(.startRequested), [], "calls find a running VM again")
+    }
+
+    func testAFailedReconnectNeedsARelaunchOfTheApp() {
+        var l = running()
+        _ = l.handle(.connectionLost)
+        XCTAssertEqual(l.handle(.reconnectFailed), [.failPending(code: "internal")])
         XCTAssertEqual(l.state, .needsRelaunch)
+        XCTAssertEqual(l.handle(.startRequested), [.reportRestartNeeded])
+    }
+
+    func testWhileReconnectingCallsWaitAndOtherEventsChangeNothing() {
+        var l = running()
+        _ = l.handle(.connectionLost)
+        for e: JvmLifecycle.Event in [.startRequested, .connectionLost, .memoryWarning, .enteredBackground, .enteredForeground, .overloaded, .pingAnswered, .pingTimedOut] {
+            XCTAssertEqual(l.handle(e), [], "\(e)")
+            XCTAssertEqual(l.state, .reconnecting, "\(e)")
+        }
+    }
+
+    func testAConnectionLostBeforeTheJvmWasReadyStillNeedsARelaunch() {
+        var l = JvmLifecycle()
+        _ = l.handle(.startRequested)
+        XCTAssertEqual(l.handle(.connectionLost), [.failPending(code: "internal")])
+        XCTAssertEqual(l.state, .needsRelaunch, "nothing to reconnect to yet")
+    }
+
+    func testReconnectEventsOutsideReconnectingAreIgnored() {
+        var l = running()
+        XCTAssertEqual(l.handle(.reconnected), [])
+        XCTAssertEqual(l.handle(.reconnectFailed), [])
+        XCTAssertEqual(l.state, .running)
+    }
+
+    func testAfterAReconnectTheNextLossReconnectsAgain() {
+        var l = running()
+        _ = l.handle(.connectionLost)
+        _ = l.handle(.reconnected)
+        XCTAssertEqual(l.handle(.connectionLost), [.failPending(code: "reconnect"), .reconnect])
+        XCTAssertEqual(l.state, .reconnecting)
     }
 
     func testAMissedPingWhileTheAppIsAwayIsNotAHungJvm() {

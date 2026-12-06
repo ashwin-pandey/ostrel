@@ -10,12 +10,13 @@ import Foundation
 /// JNI_CreateJavaVM after the first VM is gone is not supported by the JDK, and no device check has shown the Zero VM to be an
 /// exception), so later start requests report `restartNeeded`.
 public struct JvmLifecycle: Equatable {
-    public enum State: Equatable { case stopped, starting, running, stopping, needsRelaunch }
+    public enum State: Equatable { case stopped, starting, running, stopping, needsRelaunch, reconnecting }
 
     public enum Event: Equatable {
         case startRequested, ready, startFailed
         case memoryWarning, enteredBackground, enteredForeground
         case stopRequested, shutdownComplete, connectionLost, pingTimedOut, pingAnswered, overloaded
+        case reconnected, reconnectFailed
     }
 
     public enum Action: Equatable {
@@ -24,6 +25,7 @@ public struct JvmLifecycle: Equatable {
         case trimMemory
         case failPending(code: String)
         case reportRestartNeeded
+        case reconnect
     }
 
     public private(set) var state: State = .stopped
@@ -70,7 +72,19 @@ public struct JvmLifecycle: Equatable {
         case (.running, .pingTimedOut) where resumeAllowance:
             resumeAllowance = false
             return []
-        case (.starting, .connectionLost), (.running, .connectionLost), (.running, .pingTimedOut):
+        case (.running, .connectionLost):
+            // The VM is still there; only the connection to it is gone (iOS may drop a connection while the app is suspended).
+            // In-flight calls fail, and the host asks the jar for a new connection with its resume secret.
+            state = .reconnecting
+            return [.failPending(code: "reconnect"), .reconnect]
+        case (.reconnecting, .reconnected):
+            state = .running
+            return []
+        case (.reconnecting, .reconnectFailed):
+            state = .needsRelaunch
+            return [.failPending(code: "internal")]
+        case (.starting, .connectionLost), (.running, .pingTimedOut):
+            // Before the VM was ready there is nothing to reconnect to; a VM that stays silent is hung.
             state = .needsRelaunch
             return [.failPending(code: "internal")]
         default:

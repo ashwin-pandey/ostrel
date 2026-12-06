@@ -31,6 +31,7 @@ set by `scripts/ios-install.sh`.
 - New: you can remove an installed source (the bin button on each source of the Sources tab). If series from it are in your library, it refuses and asks you to remove them first, with one button that takes all of them out of your library. Their downloaded chapters and reading history stay. A removed source can be installed again from its repository as a fresh install.
 - Fix: the Updates page shows only unread chapters, newest first. A chapter that you read leaves the list.
 - New: a Mark all as read button on a series page, and Mark previous as read when you select one chapter (it marks the older chapters read, not that one). Starting a series at chapter 20 does not mark chapters 1 to 19 read on its own.
+- Fix: Android extensions keep working after the app has been in the background for a long time. iOS can drop the connection to the Java runtime while the app is suspended; the app now notices when you come back (or at the next call) and reconnects, instead of asking you to close and reopen Ostrel. Calls that were running when the connection dropped fail once. Needs the new extension server file that ships with this build.
 - Diagnostics: when a site rejects an Android extension's request (HTTP 400 and up), the log now records the shape of the request (kind, size, counts), never an address or any text, to find out why a search fails with HTTP 400.
 
 ## 0.5.2 (2026-11-30) - Android extensions keep running when you leave the app
