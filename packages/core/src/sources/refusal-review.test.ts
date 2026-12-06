@@ -179,7 +179,8 @@ describe('review: abuse and classification (ITT-98 L19)', () => {
       }
       return page;
     };
-    await drive(errOf(invoker.invoke(1, 'getPopular', [1])));
+    // The chapter list is the long kind of call (120 s of virtual time, not 45), so a slow machine cannot end the call before the budget is spent.
+    await drive(errOf(invoker.invoke(1, 'getChapters', [{ key: 'a', title: 'A' }])));
     expect((lastError as GatewayError).code).toBe('BUDGET_REQUESTS'); // refusals cost budget like any request
     const list = await core.sources.contactedDomains(1);
     expect(list.filter((d) => d.host === 'evil.example.net')).toHaveLength(1);
