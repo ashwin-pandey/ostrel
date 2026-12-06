@@ -102,10 +102,24 @@ Sideloading with a free Apple ID means the install expires after 7 days and has 
 
 Each release has an **unsigned** `.ipa`, a checksum file and a `source.json` file. It is unsigned on purpose: an iOS signature is tied to the Apple account that made it and to the phones registered under that account, so a signature from the project could not work on anyone else's iPhone. You sign it yourself, with a free Apple ID, using a sideloading tool. The one this project is set up for is **SideStore**: it needs a computer once for setup, and after that it refreshes your apps on the phone itself.
 
-1. Set up SideStore on your iPhone. Follow SideStore's own guide for this one-time step.
+1. Set up SideStore on your iPhone once (see [Set up SideStore](#set-up-sidestore-once) below).
 2. Open the latest Ostrel release on this repository's Releases page and copy the link to `source.json`.
-3. In SideStore, add that link as a source, then install Ostrel from it. (Or download the `.ipa`, check it against the checksum file, and open it with SideStore.)
+3. In SideStore, open Sources, add that link, then install Ostrel from it. (Or download the `.ipa`, check it against the checksum file, and open it with SideStore.)
 4. If iOS says the developer is not trusted, trust your own Apple ID under Settings, General, VPN and Device Management.
+
+### Set up SideStore once
+
+You need a Mac or Windows PC for this step only, a USB cable, and a free Apple ID. This follows [SideStore's install guide](https://docs.sidestore.io/docs/installation/install), which is the source of truth; if it differs from this page, follow it.
+
+1. On the iPhone, turn on **Developer Mode** (Settings, Privacy and Security, Developer Mode, then restart).
+2. On the computer, install **iloader** (linked from SideStore's guide). Connect the phone by cable, unlock it and tap **Trust**.
+3. In iloader, sign in with your Apple ID and choose **Install SideStore (Stable)**. Use the Apple ID you will always use for Ostrel.
+4. On the phone, trust the new developer app under Settings, General, VPN and Device Management.
+5. Install **LocalDevVPN** (from the App Store) and tap **Connect**. SideStore uses this on-device VPN to talk to the phone itself; no traffic leaves it. Keep it connected.
+6. Open SideStore and sign in with the same Apple ID. If it asks for the pairing file, import the one iloader saved to the phone (it is shown in Files under On My iPhone, SideStore).
+7. In SideStore's My Apps, check that SideStore itself shows a countdown and that background refresh is on. Leave the phone on Wi-Fi once a day with the screen unlocked now and then; refreshes happen when SideStore gets to run, so open it if the countdown gets low.
+
+After this the computer is not needed. If SideStore later reports an invalid or expired pairing file, or a VPN error, repeat steps 2 and 3 with iloader to replace it.
 
 Other sideloading tools that sign with your own Apple ID also work with the `.ipa`. These are independent projects: Ostrel does not bundle, endorse or support them, and they handle your Apple ID, so choose one you trust.
 
