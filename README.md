@@ -109,7 +109,7 @@ Each release has an **unsigned** `.ipa`, a checksum file and a `source.json` fil
 
 ### Set up SideStore once
 
-You need a Mac or Windows PC for this step only, a USB cable, and a free Apple ID. This follows [SideStore's install guide](https://docs.sidestore.io/docs/installation/install), which is the source of truth; if it differs from this page, follow it.
+You need a Mac or Windows PC for this step only, a USB cable, and a free Apple ID. This follows SideStore's own install guide (on its documentation site), which is the source of truth; if it differs from this page, follow it.
 
 1. On the iPhone, turn on **Developer Mode** (Settings, Privacy and Security, Developer Mode, then restart).
 2. On the computer, install **iloader** (linked from SideStore's guide). Connect the phone by cable, unlock it and tap **Trust**.
