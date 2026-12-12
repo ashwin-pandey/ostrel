@@ -1,9 +1,8 @@
 # Changelog
 
-**Platforms:** every version below is an **iOS** build (the only platform so far). Android (Phase 5) is built from the same
-shared core and screens, so it will use the **same version number**; entries are tagged `iOS:`, `Android:` or
-`all:` once a second platform exists, and each platform keeps its own build number (iOS: commit count; Android:
-`versionCode`).
+**Platforms:** every version below is an **iOS** build unless a line says `Android:`. Android is built from the same shared core
+and screens and uses the **same version number**; lines are tagged `iOS:`, `Android:` or `all:`, and each platform keeps its own
+build number (iOS: commit count set by the install script; Android: `versionCode`, also the commit count).
 
 The app version is `x.y.z` in the root `package.json` (mirrored in `apps/mobile/package.json`; change both with
 `pnpm tsx scripts/set-version.ts <x.y.z> "summary"`). While Ostrel is before 1.0: a new **minor** number for each
@@ -18,6 +17,9 @@ set by `scripts/ios-install.sh`.
 
 
 ## 0.5.3 (2026-12-01) - Android extensions with long chapter lists load
+
+- Android: first Android build, signed `.apk`, released separately from the iOS build (tag `android-v0.5.3`). It runs the same core and screens as iOS, with native Android code for the encrypted database (SQLCipher, key in the Android Keystore), the network layer (private addresses refused at connect time), storage, secrets, backup sharing and file picking. Sandboxed packages only: Android extensions are not available on Android yet. Needs Android 8 or newer.
+- Android: new launcher icon (adaptive and themed) and launch screen from the locked split-o logo.
 
 - Fix: a series of an Android extension that loads its chapter list a page at a time no longer fails with "something went wrong". These calls now get up to 400 requests and 120 seconds (the chapter list and page lists), instead of the 40 requests and 45 seconds made for the lightweight JavaScript sources. A runaway call is still stopped.
 - Fix: opening a series of an Android extension no longer fails when its chapter list is long. The series details are now requested first and the chapter list after them, instead of both at once, so the quick details request is no longer stuck behind dozens of chapter pages and cut off at 45 seconds.
