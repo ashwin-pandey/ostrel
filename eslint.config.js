@@ -13,6 +13,12 @@ export default tseslint.config(
       '**/ios/App/build/**',
       '**/ios/App/Pods/**',
       '**/ios/capacitor-cordova-ios-plugins/**',
+      // generated Android content (web bundle copy, Gradle output)
+      '**/android/app/src/main/assets/public/**',
+      '**/android/app/build/**',
+      '**/android/build/**',
+      '**/android/.gradle/**',
+      '**/android/capacitor-cordova-android-plugins/**',
     ],
   },
   js.configs.recommended,

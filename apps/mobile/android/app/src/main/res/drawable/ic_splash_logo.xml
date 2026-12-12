@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The primary mark from docs/logo/v1/ostrel-logo.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <path
+        android:fillColor="#D9522B"
+        android:pathData="M44 11.22A37 37 0 0 0 44 84.78V70.65A23 23 0 0 1 44 25.35Z" />
+    <path
+        android:fillColor="#FFC11F"
+        android:pathData="M52 11.22A37 37 0 0 1 52 84.78V70.65A23 23 0 0 0 52 25.35Z" />
+</vector>
