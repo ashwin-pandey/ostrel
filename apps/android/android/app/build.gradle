@@ -1,8 +1,8 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
-// The Android app has its own version, in android/version.json, independent of iOS. The code is the commit count (CI sets both explicitly).
-def androidVersion = new groovy.json.JsonSlurper().parse(file('../version.json'))
+// The Android app has its own version, in apps/android/package.json, independent of iOS. The code is the commit count (CI sets both explicitly).
+def androidVersion = new groovy.json.JsonSlurper().parse(file('../../package.json'))
 def ostrelVersionName = System.getenv('OSTREL_VERSION_NAME') ?: androidVersion.version
 def ostrelVersionCode = (System.getenv('OSTREL_VERSION_CODE') ?: ('git rev-list --count HEAD'.execute([], file('.')).text.trim() ?: '1')) as int
 

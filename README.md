@@ -90,7 +90,7 @@ Ostrel ships **no sources and no default repository**. You decide what to add, a
 | Android | Works on a real phone as a signed `.apk`, built from the same core and screens as iOS. Early development. | Opening the `.apk` | Sandboxed packages. Android extensions are not available yet |
 | Web app | Not planned until it is approved separately. | | |
 
-The two apps share code but are released and numbered separately. iOS versions come from the root `package.json` (tags like `v0.5.3`); Android versions come from `apps/mobile/android/version.json` (tags like `android-v0.1.0`). Each has its own changelog.
+The two apps share code but are released and numbered separately. iOS versions come from the root `package.json` (tags like `v0.5.3`); Android versions come from `apps/android/package.json` (tags like `android-v0.1.0`). Each has its own changelog.
 
 ## Installation
 
@@ -159,8 +159,8 @@ Requires a JDK 21 and the Android SDK (the command line tools are enough; Gradle
 
 ```sh
 # Debug build (signed with the debug key; installs directly)
-pnpm --filter @ostrel/mobile android:debug
-adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+pnpm --filter @ostrel/android debug
+adb install -r apps/android/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 A release build is signed from environment variables, never from a file in the repository:
@@ -170,11 +170,11 @@ export OSTREL_ANDROID_KEYSTORE=<path to your keystore>
 export OSTREL_ANDROID_KEYSTORE_PASSWORD=<store password>
 export OSTREL_ANDROID_KEY_ALIAS=<key alias>
 export OSTREL_ANDROID_KEY_PASSWORD=<key password>
-pnpm --filter @ostrel/mobile android:release
-# apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+pnpm --filter @ostrel/android release
+# apps/android/android/app/build/outputs/apk/release/app-release.apk
 ```
 
-Keep your keystore safe and backed up: a phone only accepts an update that is signed with the same key as the installed app. Pushing a tag such as `android-v0.1.0` (it must match `apps/mobile/android/version.json`) runs the `release-android` workflow, which builds and signs the `.apk` and prepares a **draft** release for you to review. It reads the key from four repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them the workflow ends without building.
+Keep your keystore safe and backed up: a phone only accepts an update that is signed with the same key as the installed app. Pushing a tag such as `android-v0.1.0` (it must match `apps/android/package.json`) runs the `release-android` workflow, which builds and signs the `.apk` and prepares a **draft** release for you to review. It reads the key from four repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them the workflow ends without building.
 
 The app identifier is provisional, like the iOS bundle identifier: it is chosen for good before the first release anyone depends on, because changing it later starts the app with empty data.
 
@@ -238,7 +238,8 @@ The core knows nothing about the platform. It talks to the outside world only th
 | `packages/ui` | The screens, theme and shared components |
 | `packages/source-sdk`, `source-runtime`, `source-cli` | The source package format, the sandbox, and a command line tool for authors |
 | `packages/adapters-node` | Node adapters, used for tests and tooling |
-| `apps/mobile` | The Capacitor app, the native iOS code (`ios/`) and the native Android code (`android/`) |
+| `apps/mobile` | The iOS app: the Capacitor app and the native iOS code (`ios/`) |
+| `apps/android` | The Android app, separate from iOS: its own Capacitor app, version, changelog and the native Android code (`android/`) |
 | `jvm-server` | The extension server patches and the Java runtime build scripts |
 
 ## Development
@@ -253,7 +254,7 @@ pnpm guard
 
 `pnpm guard` fails the build on bundled sources, repository addresses and hard-coded trusted keys. Test data may only use the reserved domain `example.invalid`.
 
-Releases: iOS and Android have separate versions. The iOS version is `x.y.z` in the root `package.json` and a `v<version>` tag builds the iOS release; the Android version is in `apps/mobile/android/version.json` and an `android-v<version>` tag builds the Android release. Each prepares a draft for the maintainer to review and publish. The changelogs are [CHANGELOG.md](CHANGELOG.md) (iOS) and [CHANGELOG-android.md](CHANGELOG-android.md) (Android).
+Releases: iOS and Android have separate versions. The iOS version is `x.y.z` in the root `package.json` and a `v<version>` tag builds the iOS release; the Android version is in `apps/android/package.json` and an `android-v<version>` tag builds the Android release. Each prepares a draft for the maintainer to review and publish. The changelogs are [CHANGELOG.md](CHANGELOG.md) (iOS) and [CHANGELOG-android.md](CHANGELOG-android.md) (Android).
 
 ## Contributing
 

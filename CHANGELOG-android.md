@@ -1,6 +1,6 @@
 # Changelog (Android)
 
-This is the changelog of the **Android** app. It has its own version, `x.y.z` in `apps/mobile/android/version.json`, independent of
+This is the changelog of the **Android** app. It has its own version, `x.y.z` in `apps/android/package.json`, independent of
 the iOS app (see [CHANGELOG.md](CHANGELOG.md)). While Ostrel is before 1.0: a new **minor** number for each set of user-visible
 features, a new **patch** number for fixes only. The build number is the commit count (`versionCode`).
 

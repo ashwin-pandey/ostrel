@@ -2,10 +2,8 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import { computeBuildInfo } from './build-info';
 
-// iOS takes its version from the root package.json (scripts/ios-install.sh writes it into the Xcode project). Android has its own,
-// in android/version.json, and `android:sync` sets OSTREL_PLATFORM=android so the bundle shows that one. The two never mix.
-const versionFile = process.env.OSTREL_PLATFORM === 'android' ? './android/version.json' : '../../package.json';
-const version = (JSON.parse(readFileSync(new URL(versionFile, import.meta.url), 'utf8')) as { version: string }).version;
+// One version for the whole project: the root package.json. scripts/ios-install.sh writes the same number into the Xcode project.
+const version = (JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 export default defineConfig(({ mode }) => ({
   base: './',
