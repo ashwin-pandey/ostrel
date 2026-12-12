@@ -9,6 +9,7 @@ describe('updateReadmeRelease', () => {
     const out = updateReadmeRelease(README, info);
     expect(out).toContain('<b>0.5.2</b>');
     expect(out).toContain('build 474');
+    expect(out).toContain('Latest iOS build');
     expect(out).toContain('2026-11-30');
     expect(out).not.toContain('old');
     expect(out.startsWith('# Ostrel')).toBe(true);
@@ -17,6 +18,14 @@ describe('updateReadmeRelease', () => {
   it('is idempotent', () => {
     const once = updateReadmeRelease(README, info);
     expect(updateReadmeRelease(once, info)).toBe(once);
+  });
+  it('writes the Android line between its own markers and leaves the iOS line alone', () => {
+    const both = ['<!-- release:start -->', 'ios', '<!-- release:end -->', '<!-- release-android:start -->', 'old', '<!-- release-android:end -->'].join('\n');
+    const out = updateReadmeRelease(both, { version: '0.5.3', build: 498, date: '2026-12-12' }, 'android');
+    expect(out).toContain('Latest Android build <b>0.5.3</b> (build 498), 2026-12-12');
+    expect(out).toContain('ios');
+    expect(out).not.toContain('old');
+    expect(() => updateReadmeRelease(README, info, 'android')).toThrow(/release-android:start/);
   });
   it('refuses a README without the markers instead of guessing where to write', () => {
     expect(() => updateReadmeRelease('# Ostrel\n', info)).toThrow(/release:start/);
