@@ -200,6 +200,7 @@ class JvmServerPlugin : Plugin() {
         val pkg = call.getString("pkg") ?: return call.reject("missing pkg", "bad_request")
         if (!Regex("^[A-Za-z0-9._-]{1,128}$").matches(pkg)) return call.reject("bad package", "bad_request")
         runtime?.unload(pkg)
+        runtime?.forget(pkg)
         File(extDir(), "$pkg.apk").let { it.setWritable(true); it.delete() }
         call.resolve()
     }
@@ -227,6 +228,7 @@ class JvmServerPlugin : Plugin() {
         val timeoutMs = (call.getLong("timeoutMs") ?: 120_000L).coerceIn(1_000L, 120_000L)
         if (abandoned.get() >= maxAbandoned) return call.reject("Close and reopen Ostrel to use Android extensions.", "overloaded")
         if (active.containsKey(key)) return call.reject("a call with this id is already running", "bad_request")
+        if (dev.local.ostrel.x7q4m2.ext.ExtNet.trace != null) note("call $method args=${args.toString().take(400)}")
         val settled = AtomicBoolean(false)
         val settle = { fn: () -> Unit -> if (settled.compareAndSet(false, true)) fn() }
         val future = pool.submit {

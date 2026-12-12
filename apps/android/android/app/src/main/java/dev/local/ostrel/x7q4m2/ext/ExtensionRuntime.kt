@@ -47,6 +47,7 @@ class ExtensionRuntime(private val app: Application) {
     private class Loaded(val facts: ApkFacts, val sources: List<Source>)
 
     private val loaded = ConcurrentHashMap<String, Loaded>()
+    private val memos = MemoStore(app)
 
     init {
         Injekt.addSingleton<Application>(app)
@@ -123,6 +124,9 @@ class ExtensionRuntime(private val app: Application) {
         loaded.remove(pkg)
     }
 
+    /** Forgets everything remembered for an extension that is being removed. */
+    fun forget(pkg: String) = memos.forget(pkg)
+
     fun isLoaded(pkg: String) = loaded.containsKey(pkg)
 
     private fun source(pkg: String, key: String?): Source {
@@ -147,6 +151,23 @@ class ExtensionRuntime(private val app: Application) {
     /** Runs one call to completion on the calling thread. The caller supplies the timeout and the interrupt. */
     fun call(pkg: String, sourceKey: String?, method: String, args: JSONArray): Any {
         val s = source(pkg, sourceKey)
+        val src = s.id.toString()
+        // A series or chapter that comes in without its memo gets the one this extension returned for it.
+        when (method) {
+            "getMangaDetails", "getChapters", "getMangaUrl" -> args.optJSONObject(0)?.let { memos.restore(pkg, src, "m", it) }
+            "getPages", "getChapterUrl" -> args.optJSONObject(0)?.let { memos.restore(pkg, src, "c", it) }
+        }
+        val result = callInner(s, method, args)
+        // ...and what it returns is remembered for the next call.
+        when (method) {
+            "getPopular", "getLatest", "search" -> (result as? JSONObject)?.optJSONArray("items")?.let { memos.putAll(pkg, src, "m", it) }
+            "getMangaDetails" -> (result as? JSONObject)?.let { memos.put(pkg, src, "m", it) }
+            "getChapters" -> (result as? JSONArray)?.let { memos.putAll(pkg, src, "c", it) }
+        }
+        return result
+    }
+
+    private fun callInner(s: Source, method: String, args: JSONArray): Any {
         return runBlocking {
             when (method) {
                 "getPopular" -> Mapping.mangasPage(catalogue(s).getPopularManga(args.getInt(0)))
