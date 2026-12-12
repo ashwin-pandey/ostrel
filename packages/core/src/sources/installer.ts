@@ -60,6 +60,8 @@ export function covered(d: string, old: readonly string[]): boolean {
 const settingsKey = {
   maxVersion: (signingKey: string, pkgId: string) => `pkg_max_version:${signingKey}:${pkgId}`,
   codeSha: (pkgRowId: number) => `pkg_code_sha256:${pkgRowId}`,
+  /** Set when a package was removed but its record had to stay (series records point at it): such a package is installed again from scratch. */
+  removed: (pkgRowId: number) => `pkg_removed:${pkgRowId}`,
 };
 
 const versionDir = (signingKey: string, pkgId: string, version: number) => `sources/${signingKey}/${pkgId}/${version}`;
@@ -240,6 +242,7 @@ export function createSourceInstaller(
         await upsertSources(tx, rowId, manifest);
         await setSetting(tx, settingsKey.maxVersion(repo.signing_key, manifest.id), String(manifest.version));
         await setSetting(tx, settingsKey.codeSha(rowId), hex(extracted.code));
+        await tx.exec('DELETE FROM app_setting WHERE key = ?', [settingsKey.removed(rowId)]); // installed (again): no longer removed
         return rowId;
       });
     } catch (e) {
@@ -255,6 +258,10 @@ export function createSourceInstaller(
 
   const existingFor = async (signingKey: string, pkgId: string) =>
     (await db.query<SourcePkgRow>('SELECT * FROM source_pkg WHERE signing_key = ? AND pkg_id = ?', [signingKey, pkgId]))[0] ?? null;
+
+  /** Row ids of packages that were removed while series records still pointed at them (see `settingsKey.removed`). */
+  const removedPackageIds = async (): Promise<Set<number>> =>
+    new Set((await db.query<{ key: string }>("SELECT key FROM app_setting WHERE key LIKE 'pkg_removed:%'")).map((r) => Number(r.key.slice('pkg_removed:'.length))));
 
   const unconfirmed = (confirm: unknown): Promise<never> | null =>
     confirm === true ? null : Promise.reject(new Error('an explicit confirmation (confirm: true) is required'));
@@ -277,8 +284,9 @@ export function createSourceInstaller(
       if (!repo) throw new RepoNotFoundError(repoId);
       if (repo.kind === 'apk') return apk.available(repoId);
       if (repo.key_changed === 1) return [];
+      const removedIds = await removedPackageIds();
       const index = parseRepoIndex(await files.read(`repos/${repoId}/catalog.json`));
-      const installed = await db.query<SourcePkgRow>('SELECT * FROM source_pkg WHERE signing_key = ?', [repo.signing_key]);
+      const installed = (await db.query<SourcePkgRow>('SELECT * FROM source_pkg WHERE signing_key = ?', [repo.signing_key])).filter((r) => !removedIds.has(r.id));
       return index.sources.map((s) => {
         const row = installed.find((r) => r.pkg_id === s.id);
         const state: AvailablePackage['state'] = !row ? 'available' : row.version < s.version ? 'update' : 'installed';
@@ -314,7 +322,11 @@ export function createSourceInstaller(
       return locked(async () => {
         const { repo, extracted, manifest, sha } = await reverify('i', plan.repoId, plan.pkgId, plan.sha256);
         const existing = await existingFor(repo.signing_key, manifest.id);
-        if (existing) {
+        if (existing && (await setting(settingsKey.removed(existing.id))) !== undefined) {
+          // Removed earlier, the record kept for the series that point at it: a fresh install, never older than any before.
+          const max = await setting(settingsKey.maxVersion(repo.signing_key, manifest.id));
+          if (max !== undefined && manifest.version < Number(max)) throw new DowngradeError('a newer version of this package was installed before');
+        } else if (existing) {
           if (existing.trusted_at === null && existing.version === manifest.version) {
             const stored = await setting(settingsKey.codeSha(existing.id));
             if (stored !== undefined && stored !== hex(extracted.code)) throw new PackageVerifyError('HASH_MISMATCH', 'the code differs from what was installed before');
@@ -428,15 +440,18 @@ export function createSourceInstaller(
         if (!row) throw new PkgNotFoundError(pkgRowId);
         const used = await libraryRowCount(pkgRowId);
         if (used > 0 && !opts?.keepLibrary) throw new UninstallBlockedError(used);
-        if (opts?.keepLibrary) {
-          // The rows stay (library entries point at them) but the package is untrusted, disabled and has no files.
-          await db.exec('UPDATE source_pkg SET enabled = 0, trusted_at = NULL WHERE id = ?', [pkgRowId]);
-        } else {
-          await db.transaction(async (tx) => {
-            for (const key of [settingsKey.codeSha(pkgRowId), `last_error:${pkgRowId}`, `error_window:${pkgRowId}`]) await tx.exec('DELETE FROM app_setting WHERE key = ?', [key]);
+        // A record that series (in the library or not) still point at cannot be deleted: the package's files go, the record stays
+        // switched off and marked as removed, and installing the package again is a fresh install over it.
+        const pointedAt = opts?.keepLibrary || (await db.query('SELECT 1 FROM manga m JOIN source s ON s.id = m.source_id WHERE s.source_pkg_id = ? LIMIT 1', [pkgRowId])).length > 0;
+        await db.transaction(async (tx) => {
+          for (const key of [settingsKey.codeSha(pkgRowId), `last_error:${pkgRowId}`, `error_window:${pkgRowId}`]) await tx.exec('DELETE FROM app_setting WHERE key = ?', [key]);
+          if (pointedAt) {
+            await tx.exec('UPDATE source_pkg SET enabled = 0, trusted_at = NULL WHERE id = ?', [pkgRowId]);
+            await setSetting(tx, settingsKey.removed(pkgRowId), '1');
+          } else {
             await tx.exec('DELETE FROM source_pkg WHERE id = ?', [pkgRowId]);
-          });
-        }
+          }
+        });
         options.onDeactivate?.(pkgRowId);
         if (row.backend === 'jvm') {
           await ports.jvm?.uninstallApk(row.pkg_id).catch(() => undefined);

@@ -1,9 +1,8 @@
 # Changelog
 
-**Platforms:** every version below is an **iOS** build (the only platform so far). Android (Phase 5) is built from the same
-shared core and screens, so it will use the **same version number**; entries are tagged `iOS:`, `Android:` or
-`all:` once a second platform exists, and each platform keeps its own build number (iOS: commit count; Android:
-`versionCode`).
+**Platforms:** every version below is an **iOS** build unless a line says `Android:`. Android is built from the same shared core
+and screens and uses the **same version number**; lines are tagged `iOS:`, `Android:` or `all:`, and each platform keeps its own
+build number (iOS: commit count set by the install script; Android: `versionCode`, also the commit count).
 
 The app version is `x.y.z` in the root `package.json` (mirrored in `apps/mobile/package.json`; change both with
 `pnpm tsx scripts/set-version.ts <x.y.z> "summary"`). While Ostrel is before 1.0: a new **minor** number for each
@@ -15,6 +14,27 @@ set by `scripts/ios-install.sh`.
 
 
 
+
+
+## 0.5.3 (2026-12-01) - Android extensions with long chapter lists load
+
+- Android: first Android build, signed `.apk`, released separately from the iOS build (tag `android-v0.5.3`). It runs the same core and screens as iOS, with native Android code for the encrypted database (SQLCipher, key in the Android Keystore), the network layer (private addresses refused at connect time), storage, secrets, backup sharing and file picking. Sandboxed packages only: Android extensions are not available on Android yet. Needs Android 8 or newer.
+- Android: new launcher icon (adaptive and themed) and launch screen from the locked split-o logo.
+
+- Fix: a series of an Android extension that loads its chapter list a page at a time no longer fails with "something went wrong". These calls now get up to 400 requests and 120 seconds (the chapter list and page lists), instead of the 40 requests and 45 seconds made for the lightweight JavaScript sources. A runaway call is still stopped.
+- Fix: opening a series of an Android extension no longer fails when its chapter list is long. The series details are now requested first and the chapter list after them, instead of both at once, so the quick details request is no longer stuck behind dozens of chapter pages and cut off at 45 seconds.
+- Fix: the Retry button on a chapter page that failed to load now works in the paged reader. It was covered by an invisible tap area, so pressing it only showed or hid the controls.
+- Fix: a chapter image that hangs no longer blocks the rest until the app is restarted. Every image fetch now has a 60 second limit, a cancelled Android extension image call gives its place back at once, and Retry starts a fresh fetch instead of rejoining a stuck one.
+- Fix: the history rows and the series page show the real poster, not just the first letter of the title.
+- Fix: the Categories page gives the name the room. Each category has only an eye and one actions button; rename, reorder and delete are in that menu. An empty page has its own New category button.
+- New: a series that is already in your library can be put into one or several categories (the new Categories button on its page), and a category can be created right there.
+- Fix: every bottom sheet (filters, categories and the others) closes when you drag its handle down, as the grab bar suggests.
+- New: the Sources tab has a Languages filter to show only the languages you pick, with Select all and Unselect all buttons. It is remembered between launches.
+- New: you can remove an installed source (the bin button on each source of the Sources tab). If series from it are in your library, it refuses and asks you to remove them first, with one button that takes all of them out of your library. Their downloaded chapters and reading history stay. A removed source can be installed again from its repository as a fresh install.
+- Fix: the Updates page shows only unread chapters, newest first. A chapter that you read leaves the list.
+- New: a Mark all as read button on a series page, and Mark previous as read when you select one chapter (it marks the older chapters read, not that one). Starting a series at chapter 20 does not mark chapters 1 to 19 read on its own.
+- Fix: Android extensions keep working after the app has been in the background for a long time. iOS can drop the connection to the Java runtime while the app is suspended; the app now notices when you come back (or at the next call) and reconnects, instead of asking you to close and reopen Ostrel. Calls that were running when the connection dropped fail once. Needs the new extension server file that ships with this build.
+- Diagnostics: when a site rejects an Android extension's request (HTTP 400 and up), the log now records the shape of the request (kind, size, counts), never an address or any text, to find out why a search fails with HTTP 400.
 
 ## 0.5.2 (2026-11-30) - Android extensions keep running when you leave the app
 

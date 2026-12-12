@@ -2,7 +2,7 @@ import { FilterDefSchema, HttpOrHttpsUrlSchema, MangaPageJvmSchema, MangaPageSch
 import { SandboxError, SandboxMemory, SandboxTimeout, type Runner } from '@ostrel/source-runtime';
 import type { SourceHealth, SourceInfo, SourceMethod, SourceService } from '../core-api';
 import type { SourcePkgRow } from '../db/schema';
-import { createCallBudget, type CallBudget } from '../net/budget';
+import { createCallBudget, DEFAULT_BUDGET, JVM_BUDGET, type CallBudget } from '../net/budget';
 import type { GatewayError } from '../net/errors';
 import { createGateway, type Gateway } from '../net/gateway';
 import type { Ports } from '../ports';
@@ -11,7 +11,10 @@ import type { CallRegistry } from './call-registry';
 import { createHostApi, type LogLine } from './host-api';
 import type { JvmBridge } from './jvm-bridge';
 import type { SourceRefusalCode } from './errors';
-import { JvmBusyError } from './jvm-runner';
+import { JvmBusyError, MAX_JVM_CALL_MS } from './jvm-runner';
+
+/** The calls into an Android extension that may page through a whole list (a series' chapter list, a chapter's pages): they get the longest time a call may have. */
+const JVM_LONG_METHODS: ReadonlySet<string> = new Set(['getChapters', 'getPages']);
 import type { SettingValue } from '../core-api';
 import { toSourcePkg } from './rows';
 
@@ -233,7 +236,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
     };
     const logs: string[] = [];
     const log = (l: LogLine) => logs.push(`${l.level}: ${l.message}`);
-    const inner: CallBudget = createCallBudget();
+    const inner: CallBudget = createCallBudget(backend === 'jvm' ? JVM_BUDGET : DEFAULT_BUDGET);
     const state: { breach?: string } = {};
     const noteBreach = (e: unknown) => {
       if ((e as GatewayError | undefined)?.name === 'GatewayError' && String((e as GatewayError).code).startsWith('BUDGET_')) state.breach ??= (e as GatewayError).code;
@@ -278,7 +281,7 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
               }
             }
           }
-          raw = await runner.call({ kind: 'jvm', pkg: pkg.pkgId, callId, sourceKey: source.key, method, args, signal: controller.signal });
+          raw = await runner.call({ kind: 'jvm', pkg: pkg.pkgId, callId, sourceKey: source.key, method, args, signal: controller.signal, ...(JVM_LONG_METHODS.has(method) ? { budgetMs: MAX_JVM_CALL_MS } : {}) });
         } finally {
           unregister?.();
           refusal = options.jvmBridge?.takeRefusal(callId); // always read, so the record never outlives the call
@@ -338,10 +341,16 @@ export function createInvoker(ports: Ports, options: InvokerOptions = {}): Pick<
     invoke,
 
     async getMangaUpdate(sourceId, manga: SManga, opts) {
-      const [details, chapters] = await Promise.allSettled([
-        opts.details ? invoke<SManga>(sourceId, 'getMangaDetails', [manga]) : Promise.resolve(null),
-        opts.chapters ? invoke<Awaited<ReturnType<SourceService['getMangaUpdate']>>['chapters']>(sourceId, 'getChapters', [manga]) : Promise.resolve([]),
-      ]);
+      const getDetails = () => (opts.details ? invoke<SManga>(sourceId, 'getMangaDetails', [manga]) : Promise.resolve(null));
+      const getChapters = () => (opts.chapters ? invoke<Awaited<ReturnType<SourceService['getMangaUpdate']>>['chapters']>(sourceId, 'getChapters', [manga]) : Promise.resolve([]));
+      // An Android extension queues its own requests (about one a second), so a quick details call started next to a long chapter list
+      // would wait behind dozens of chapter pages and time out. For those the details go first, one after the other. JS sources are not
+      // queued like that and keep running the two side by side.
+      const row = await load(sourceId).catch(() => undefined);
+      const [details, chapters] =
+        row?.backend === 'jvm'
+          ? [(await Promise.allSettled([getDetails()]))[0] as PromiseSettledResult<SManga | null>, (await Promise.allSettled([getChapters()]))[0] as PromiseSettledResult<Awaited<ReturnType<SourceService['getMangaUpdate']>>['chapters']>]
+          : await Promise.allSettled([getDetails(), getChapters()]);
       if (details.status === 'rejected') throw details.reason;
       if (chapters.status === 'rejected') throw chapters.reason;
       return { manga: details.value ?? manga, chapters: chapters.value };

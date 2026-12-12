@@ -104,6 +104,20 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var launchStartedAt = Date()
     private var startDeadline: DispatchSourceTimer?
     private static let startDeadlineSeconds = 25
+    // Restoring a lost connection (iOS can drop it while the app is suspended). The VM is still running; only the socket is new.
+    /// The port the jar listens on (loopback), known once it is up.
+    private var jvmPort: Int?
+    /// A second secret, never the launch token: the jar keeps only its hash from the first connection and accepts a new
+    /// connection only from whoever knows it. Memory only, like the launch token.
+    private var resumeSecret: LaunchToken?
+    private var reconnectAttempt = 0
+    private var reconnectDeadline: DispatchSourceTimer?
+    private static let maxReconnectAttempts = 3
+    private static let reconnectAnswerSeconds = 8
+    private static let reconnectDelays: [Double] = [0.5, 1.5]
+    private var probeId = 0
+    private var probing = false
+    private static let probeSeconds = 4
     private var heapMB = JvmLaunchOptions.resolveHeap(stored: UserDefaults.standard.object(forKey: "ostrel.jvm.heapMB") as? Int)
     private var observers: [NSObjectProtocol] = []
     private var webControllers: [String: ExtWebViewController] = [:]
@@ -120,6 +134,10 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         on(UIApplication.didReceiveMemoryWarningNotification, .memoryWarning)
         on(UIApplication.didEnterBackgroundNotification, .enteredBackground)
         on(UIApplication.willEnterForegroundNotification, .enteredForeground)
+        // Coming back to the front after a while away: find out at once whether the connection to the VM survived.
+        observers.append(nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.probeConnection() }
+        })
         // Loads can take minutes: ask the system for background time, and do not count time the app was frozen.
         observers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
             self?.queue.async { self?.appWentToBackground() }
@@ -144,7 +162,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             switch self.lifecycle.state {
             case .running: self.finishWaiters(nil)
-            case .starting: break
+            case .starting, .reconnecting: break // calls wait until the VM is up, or its connection is back
             case .needsRelaunch: self.finishWaiters(Self.restartNeededError(self.startFailure))
             case .stopping: self.finishWaiters(NSError(domain: "jvm", code: 2, userInfo: [NSLocalizedDescriptionKey: "stopping"]))
             case .stopped:
@@ -614,6 +632,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
             jvmLog("[JvmServer] memory warning: asking the jar to trim")
             handler?.trimMemory()
         case .reportRestartNeeded: finishWaiters(Self.restartNeededError(startFailure))
+        case .reconnect: beginReconnect()
         }
     }
 
@@ -646,6 +665,70 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         socket = nil
         session?.invalidateAndCancel()
         session = nil
+    }
+
+    // MARK: Restoring a lost connection
+
+    /// The jar is still running; the connection to it was lost. Ask for a new one with the resume secret, a few times.
+    private func beginReconnect() {
+        reconnectAttempt = 0
+        openReconnect()
+    }
+
+    private func openReconnect() {
+        guard lifecycle.state == .reconnecting, let port = jvmPort, let secret = resumeSecret else { return apply(.reconnectFailed) }
+        jvmLog("[JvmServer] connection lost: reconnecting (try \(reconnectAttempt + 1) of \(Self.maxReconnectAttempts))")
+        reconnectDeadline?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .seconds(Self.reconnectAnswerSeconds))
+        timer.setEventHandler { [weak self] in self?.reconnectAttemptFailed("no answer") }
+        timer.resume()
+        reconnectDeadline = timer
+        openSocket(port: port, bearer: secret.value, resumeHash: nil) { [weak self] in self?.apply(.reconnectFailed) }
+    }
+
+    private func reconnectAttemptFailed(_ why: String) {
+        guard lifecycle.state == .reconnecting else { return }
+        reconnectDeadline?.cancel()
+        reconnectDeadline = nil
+        handler = nil
+        teardownSocket()
+        reconnectAttempt += 1
+        if reconnectAttempt >= Self.maxReconnectAttempts {
+            jvmLog("[JvmServer] reconnect failed: \(why); the app has to be reopened")
+            return apply(.reconnectFailed)
+        }
+        let delay = Self.reconnectDelays[min(reconnectAttempt - 1, Self.reconnectDelays.count - 1)]
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.openReconnect() }
+    }
+
+    private func reconnectSucceeded(_ handler: HostFrameHandler) {
+        reconnectDeadline?.cancel()
+        reconnectDeadline = nil
+        maxCalls = handler.maxCalls
+        jvmLog("[JvmServer] reconnected after \(reconnectAttempt + 1) \(reconnectAttempt == 0 ? "try" : "tries")")
+        apply(.reconnected)
+        finishWaiters(nil)
+    }
+
+    /// The app came back to the front: a connection iOS dropped while it was suspended shows up here, before the next call needs it.
+    private func probeConnection() {
+        guard lifecycle.state == .running, let socket, !probing else { return }
+        probing = true
+        probeId += 1
+        let id = probeId
+        socket.sendPing { [weak self] error in
+            self?.queue.async {
+                guard let self, self.probing, self.probeId == id else { return }
+                self.probing = false
+                if error != nil, self.lifecycle.state == .running { jvmLog("[JvmServer] connection check failed after the app came back"); self.apply(.connectionLost) }
+            }
+        }
+        queue.asyncAfter(deadline: .now() + .seconds(Self.probeSeconds)) { [weak self] in
+            guard let self, self.probing, self.probeId == id else { return }
+            self.probing = false
+            if self.lifecycle.state == .running { jvmLog("[JvmServer] connection check timed out after the app came back"); self.apply(.connectionLost) }
+        }
     }
 
     // MARK: Launch and transport
@@ -685,6 +768,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
         case .failure(let reason): return failStart(reason)
         case .success(let p): prepared = p
         }
+        resumeSecret = LaunchToken.generate()
         guard let launcher = JvmLauncherRegistry.launcher else { return failStart(.noLauncher) }
         ioDir = prepared.paths.io // the jar's shared folder is `<dataDir>/jvm-io`; takeFile and bodyPath use this one
         armStartDeadline()
@@ -700,9 +784,17 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func connect(port: Int, token: LaunchToken, ioDir: URL) {
-        guard let url = URL(string: "ws://127.0.0.1:\(port)\(LoopbackUpgradeValidator.path)") else { return failStart(.upgradeFailed("bad address"), vmCreated: true) }
+        jvmPort = port
+        // The first connection is authenticated by the launch token and tells the jar the hash of the resume secret.
+        openSocket(port: port, bearer: token.value, resumeHash: resumeSecret?.sha256Hex) { [weak self] in self?.failStart(.upgradeFailed("bad address"), vmCreated: true) }
+    }
+
+    /// Opens the loopback socket (first connection or a resume) with a fresh frame handler, and starts reading.
+    private func openSocket(port: Int, bearer: String, resumeHash: String?, badAddress: () -> Void) {
+        guard let url = URL(string: "ws://127.0.0.1:\(port)\(LoopbackUpgradeValidator.path)") else { return badAddress() }
         var request = URLRequest(url: url)
-        request.setValue("Bearer \(token.value)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        if let resumeHash { request.setValue(resumeHash, forHTTPHeaderField: "X-Ostrel-Resume") }
         let session = URLSession(configuration: .ephemeral)
         let socket = session.webSocketTask(with: request)
         self.session = session
@@ -743,6 +835,9 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                     if self.lifecycle.state == .starting {
                         let status = (socket.response as? HTTPURLResponse).map { "HTTP \($0.statusCode)" } ?? error.localizedDescription
                         self.failStart(.upgradeFailed(status), vmCreated: true)
+                    } else if self.lifecycle.state == .reconnecting {
+                        let status = (socket.response as? HTTPURLResponse).map { "HTTP \($0.statusCode)" } ?? "closed"
+                        self.reconnectAttemptFailed(status)
                     } else { self.apply(self.lifecycle.state == .stopping ? .shutdownComplete : .connectionLost) }
                 case .success(let message):
                     if case .string(let s) = message { handler.receive(Data(s.utf8)) }
@@ -751,6 +846,7 @@ public class JvmServerPlugin: CAPPlugin, CAPBridgedPlugin {
                         self.apply(.connectionLost)
                     }
                     if handler.isReady, self.lifecycle.state == .starting { self.startDeadline?.cancel(); self.startDeadline = nil; self.startFailure = nil; self.serverVersion = handler.serverVersion; self.maxCalls = handler.maxCalls; jvmLog("[JvmServer] ready after \(Int(Date().timeIntervalSince(self.launchStartedAt) * 1000)) ms"); self.apply(.ready); self.finishWaiters(nil) }
+                    if handler.isReady, self.lifecycle.state == .reconnecting { self.reconnectSucceeded(handler) }
                     if handler.overloadedSeen { handler.clearOverloaded(); self.apply(.overloaded) }
                     self.receiveLoop(socket: socket, handler: handler)
                 }

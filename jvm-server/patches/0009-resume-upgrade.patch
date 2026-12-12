@@ -1,0 +1,95 @@
+diff --git a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
+index 6425980..bc44e6e 100644
+--- a/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
++++ b/server/src/main/kotlin/mextensionserver/controller/MExtensionServerController.kt
+@@ -25,6 +25,17 @@ class MExtensionServerController(
+     private val authRequired = token != null
+     private val upgraded = AtomicBoolean(false)
+ 
++    /**
++     * SHA-256 of the host's resume secret, kept from the first accepted upgrade (header `X-Ostrel-Resume`). Only the hash: the
++     * secret itself cannot be worked out from it, and it is never in this process. Null when the host sent none.
++     */
++    @Volatile
++    private var resumeHash: ByteArray? = null
++
++    /** The connection the host holds now; a resume replaces it. */
++    @Volatile
++    private var activeSocket: BridgeSocket? = null
++
+     fun start(port: Int) {
+         try {
+             server = WebServer(port)
+@@ -69,7 +80,7 @@ class MExtensionServerController(
+     private inner class WebServer(
+         port: Int,
+     ) : NanoWSD(bindHost, port) {
+-        override fun openWebSocket(handshake: IHTTPSession): WebSocket = BridgeSocket(handshake, requireNotNull(services))
++        override fun openWebSocket(handshake: IHTTPSession): WebSocket = BridgeSocket(handshake, requireNotNull(services)).also { activeSocket = it }
+ 
+         override fun serve(session: IHTTPSession): Response =
+             when {
+@@ -88,18 +99,54 @@ class MExtensionServerController(
+             if (!authRequired || services == null) return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
+             if (!isWebsocketRequested(session)) return plain(UPGRADE_REQUIRED, "Upgrade Required")
+             if (wrongPlace(session)) return plain(Response.Status.FORBIDDEN, "Forbidden")
+-            if (upgraded.get()) return plain(Response.Status.CONFLICT, "Conflict")
++            if (upgraded.get()) return resume(session)
+             if (!tokenMatches(session)) return plain(Response.Status.UNAUTHORIZED, "Unauthorized")
+             if (!upgraded.compareAndSet(false, true)) return plain(Response.Status.CONFLICT, "Conflict")
++            val hash = hexToBytes(session.headers["x-ostrel-resume"])
+             val response = super.serve(session)
+             if (response.status == Response.Status.SWITCH_PROTOCOL) {
+                 wipeToken()
++                resumeHash = hash
+             } else {
+                 upgraded.set(false) // the handshake itself was malformed: nothing was accepted
+             }
+             return response
+         }
+ 
++        /**
++         * A later upgrade is a RESUME: the host's connection was lost (for example while the app was suspended) and it asks for
++         * a new one. It is accepted only with the host's resume secret in `Authorization: Bearer <secret>`, which is never the
++         * launch token; the jar holds only the secret's hash, so extension code in this process cannot produce it. Everything
++         * else is refused with 409, as before. The old connection, if it is still open, is closed.
++         */
++        private fun resume(session: IHTTPSession): Response {
++            val stored = resumeHash ?: return plain(Response.Status.CONFLICT, "Conflict")
++            val given = bearer(session) ?: return plain(Response.Status.CONFLICT, "Conflict")
++            if (!MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(given.toByteArray(Charsets.UTF_8)), stored)) {
++                return plain(Response.Status.CONFLICT, "Conflict")
++            }
++            synchronized(this@MExtensionServerController) {
++                val old = activeSocket
++                val response = super.serve(session)
++                if (response.status == Response.Status.SWITCH_PROTOCOL) {
++                    runCatching { old?.close(NanoWSD.WebSocketFrame.CloseCode.GoingAway, "replaced by a resumed connection", false) }
++                }
++                return response
++            }
++        }
++
++        private fun bearer(session: IHTTPSession): String? {
++            val header = session.headers["authorization"] ?: return null
++            if (!header.startsWith("Bearer ")) return null
++            return header.substring("Bearer ".length).takeIf { SECRET_PATTERN.matches(it) }
++        }
++
++        /** 64 lower-case hex characters as 32 bytes; null for anything else. */
++        private fun hexToBytes(text: String?): ByteArray? {
++            if (text == null || !SECRET_PATTERN.matches(text)) return null
++            return ByteArray(32) { i -> text.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
++        }
++
+         private fun wrongPlace(session: IHTTPSession): Boolean =
+             session.headers.containsKey("origin") || session.headers["host"] != "127.0.0.1:$listeningPort"
+ 
+@@ -161,6 +208,7 @@ class MExtensionServerController(
+ 
+     private companion object {
+         const val HOST_PATH = "/host"
++        val SECRET_PATTERN = Regex("^[0-9a-f]{64}$")
+         val UPGRADE_REQUIRED =
+             object : NanoHTTPD.Response.IStatus {
+                 override fun getRequestStatus() = 426

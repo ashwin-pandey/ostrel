@@ -27,7 +27,8 @@ public struct JvmRuntimeSnapshot: Equatable {
 public enum JvmStatusReport {
     public static func make(state: JvmLifecycle.State, snapshot s: JvmRuntimeSnapshot) -> [String: Any] {
         var r: [String: Any] = [
-            "state": String(describing: state),
+            // While the connection to a running VM is being restored calls wait, exactly as while it starts.
+            "state": state == .reconnecting ? "starting" : String(describing: state),
             "runtimeEmbedded": s.runtimeEmbedded,
             "heapMB": JvmLaunchOptions.resolveHeap(stored: s.heapSettingMB),
             "restartNeeded": state == .needsRelaunch,

@@ -124,3 +124,82 @@ describe('invoke for a jvm package (ITT-98 J4.2)', () => {
     expect(jvm.calls[0]?.signal?.aborted).toBe(true);
   });
 });
+
+// An Android extension often loads a chapter list one small page at a time, one request per page. The per-call limits made for
+// the lightweight JavaScript sources (40 requests, 45 s) cut those calls off every time, and a retry started again from page 1.
+describe('call limits for an Android extension that pages its lists (ITT-98)', () => {
+  const stubBridge = () => {
+    const budgets: Array<{ chargeRequest(): void; chargeBytes(n: number): void }> = [];
+    const bridge = { register: (_id: string, call: { budget: (typeof budgets)[number] }) => (budgets.push(call.budget), () => undefined), takeRefusal: () => undefined, hooks: () => ({}) };
+    return { budgets, bridge: bridge as unknown as NonNullable<Parameters<typeof createInvoker>[1]>['jvmBridge'] };
+  };
+  const withBridge = async () => {
+    const base = await setup();
+    const { budgets, bridge } = stubBridge();
+    const invoker = createInvoker(base.ports, { jvmBridge: bridge, jvmRunner: createJvmRunner(base.jvm, { watchdogMs: 45_000 }) });
+    return { ...base, invoker, budgets };
+  };
+
+  it('allows 300 requests in one call, as a series with hundreds of chapters needs', async () => {
+    const { jvm, invoker, budgets } = await withBridge();
+    jvm.onCall = () => {
+      for (let i = 0; i < 300; i++) budgets[0]?.chargeRequest();
+      return [{ key: 'c1', name: 'Chapter 1', number: 1 }];
+    };
+    await expect(invoker.invoke(1, 'getChapters', [{ key: 'a', title: 'A' }])).resolves.toHaveLength(1);
+  });
+
+  it('still stops a runaway call: more than 400 requests in one call is refused', async () => {
+    const { jvm, invoker, budgets } = await withBridge();
+    jvm.onCall = () => {
+      for (let i = 0; i < 1000; i++) budgets[0]?.chargeRequest();
+      return [{ key: 'c1', name: 'Chapter 1', number: 1 }];
+    };
+    await expect(invoker.invoke(1, 'getChapters', [{ key: 'a', title: 'A' }])).rejects.toBeInstanceOf(SourceError);
+    expect((await invoker.health())[0]?.errors24h).toBeGreaterThan(0);
+  });
+
+  it('gives the long methods (the chapter list, page lists) up to 120 s, and the others the normal 45 s', async () => {
+    const { jvm, invoker } = await withBridge();
+    jvm.onCall = () => [{ key: 'c1', name: 'Chapter 1', number: 1 }];
+    await invoker.invoke(1, 'getChapters', [{ key: 'a', title: 'A' }]).catch(() => undefined);
+    expect(jvm.calls.at(-1)).toMatchObject({ method: 'getChapters', budgetMs: 120_000 });
+    jvm.onCall = () => ({ items: [{ key: 'a', title: 'A' }], hasNext: false });
+    await invoker.invoke(1, 'getPopular', [1]);
+    expect(jvm.calls.at(-1)).toMatchObject({ method: 'getPopular', budgetMs: 45_000 });
+  });
+});
+
+// An extension queues its own requests (about one a second), so a series refresh that asks for the details and the chapter list
+// at the same moment leaves the one quick details request waiting behind dozens of chapter pages, and it timed out at 45 s even
+// though the chapter list finished (ITT-98).
+describe('a series refresh on an Android extension asks for the details first, then the chapters', () => {
+  it('never has the details call and the chapter call running at the same time', async () => {
+    const { jvm, invoker } = await setup();
+    let running = 0;
+    let most = 0;
+    const order: string[] = [];
+    jvm.onCall = async (c) => {
+      running++;
+      most = Math.max(most, running);
+      order.push(String(c.method));
+      await new Promise((r) => setTimeout(r, 15));
+      running--;
+      return c.method === 'getChapters' ? [{ key: 'c1', name: 'Chapter 1', number: 1 }] : { key: 'a', title: 'A' };
+    };
+    const out = await invoker.getMangaUpdate(1, { key: 'a', title: 'A' }, { details: true, chapters: true });
+    expect(most).toBe(1);
+    expect(order).toEqual(['getMangaDetails', 'getChapters']);
+    expect(out.chapters).toHaveLength(1);
+  });
+
+  it('still returns the chapters when the details call fails, and reports the details failure first', async () => {
+    const { jvm, invoker } = await setup();
+    jvm.onCall = (c) => {
+      if (c.method === 'getMangaDetails') throw new Error('details failed');
+      return [{ key: 'c1', name: 'Chapter 1', number: 1 }];
+    };
+    await expect(invoker.getMangaUpdate(1, { key: 'a', title: 'A' }, { details: true, chapters: true })).rejects.toBeTruthy();
+    expect(jvm.calls.map((x) => x.method)).toEqual(['getMangaDetails', 'getChapters']);
+  });
+});

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { JVM_BUDGET } from '../net/limits';
 import { createCore } from '../core';
 import { createFakeJvm } from '../testing/fake-jvm';
 import { createFakePorts } from '../testing/fakes';
@@ -84,7 +85,7 @@ describe('the JVM network bridge (ITT-98 J6.1, J2.3 core side)', () => {
     const { invokeWith, core } = await setup();
     await expect(
       invokeWith(async (id, net) => {
-        for (let i = 0; i < 45; i++) await net(req(id, `https://a.example.invalid/${i}`), { signal: new AbortController().signal });
+        for (let i = 0; i < JVM_BUDGET.requests + 5; i++) await net(req(id, `https://a.example.invalid/${i}`), { signal: new AbortController().signal });
         return page;
       }),
     ).rejects.toMatchObject({ code: expect.stringMatching(/^BUDGET_/) });

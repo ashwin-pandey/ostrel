@@ -31,6 +31,8 @@ export type ImageLoaderOptions = {
   jvmLoader?: JvmPackageLoader;
   /** The queue in front of the JVM: image calls wait here (at most 3 at once, fair between sources, cancellable). */
   jvmGate?: JvmCallGate;
+  /** One fetch of one image may take at most this long (default 60 s); then it is cancelled and fails with TIMEOUT, so nothing waits for ever. */
+  attemptTimeoutMs?: number;
 };
 
 const DIR = 'cache/images';
@@ -61,11 +63,41 @@ export type ImageLoader = ImageService & {
   setMaxBytes(bytes: number): Promise<void>;
 };
 
+/** Settles with `p`, or as soon as `signal` aborts, whichever is first (a call that ignores the abort must not keep its place). A late result is cleaned up. */
+function raceAbort<T>(p: Promise<T>, signal: AbortSignal | undefined, late?: (value: T) => void): Promise<T> {
+  if (!signal) return p;
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      reject(abortError());
+    };
+    if (signal.aborted) return onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        if (done) return void late?.(v);
+        done = true;
+        resolve(v);
+      },
+      (e: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        if (done) return;
+        done = true;
+        reject(e);
+      },
+    );
+  });
+}
+
 export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 'http' | 'secrets'>, options: ImageLoaderOptions = {}): ImageLoader {
   const { db, files, clock } = ports;
   let maxBytes = options.maxBytes ?? 500 * 1024 * 1024;
   const maxImageBytes = options.maxImageBytes ?? 10 * 1024 * 1024;
   const prefetchLimit = Math.max(1, options.prefetchConcurrency ?? 2);
+  const attemptTimeoutMs = Math.max(1000, options.attemptTimeoutMs ?? 60_000);
   const gateway = options.gateway ?? createGateway(ports as Ports, { rate: IMAGE_RATE });
 
   const inflight = new Map<string, Entry>();
@@ -149,7 +181,7 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
         const callBudget = budget();
         const unregister = options.jvmBridge?.register(callId, { sourceId: req.sourceId, budget: callBudget, signal: signal ?? new AbortController().signal, gateway });
         try {
-          const rawCall = () => (options.jvm as JvmPort).fetchImage({ pkg: row.pkg_id, sourceKey: row.source_key, callId, url: imageUrl, headers }, signal ? { signal } : undefined);
+          const rawCall = () => raceAbort((options.jvm as JvmPort).fetchImage({ pkg: row.pkg_id, sourceKey: row.source_key, callId, url: imageUrl, headers, budgetMs: attemptTimeoutMs }, signal ? { signal } : undefined), signal, (late) => void files.remove(late.path).catch(() => undefined));
           // A place in the gate for the time of the call; a `busy` answer gives it back and is retried after a short wait.
           const imageCall = async (): Promise<Awaited<ReturnType<typeof rawCall>>> => {
             for (let attempt = 0; ; attempt++) {
@@ -260,10 +292,31 @@ export function createImageLoader(ports: Pick<Ports, 'db' | 'files' | 'clock' | 
       inflight.delete(key);
       entry = undefined;
     }
+    // A retry never joins a fetch that is already running (it may be stuck): that one is abandoned, and this starts again.
+    if (entry && req.fresh) {
+      entry.controller.abort();
+      inflight.delete(key);
+      entry = undefined;
+    }
     if (!entry) {
       const controller = new AbortController();
       const created: Entry = { controller, waiters: 0, promise: undefined as unknown as Promise<LoadedImage> };
-      created.promise = fetchAndStore(req, key, controller.signal).finally(() => {
+      // One fetch takes at most `attemptTimeoutMs`: then it is cancelled and fails with TIMEOUT, so it cannot hold its place for ever.
+      const timer = new AbortController();
+      let failTimeout: (e: Error) => void = () => undefined;
+      const timedOut = new Promise<never>((_, reject) => (failTimeout = reject));
+      timedOut.catch(() => undefined);
+      void clock.sleep(attemptTimeoutMs, timer.signal).then(
+        () => {
+          failTimeout(new ImageError('TIMEOUT', `the image did not arrive within ${Math.round(attemptTimeoutMs / 1000)} seconds`));
+          controller.abort();
+        },
+        () => undefined,
+      );
+      const fetched = fetchAndStore(req, key, controller.signal);
+      fetched.catch(() => undefined);
+      created.promise = Promise.race([fetched, timedOut]).finally(() => {
+        timer.abort();
         if (inflight.get(key) === created) inflight.delete(key);
       });
       created.promise.catch(() => undefined);

@@ -1,7 +1,7 @@
 import { GatewayError } from './errors';
-import { DEFAULT_BUDGET } from './limits';
+import { DEFAULT_BUDGET, JVM_BUDGET } from './limits';
 
-export { DEFAULT_BUDGET };
+export { DEFAULT_BUDGET, JVM_BUDGET };
 
 export type CallBudget = { chargeRequest(): void; chargeBytes(n: number): void };
 

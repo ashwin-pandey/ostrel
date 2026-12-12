@@ -38,7 +38,7 @@ export function useFeed() {
   return useInfiniteQuery({
     queryKey: ['updates', 'feed'],
     initialPageParam: undefined as number | undefined,
-    queryFn: ({ pageParam }) => core.updates.feed(pageParam === undefined ? { limit: FEED_PAGE } : { before: pageParam, limit: FEED_PAGE }),
+    queryFn: ({ pageParam }) => core.updates.feed(pageParam === undefined ? { limit: FEED_PAGE, unreadOnly: true } : { before: pageParam, limit: FEED_PAGE, unreadOnly: true }),
     getNextPageParam: (last: UpdateItem[]) => (last.length >= FEED_PAGE ? last[last.length - 1]!.foundAt : undefined),
   });
 }

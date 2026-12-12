@@ -62,3 +62,11 @@ export class NoPagesError extends Error {
     this.name = 'NoPagesError';
   }
 }
+
+/** Categories only apply to a series that is in the library. */
+export class NotInLibraryError extends Error {
+  constructor(readonly mangaId: number) {
+    super(`series ${mangaId} is not in the library, so it cannot be put into categories`);
+    this.name = 'NotInLibraryError';
+  }
+}

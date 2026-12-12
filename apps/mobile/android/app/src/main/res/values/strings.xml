@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Ostrel</string>
+    <string name="title_activity_main">Ostrel</string>
+    <string name="package_name">dev.local.ostrel.x7q4m2</string>
+    <string name="custom_url_scheme">dev.local.ostrel.x7q4m2</string>
+</resources>

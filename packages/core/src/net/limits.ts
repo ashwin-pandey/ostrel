@@ -19,6 +19,11 @@ export const RATE = { requests: 2, perMs: 1000 } as const;
 
 /** Per source call. */
 export const DEFAULT_BUDGET = { requests: 40, bytes: 50 * 1024 * 1024 } as const;
+/**
+ * What one call into an Android extension may use. Such an extension often loads a chapter list one small page at a time, so
+ * a long series needs far more than the 40 requests made for the lightweight JavaScript sources. Still finite: a runaway call is cut off.
+ */
+export const JVM_BUDGET = { requests: 400, bytes: 100 * 1024 * 1024 } as const;
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const MAX_REQUEST_TIMEOUT_MS = 45_000;

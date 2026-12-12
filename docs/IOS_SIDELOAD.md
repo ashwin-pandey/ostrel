@@ -52,7 +52,15 @@ Run the same install command again with the phone connected (with the same `OSTR
 
 Installing over the existing app keeps its data, because it is the same app signed by the same identity. Afterwards the countdown starts again at 7 days.
 
-There is no scripted automatic refresh: the usual helper tools for this have no stable command line, so none is shipped. If you use one of them, whether it keeps your data was **not tested**; keep a backup (below) before trying.
+### Refreshing with SideStore
+
+If you installed from a release with SideStore (README, Set up SideStore once), SideStore refreshes Ostrel on the phone, normally in the background when the phone is on Wi-Fi and LocalDevVPN is connected. You can also refresh by hand: open SideStore, My Apps, tap the countdown under Ostrel. Do this when the Ostrel banner says soon, not after the app has stopped opening. Refreshing keeps the app's data, because it is the same app signed by the same Apple ID.
+
+SideStore can fail quietly (VPN switched off, an expired pairing file, an Apple ID session that needs signing in again). The Ostrel banner and the 24-hour notification are your safety net, so treat them as the real alarm. The app cannot refresh itself.
+
+**Moving from the Xcode install to SideStore.** SideStore may give the app a different bundle id from the one the script used, so iOS can treat it as a new app and the library key may not carry over. Make a backup first (below), install through SideStore, then restore. Keep using one method afterwards.
+
+There is no scripted automatic refresh for the Xcode route: run the install command above when the countdown is low. Whether SideStore keeps your data when it replaces an install made by another tool was **not tested**; keep a backup (below) before trying.
 
 ## If the app stops opening
 

@@ -396,6 +396,13 @@ ul.list > li:not(.row):not(.kv) {
 .sheet::-webkit-scrollbar {
   display: none;
 }
+.sheet__head {
+  touch-action: none; /* the handle drags the sheet; it does not scroll the page behind it */
+  cursor: grab;
+}
+.sheet {
+  transition: transform 0.2s ease; /* the spring back after a short drag */
+}
 .sheet__grab {
   width: 40px;
   height: 5px;
@@ -1214,4 +1221,39 @@ h2.sh,
   padding: 10px 16px;
   color: var(--fg-2);
   font-size: 14px;
+}
+
+/* The language filter on the Sources tab. */
+.filter-bar {
+  display: flex;
+  padding: 0 16px 10px;
+}
+
+/* Creating a category inside the picker of a series. */
+.pick-new {
+  padding: 4px 20px 12px;
+}
+.pick-new__row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pick-new__row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The menu of one category: full-width actions, one under the other. */
+.sheet__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 20px 16px;
+}
+.sheet__actions .btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 48px;
 }

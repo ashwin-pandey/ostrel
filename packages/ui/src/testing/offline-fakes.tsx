@@ -79,7 +79,7 @@ export function createFakeOffline(init: { items?: DownloadItem[]; blockedBy?: Bl
       updateListeners.add(fn);
       return () => updateListeners.delete(fn);
     }),
-    feed: vi.fn(async (opts: { before?: number; limit: number }) => feed.filter((f) => opts.before === undefined || f.foundAt < opts.before).slice(0, opts.limit)),
+    feed: vi.fn(async (opts: { before?: number; limit: number; unreadOnly?: boolean }) => feed.filter((f) => (opts.before === undefined || f.foundAt < opts.before) && (!opts.unreadOnly || !f.read)).slice(0, opts.limit)),
   };
   const storage = {
     usage: vi.fn(async () => usage),

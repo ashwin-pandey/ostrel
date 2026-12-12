@@ -24,6 +24,7 @@ export const SETTING_DEFAULTS: SettingsMap = {
   updateSkipCompleted: true,
   updateExcludedCategoryIds: [],
   lastUpdateRunAt: null,
+  sourceLanguages: null,
 };
 
 // ---- validators: each returns the clean value or throws a string reason ------------------------------------------
@@ -89,6 +90,9 @@ function shape<T extends object>(fields: { [K in keyof T]-?: Check<T[K]> }): Che
   };
 }
 
+/** A language code such as `en`, `pt-BR` or `multi`: a short, non-empty word. */
+const languageCode: Check<string> = (v) => (typeof v === 'string' && v.length >= 1 && v.length <= 35 ? v : fail('expected a language code'));
+
 const CHECKS: { [K in SettingKey]: Check<SettingsMap[K]> } = {
   hideNsfw: bool,
   incognito: bool,
@@ -111,6 +115,7 @@ const CHECKS: { [K in SettingKey]: Check<SettingsMap[K]> } = {
   updateSkipCompleted: bool,
   updateExcludedCategoryIds: list(int(1, Number.MAX_SAFE_INTEGER)),
   lastUpdateRunAt: nullable(int(0, Number.MAX_SAFE_INTEGER)),
+  sourceLanguages: nullable(list(languageCode)),
 };
 
 const KEYS = Object.keys(CHECKS) as SettingKey[];

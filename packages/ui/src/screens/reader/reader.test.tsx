@@ -133,6 +133,19 @@ describe('Reader: paged', () => {
     await waitFor(() => expect(pageImgs()[0]).toHaveAttribute('src', 'file:///p/1'));
   });
 
+  it('Retry asks core for a fresh fetch, so it never rejoins one that is stuck, and a first load does not', async () => {
+    const { images } = setup();
+    images.load.mockReset();
+    images.load.mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ path: '/p/1', mime: 'image/jpeg', size: 1 });
+    await userEvent.click(zone('right'));
+    await userEvent.click(zone('left'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(pageImgs()[0]).toHaveAttribute('src', 'file:///p/1'));
+    const requests = images.load.mock.calls.map((c) => c[0] as { fresh?: boolean });
+    expect(requests[0]?.fresh).toBeUndefined();
+    expect(requests.at(-1)?.fresh).toBe(true);
+  });
+
   it('releases every URL the platform created when the reader closes', async () => {
     const { created, released, unmount } = setup();
     await waitFor(() => expect(pageImgs()).toHaveLength(1));

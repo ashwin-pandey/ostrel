@@ -1,7 +1,7 @@
-import { Bookmark, Download, Eye, EyeOff } from 'lucide-react';
+import { Bookmark, CheckCheck, Download, Eye, EyeOff } from 'lucide-react';
 
 /** The dark action bar of selection mode (mock 18). Download queues the selected chapters. */
-export function ChapterSelectionBar({ count, allBookmarked, busy, onRead, onUnread, onBookmark, onDownload }: { count: number; allBookmarked: boolean; busy: boolean; onRead: () => void; onUnread: () => void; onBookmark: () => void; onDownload: () => void }) {
+export function ChapterSelectionBar({ count, allBookmarked, busy, onRead, onUnread, onBookmark, onDownload, onPreviousRead, previousDisabled = false }: { count: number; allBookmarked: boolean; busy: boolean; onRead: () => void; onUnread: () => void; onBookmark: () => void; onDownload: () => void; onPreviousRead?: () => void; previousDisabled?: boolean }) {
   const off = busy || count === 0;
   return (
     <div className="actbar" role="toolbar" aria-label="Chapter actions">
@@ -9,6 +9,12 @@ export function ChapterSelectionBar({ count, allBookmarked, busy, onRead, onUnre
         <Eye size={22} strokeWidth={1.5} aria-hidden="true" />
         Mark read
       </button>
+      {onPreviousRead ? (
+        <button type="button" disabled={off || previousDisabled} onClick={onPreviousRead}>
+          <CheckCheck size={22} strokeWidth={1.5} aria-hidden="true" />
+          Mark previous as read
+        </button>
+      ) : null}
       <button type="button" disabled={off} onClick={onUnread}>
         <EyeOff size={22} strokeWidth={1.5} aria-hidden="true" />
         Unread

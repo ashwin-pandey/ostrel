@@ -65,7 +65,13 @@ export async function createCore(ports: Ports, options: CoreOptions = {}): Promi
   const invoker = createInvoker(ports, { calls, gateway, ...(ports.jvm && jvmBridge ? { jvmRunner: createJvmRunner(ports.jvm, { heapLimitMb: hostPolicy.jvmHeapLimitMb, sleep: (ms, signal) => ports.clock.sleep(ms, signal), ...(jvmLoader ? { loader: jvmLoader } : {}), ...(jvmGate ? { gate: jvmGate } : {}) }), jvmBridge, jvmPrefs: { launchKey: async () => (await (ports.jvm as NonNullable<typeof ports.jvm>).status()).launchId ?? 'app-run', values: createStoredPreferences(ports) } } : {}), ...(options.runner ? { runner: options.runner } : {}), ...(options.maxConcurrentCalls ? { maxConcurrentCalls: options.maxConcurrentCalls } : {}) });
   const images = createImageLoader(ports, { ...(ports.jvm && jvmBridge ? { jvm: ports.jvm, jvmBridge, ...(jvmLoader ? { jvmLoader } : {}), ...(jvmGate ? { jvmGate } : {}) } : {}), ...(options.runner || ports.jvm ? { invoke: invoker.invoke } : {}), ...(options.imageCacheBytes ? { maxBytes: options.imageCacheBytes } : {}) });
   const sources = {
-    ...createSourceInstaller(ports, { ...options, onDeactivate: (id) => calls.abort(id), ...(jvmLoader ? { onJvmUnload: (pkg) => jvmLoader.forget(pkg) } : {}) }),
+    ...createSourceInstaller(ports, {
+      ...options,
+      // How many series of the library come from a package: core refuses to uninstall it while there are any.
+      libraryRowCount:
+        options.libraryRowCount ??
+        (async (pkgRowId) => Number((await ports.db.query<{ n: number }>('SELECT COUNT(*) AS n FROM manga m JOIN source s ON s.id = m.source_id WHERE s.source_pkg_id = ? AND m.in_library = 1', [pkgRowId]))[0]?.n ?? 0)),
+      onDeactivate: (id) => calls.abort(id), ...(jvmLoader ? { onJvmUnload: (pkg) => jvmLoader.forget(pkg) } : {}) }),
     ...createUpdateChecker(ports, repos),
     ...invoker,
     ...createSourcePreferences(ports, { invoke: invoker.invoke }),

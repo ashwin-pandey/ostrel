@@ -9,8 +9,10 @@ import { createSystem } from './adapters/system';
 declare const __APP_VERSION__: string;
 declare const __BUILD_INFO__: BuildInfo;
 
-/** "Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X)" -> "iOS 26.5". */
+/** "Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X)" -> "iOS 26.5"; "(Linux; Android 14; ...)" -> "Android 14". */
 export function osVersionFromUserAgent(userAgent: string): string {
+  const android = /Android (\d+(?:\.\d+)?)/.exec(userAgent);
+  if (android) return `Android ${android[1]}`;
   const m = /OS (\d+)[_.](\d+)/.exec(userAgent);
   return m ? `iOS ${m[1]}.${m[2]}` : 'iOS (unknown version)';
 }

@@ -88,6 +88,7 @@ describe('SettingsService', () => {
       updateSkipCompleted: false,
       updateExcludedCategoryIds: [2, 5],
       lastUpdateRunAt: 1_700_000_000_000,
+      sourceLanguages: ['en', 'es'],
     };
     for (const k of Object.keys(values) as (keyof SettingsMap)[]) {
       await settings.set(k, values[k] as never);
@@ -168,5 +169,31 @@ describe('SettingsService', () => {
     settings.subscribe('libraryGridColumns', fn);
     await expect(settings.set('libraryGridColumns', -1)).rejects.toThrow();
     expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('the languages shown on the Sources tab default to all (null), and keep a list of language codes', async () => {
+    const { settings } = await setup();
+    expect(await settings.get('sourceLanguages')).toBeNull();
+    await settings.set('sourceLanguages', ['en', 'pt-BR']);
+    expect(await settings.get('sourceLanguages')).toEqual(['en', 'pt-BR']);
+    await settings.set('sourceLanguages', null);
+    expect(await settings.get('sourceLanguages')).toBeNull();
+  });
+
+  it('refuses a language list that is not a list of short codes', async () => {
+    const { settings } = await setup();
+    await expect(settings.set('sourceLanguages', 'en' as never)).rejects.toThrow(SettingValueError);
+    await expect(settings.set('sourceLanguages', [''])).rejects.toThrow(SettingValueError);
+    await expect(settings.set('sourceLanguages', [1] as never)).rejects.toThrow(SettingValueError);
+    await expect(settings.set('sourceLanguages', ['x'.repeat(40)])).rejects.toThrow(SettingValueError);
+  });
+
+  it('the chosen source languages are still there after the app is closed and opened again', async () => {
+    const { ports, settings } = await setup();
+    await settings.set('sourceLanguages', ['en', 'es']);
+    const reopened = createSettingsService(ports); // a new service over the same database, as after a restart
+    expect(await reopened.get('sourceLanguages')).toEqual(['en', 'es']);
+    await settings.set('sourceLanguages', null);
+    expect(await createSettingsService(ports).get('sourceLanguages')).toBeNull();
   });
 });
