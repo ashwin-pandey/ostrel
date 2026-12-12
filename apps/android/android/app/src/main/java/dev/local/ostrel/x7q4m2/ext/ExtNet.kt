@@ -27,6 +27,9 @@ object ExtNet {
     /** Where debug builds write one line per request (method, host, path, status). Never set in a release build. */
     @Volatile var trace: ((String) -> Unit)? = null
 
+    /** Passes a bot-protection check in a hidden browser; set when the runtime starts. */
+    @Volatile var solver: ChallengeSolver? = null
+
     class BlockedAddress(message: String) : IOException(message)
 
     private val lookups = Executors.newFixedThreadPool(8) { r -> Thread(r, "ostrel-ext-dns").apply { isDaemon = true } }

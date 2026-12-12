@@ -37,6 +37,13 @@ describe('About shows the build', () => {
     expect(row('State')).toContain('running');
   });
 
+  it('names the operating system after the device: Android shows "Android version"', async () => {
+    renderWithCore(<About />, { platform: { ...platform, deviceInfo: async () => ({ osVersion: 'Android 11', model: 'M2010J19SI' }) } });
+    expect(await screen.findByText('M2010J19SI')).toBeInTheDocument();
+    expect(screen.getByText('Android version')).toBeInTheDocument();
+    expect(screen.queryByText('iOS version')).toBeNull();
+  });
+
   it('says no when the runtime is not embedded, and leaves out what it does not know', async () => {
     renderWithCore(<About />, { platform: { ...platform, runtimeInfo: async () => ({ embedded: false, state: 'unavailable' }) } });
     const runtime = await screen.findByRole('list', { name: 'Android extension runtime' });

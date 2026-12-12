@@ -50,6 +50,7 @@ class ExtensionRuntime(private val app: Application) {
     private val memos = MemoStore(app)
 
     init {
+        ExtNet.solver = ChallengeSolver(app)
         Injekt.addSingleton<Application>(app)
         Injekt.addSingleton<NetworkHelper>(NetworkHelper(app))
         Injekt.addSingleton<Json>(Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true })

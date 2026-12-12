@@ -266,4 +266,4 @@ Ostrel is a neutral reader and is provided as is. It is not legal advice and not
 
 ## License
 
-Ostrel is released under the [Apache License 2.0](LICENSE). Bundled fonts are under the SIL Open Font License (`packages/ui/src/theme/fonts/OFL.txt`). The extension server files are under MPL-2.0 and the Java runtime is OpenJDK under GPLv2 with the Classpath Exception; both are built separately and are not part of the Apache-2.0 code.
+Ostrel is released under the [Apache License 2.0](LICENSE). Parts of the Android extension compatibility layer are adapted from an Apache-2.0 licensed app (see `apps/android/NOTICE`). Bundled fonts are under the SIL Open Font License (`packages/ui/src/theme/fonts/OFL.txt`). The extension server files are under MPL-2.0 and the Java runtime is OpenJDK under GPLv2 with the Classpath Exception; both are built separately and are not part of the Apache-2.0 code.

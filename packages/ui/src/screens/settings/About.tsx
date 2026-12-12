@@ -68,7 +68,7 @@ export function About() {
         {row('Commit', commitLabel(buildInfo))}
         {row('Built', buildTimeLabel(buildInfo))}
         {row('Build type', buildInfo.buildType)}
-        {device ? row('iOS version', device.osVersion) : null}
+        {device ? row(/^Android/.test(device.osVersion) ? 'Android version' : 'iOS version', device.osVersion) : null}
         {device ? row('Device', device.model) : null}
       </ul>
       {runtime ? (

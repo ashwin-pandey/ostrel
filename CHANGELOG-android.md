@@ -9,4 +9,7 @@ features, a new **patch** number for fixes only. The build number is the commit 
 - First Android build: a signed `.apk` with native Android code for the encrypted database (SQLCipher, key in the Android Keystore),
   the network layer with the private-address block, backup and share, and JavaScript sources.
 - New launcher icon (adaptive and themed) and launch screen from the locked split-o logo.
-- Android extensions are being built into the app (work in progress).
+- Android extensions run inside the app: install from a repository, browse, search, filter, read, download and change a source's
+  settings. A series' and chapter's own extension data is remembered between calls.
+- Pages that ask for a browser check (Cloudflare) are passed in a hidden browser limited to the site and the check provider.
+- The About screen says "Android version"; up to four sources are called at once.

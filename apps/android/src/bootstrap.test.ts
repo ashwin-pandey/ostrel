@@ -35,7 +35,7 @@ describe('bootstrap', () => {
     expect(attempt).toBe(2);
   });
 
-  it('passes the iOS limits (2 workers, 2 concurrent calls) when it builds the runner', async () => {
+  it('passes the Android limits (4 workers, 4 concurrent calls) when it builds the runner', async () => {
     let seen: { maxWorkers?: number } | undefined;
     const b = createBootstrap({
       openPorts: async () => createFakePorts(),
@@ -45,7 +45,7 @@ describe('bootstrap', () => {
       },
     });
     await b.bootstrap();
-    expect(seen?.maxWorkers).toBe(2);
+    expect(seen?.maxWorkers).toBe(4);
   });
 
   it('an install interrupted by backgrounding leaves no half-installed package after relaunch', async () => {

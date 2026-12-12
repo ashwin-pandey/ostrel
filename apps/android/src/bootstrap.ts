@@ -4,8 +4,8 @@ import { formatBuildInfo, type BuildInfo } from '@ostrel/ui';
 import { createErrorLog, instrumentCore } from './diagnostics';
 import { createResilientRunner, type ResilientRunner } from './lifecycle';
 
-/** iOS keeps memory tight: at most two sandbox workers and two source calls at once (amendments K). */
-export const IOS_MAX_WORKERS = 2;
+/** At most four sandbox workers and four source calls at once on Android (phones have more memory headroom than the iOS limit of two). */
+export const MAX_WORKERS = 4;
 
 export type BootstrapDeps = {
   /** Opens the database and builds the five ports. Rejects when the database cannot be opened. */
@@ -43,9 +43,9 @@ export function createBootstrap(deps: BootstrapDeps): Bootstrap {
             }
           }
         }
-        const r = createResilientRunner(() => deps.createRunner({ maxWorkers: IOS_MAX_WORKERS }));
+        const r = createResilientRunner(() => deps.createRunner({ maxWorkers: MAX_WORKERS }));
         try {
-          const core = await createCore(ports, { runner: r, maxConcurrentCalls: IOS_MAX_WORKERS });
+          const core = await createCore(ports, { runner: r, maxConcurrentCalls: MAX_WORKERS });
           runner = r;
           return instrumentCore(core, createErrorLog(ports.files, () => ports.clock.now()));
         } catch (e) {
