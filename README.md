@@ -18,6 +18,11 @@
   Latest iOS build <b>0.5.3</b> (build 495), 2026-12-06
 </p>
 <!-- release:end -->
+<!-- release-android:start -->
+<p align="center">
+  Latest Android build <b>0.5.3</b> (build 498), 2026-12-12
+</p>
+<!-- release-android:end -->
 
 <p align="center">
   <a href="#installation">Install</a> &nbsp;&middot;&nbsp;
