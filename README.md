@@ -18,11 +18,6 @@
   Latest iOS build <b>0.5.3</b> (build 495), 2026-12-06
 </p>
 <!-- release:end -->
-<!-- release-android:start -->
-<p align="center">
-  Latest Android build <b>0.5.3</b> (build 498), 2026-12-12
-</p>
-<!-- release-android:end -->
 
 <p align="center">
   <a href="#installation">Install</a> &nbsp;&middot;&nbsp;
@@ -95,13 +90,13 @@ Ostrel ships **no sources and no default repository**. You decide what to add, a
 | Android | Works on a real phone as a signed `.apk`, built from the same core and screens as iOS. Early development. | Opening the `.apk` | Sandboxed packages. Android extensions are not available yet |
 | Web app | Not planned until it is approved separately. | | |
 
-Both apps are built from the same code and carry the same version number. They are released separately: iOS releases use tags like `v0.5.3`, Android releases use tags like `android-v0.5.3`.
+The two apps share code but are released and numbered separately. iOS versions come from the root `package.json` (tags like `v0.5.3`); Android versions come from `apps/android/package.json` (tags like `android-v0.1.0`). Each has its own changelog.
 
 ## Installation
 
 ### Android
 
-Each Android release has a signed `.apk` and a checksum file, on the Releases page under a tag that starts with `android-v`.
+Each Android release has a signed `.apk` and a checksum file, on the Releases page under a tag that starts with `android-v`. No Android release is published yet; until one is, build the app from source (see Building from source).
 
 1. On the phone, open the latest `android-v...` release and download the `.apk` and the `.sha256` file. On a computer you can check the file with `shasum -a 256 -c Ostrel-<version>-android.apk.sha256`.
 2. Open the `.apk`. Android asks you to allow installs from the app you opened it with (your browser or file manager); allow it for this install. Play Protect may warn about an app it has not seen before.
@@ -164,8 +159,8 @@ Requires a JDK 21 and the Android SDK (the command line tools are enough; Gradle
 
 ```sh
 # Debug build (signed with the debug key; installs directly)
-pnpm --filter @ostrel/mobile android:debug
-adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+pnpm --filter @ostrel/android debug
+adb install -r apps/android/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 A release build is signed from environment variables, never from a file in the repository:
@@ -175,11 +170,11 @@ export OSTREL_ANDROID_KEYSTORE=<path to your keystore>
 export OSTREL_ANDROID_KEYSTORE_PASSWORD=<store password>
 export OSTREL_ANDROID_KEY_ALIAS=<key alias>
 export OSTREL_ANDROID_KEY_PASSWORD=<key password>
-pnpm --filter @ostrel/mobile android:release
-# apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+pnpm --filter @ostrel/android release
+# apps/android/android/app/build/outputs/apk/release/app-release.apk
 ```
 
-Keep your keystore safe and backed up: a phone only accepts an update that is signed with the same key as the installed app. Pushing a tag such as `android-v0.5.3` (it must match the version in `package.json`) runs the `release-android` workflow, which builds and signs the `.apk` and prepares a **draft** release for you to review. It reads the key from four repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them the workflow ends without building.
+Keep your keystore safe and backed up: a phone only accepts an update that is signed with the same key as the installed app. Pushing a tag such as `android-v0.1.0` (it must match `apps/android/package.json`) runs the `release-android` workflow, which builds and signs the `.apk` and prepares a **draft** release for you to review. It reads the key from four repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them the workflow ends without building.
 
 The app identifier is provisional, like the iOS bundle identifier: it is chosen for good before the first release anyone depends on, because changing it later starts the app with empty data.
 
@@ -243,7 +238,8 @@ The core knows nothing about the platform. It talks to the outside world only th
 | `packages/ui` | The screens, theme and shared components |
 | `packages/source-sdk`, `source-runtime`, `source-cli` | The source package format, the sandbox, and a command line tool for authors |
 | `packages/adapters-node` | Node adapters, used for tests and tooling |
-| `apps/mobile` | The Capacitor app, the native iOS code (`ios/`) and the native Android code (`android/`) |
+| `apps/mobile` | The iOS app: the Capacitor app and the native iOS code (`ios/`) |
+| `apps/android` | The Android app, separate from iOS: its own Capacitor app, version, changelog and the native Android code (`android/`) |
 | `jvm-server` | The extension server patches and the Java runtime build scripts |
 
 ## Development
@@ -258,7 +254,7 @@ pnpm guard
 
 `pnpm guard` fails the build on bundled sources, repository addresses and hard-coded trusted keys. Test data may only use the reserved domain `example.invalid`.
 
-Releases: the version is `x.y.z` in the root `package.json`. A `v<version>` tag builds the iOS release and an `android-v<version>` tag builds the Android release; each prepares a draft for the maintainer to review and publish. The changelog is in [CHANGELOG.md](CHANGELOG.md).
+Releases: iOS and Android have separate versions. The iOS version is `x.y.z` in the root `package.json` and a `v<version>` tag builds the iOS release; the Android version is in `apps/android/package.json` and an `android-v<version>` tag builds the Android release. Each prepares a draft for the maintainer to review and publish. The changelogs are [CHANGELOG.md](CHANGELOG.md) (iOS) and [CHANGELOG-android.md](CHANGELOG-android.md) (Android).
 
 ## Contributing
 
@@ -270,4 +266,4 @@ Ostrel is a neutral reader and is provided as is. It is not legal advice and not
 
 ## License
 
-Ostrel is released under the [Apache License 2.0](LICENSE). Bundled fonts are under the SIL Open Font License (`packages/ui/src/theme/fonts/OFL.txt`). The extension server files are under MPL-2.0 and the Java runtime is OpenJDK under GPLv2 with the Classpath Exception; both are built separately and are not part of the Apache-2.0 code.
+Ostrel is released under the [Apache License 2.0](LICENSE). Parts of the Android extension compatibility layer are adapted from an Apache-2.0 licensed app (see `apps/android/NOTICE`). Bundled fonts are under the SIL Open Font License (`packages/ui/src/theme/fonts/OFL.txt`). The extension server files are under MPL-2.0 and the Java runtime is OpenJDK under GPLv2 with the Classpath Exception; both are built separately and are not part of the Apache-2.0 code.

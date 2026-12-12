@@ -34,10 +34,6 @@ describe('createIosPlatform build and device information', () => {
     const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u, system: { deviceModel: async () => 'iPhone16,1' }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X)' });
     expect(await p.deviceInfo()).toEqual({ osVersion: 'iOS 26.5', model: 'iPhone16,1' });
   });
-  it('reads the Android version from the user agent', async () => {
-    const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u, system: { deviceModel: async () => 'M2010J19SI' }, userAgent: 'Mozilla/5.0 (Linux; Android 14; M2010J19SI) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36' });
-    expect(await p.deviceInfo()).toEqual({ osVersion: 'Android 14', model: 'M2010J19SI' });
-  });
   it('still answers when the model cannot be read', async () => {
     const p = createIosPlatform({ rootUri: 'file:///x/', convert: (u) => u, system: { deviceModel: async () => { throw new Error('x'); } }, userAgent: 'nothing useful' });
     expect(await p.deviceInfo()).toEqual({ osVersion: 'iOS (unknown version)', model: 'unknown' });

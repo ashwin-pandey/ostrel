@@ -1,0 +1,96 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+// The Android app has its own version, in apps/android/package.json, independent of iOS. The code is the commit count (CI sets both explicitly).
+def androidVersion = new groovy.json.JsonSlurper().parse(file('../../package.json'))
+def ostrelVersionName = System.getenv('OSTREL_VERSION_NAME') ?: androidVersion.version
+def ostrelVersionCode = (System.getenv('OSTREL_VERSION_CODE') ?: ('git rev-list --count HEAD'.execute([], file('.')).text.trim() ?: '1')) as int
+
+android {
+    namespace = "dev.local.ostrel.x7q4m2"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "dev.local.ostrel.x7q4m2"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode ostrelVersionCode
+        versionName ostrelVersionName
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    kotlinOptions {
+        jvmTarget = '21'
+        freeCompilerArgs += ['-Xjvm-default=all-compatibility', '-Xcontext-parameters']
+    }
+    // Release signing comes from the environment, never from a file in the repository. Without it the release build is left unsigned.
+    signingConfigs {
+        release {
+            if (System.getenv('OSTREL_ANDROID_KEYSTORE')) {
+                storeFile file(System.getenv('OSTREL_ANDROID_KEYSTORE'))
+                storePassword System.getenv('OSTREL_ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('OSTREL_ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('OSTREL_ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('OSTREL_ANDROID_KEYSTORE')) signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+    // Ostrel's own native plugins (app/src/main/java/.../*Plugin.kt)
+    implementation 'com.squareup.okhttp3:okhttp:5.3.2'
+    implementation 'androidx.security:security-crypto:1.1.0-alpha06'
+    implementation 'net.zetetic:sqlcipher-android:4.17.0@aar'
+    implementation 'androidx.sqlite:sqlite:2.4.0'
+    // The libraries Android extensions are compiled against. They are provided by the app, not bundled in the extension.
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.11.0'
+    implementation 'io.reactivex:rxjava:1.3.8'
+    implementation 'org.jsoup:jsoup:1.23.2'
+    implementation 'androidx.preference:preference-ktx:1.2.1'
+    implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:5.3.2'
+    implementation 'com.squareup.okhttp3:okhttp-brotli:5.3.2'
+    implementation 'com.squareup.okhttp3:okhttp-zstd:5.3.2'
+    implementation 'uy.kohesive.injekt:injekt-core:1.16.1'
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

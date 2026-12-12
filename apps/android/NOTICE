@@ -1,0 +1,14 @@
+Ostrel for Android
+Licensed under the Apache License, Version 2.0 (see LICENSE at the repository root).
+
+Parts of the extension compatibility layer in
+apps/android/android/app/src/main/java/eu/kanade/tachiyomi/ are adapted from an
+Apache-2.0 licensed Android manga reader. The adapted files are the network
+helpers (OkHttpExtensions, Requests, ProgressListener, ProgressResponseBody,
+HttpException) and the interceptors (RateLimitInterceptor,
+SpecificHostRateLimitInterceptor, UserAgentInterceptor,
+UncaughtExceptionInterceptor). They keep the names the extensions expect. They
+were changed for this app, and each file is still under the Apache License 2.0.
+
+The extension API class names and signatures follow the public extension
+interface that Android extensions are built against.
