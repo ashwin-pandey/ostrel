@@ -160,11 +160,11 @@ class ExtensionRuntime(private val app: Application) {
                 "getFilters" -> Mapping.filterDefs(catalogue(s).getFilterList())
                 "getMangaDetails" -> {
                     val given = Mapping.toManga(args.getJSONObject(0))
-                    val got = s.getMangaDetails(given)
+                    val got = s.getMangaUpdate(given, emptyList(), true, false).manga
                     if (got.url.isEmpty()) got.url = given.url
                     Mapping.manga(got)
                 }
-                "getChapters" -> Mapping.chapters(s.getChapterList(Mapping.toManga(args.getJSONObject(0))))
+                "getChapters" -> Mapping.chapters(s.getMangaUpdate(Mapping.toManga(args.getJSONObject(0)), emptyList(), false, true).chapters)
                 "getPages" -> Mapping.pages(s.getPageList(Mapping.toChapter(args.getJSONObject(0))), imageHeaders(s))
                 "getImageUrl" -> {
                     val o = args.getJSONObject(0)

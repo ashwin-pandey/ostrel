@@ -24,6 +24,9 @@ import java.util.concurrent.TimeoutException
 object ExtNet {
     const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
+    /** Where debug builds write one line per request (method, host, path, status). Never set in a release build. */
+    @Volatile var trace: ((String) -> Unit)? = null
+
     class BlockedAddress(message: String) : IOException(message)
 
     private val lookups = Executors.newFixedThreadPool(8) { r -> Thread(r, "ostrel-ext-dns").apply { isDaemon = true } }
@@ -42,6 +45,20 @@ object ExtNet {
             if (all.isEmpty()) throw UnknownHostException("$hostname has no address")
             if (all.any { AddressPolicy.isPrivate(it) }) throw BlockedAddress("$hostname resolves to a private address")
             return all
+        }
+    }
+
+    private val tracer = Interceptor { chain ->
+        val t = trace
+        val req = chain.request()
+        if (t == null) return@Interceptor chain.proceed(req)
+        try {
+            val res = chain.proceed(req)
+            t("${req.method} ${req.url.host}${req.url.encodedPath} -> ${res.code}")
+            res
+        } catch (e: java.io.IOException) {
+            t("${req.method} ${req.url.host}${req.url.encodedPath} failed: ${e.javaClass.simpleName}")
+            throw e
         }
     }
 
@@ -81,5 +98,6 @@ object ExtNet {
     fun configure(builder: OkHttpClient.Builder): OkHttpClient.Builder = builder
         .dns(dns)
         .proxy(java.net.Proxy.NO_PROXY)
+        .addInterceptor(tracer)
         .addNetworkInterceptor(checkConnected)
 }

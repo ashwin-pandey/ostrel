@@ -7,6 +7,10 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,6 +21,35 @@ object Mapping {
     private fun cut(s: String?, n: Int): String? = s?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it.length > n) it.substring(0, n) else it }
 
     private fun httpUrl(s: String?): String? = s?.trim()?.takeIf { (it.startsWith("http://") || it.startsWith("https://")) && it.length <= 2048 }
+
+    /** The flat bag an extension keeps on a series or chapter: only plain values, at most 20, text up to 500 characters. */
+    fun memoOut(m: JsonObject): JSONObject? {
+        if (m.isEmpty()) return null
+        val o = JSONObject()
+        for ((k, v) in m.entries) {
+            if (o.length() >= 20 || k.isEmpty() || k.length > 64) continue
+            val p = v as? JsonPrimitive ?: continue
+            when {
+                p.isString -> o.put(k, p.content.take(500))
+                p.booleanOrNull != null -> o.put(k, p.booleanOrNull)
+                p.doubleOrNull != null && p.doubleOrNull!!.isFinite() -> o.put(k, p.doubleOrNull)
+            }
+        }
+        return o.takeIf { it.length() > 0 }
+    }
+
+    fun memoIn(o: JSONObject?): JsonObject {
+        if (o == null) return JsonObject(emptyMap())
+        val map = HashMap<String, kotlinx.serialization.json.JsonElement>()
+        for (k in o.keys()) {
+            when (val v = o.get(k)) {
+                is String -> map[k] = JsonPrimitive(v)
+                is Boolean -> map[k] = JsonPrimitive(v)
+                is Number -> map[k] = JsonPrimitive(v)
+            }
+        }
+        return JsonObject(map)
+    }
 
     fun manga(m: SManga): JSONObject {
         val o = JSONObject()
@@ -29,6 +62,7 @@ object Mapping {
         o.put("status", STATUS.getOrElse(m.status) { "unknown" })
         m.getGenres()?.map { it.take(100) }?.take(100)?.takeIf { it.isNotEmpty() }?.let { o.put("genres", JSONArray(it)) }
         o.put("updateStrategy", if (m.update_strategy == UpdateStrategy.ONLY_FETCH_ONCE) "once" else "always")
+        memoOut(m.memo)?.let { o.put("memo", it) }
         return o
     }
 
@@ -47,6 +81,7 @@ object Mapping {
             if (c.chapter_number >= 0f && c.chapter_number.isFinite()) o.put("number", c.chapter_number.toDouble())
             cut(c.scanlator, 200)?.let { o.put("scanlator", it) }
             if (c.date_upload > 0) o.put("uploadedAt", c.date_upload)
+            memoOut(c.memo)?.let { o.put("memo", it) }
             out.put(o)
         }
         return out
@@ -79,6 +114,7 @@ object Mapping {
         m.genre = o.optJSONArray("genres")?.let { a -> (0 until a.length()).joinToString(", ") { a.getString(it) } }
         m.update_strategy = if (o.optString("updateStrategy") == "once") UpdateStrategy.ONLY_FETCH_ONCE else UpdateStrategy.ALWAYS_UPDATE
         m.initialized = true
+        m.memo = memoIn(o.optJSONObject("memo"))
         return m
     }
 
@@ -89,6 +125,7 @@ object Mapping {
         c.chapter_number = o.optDouble("number", -1.0).toFloat()
         c.scanlator = o.optString("scanlator", "").ifEmpty { null }
         c.date_upload = o.optLong("uploadedAt", 0)
+        c.memo = memoIn(o.optJSONObject("memo"))
         return c
     }
 

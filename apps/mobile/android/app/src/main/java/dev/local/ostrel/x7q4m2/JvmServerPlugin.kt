@@ -33,7 +33,7 @@ class JvmServerPlugin : Plugin() {
     private class Running(val settled: AtomicBoolean, val future: java.util.concurrent.Future<*>)
 
     private val maxCalls = 4
-    private val maxAbandoned = 6
+    private val maxAbandoned = 8
     private val maxImageBytes = 50L * 1024 * 1024
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "ostrel-ext-call").apply { isDaemon = true } }
     private val timers = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "ostrel-ext-timer").apply { isDaemon = true } }
@@ -60,7 +60,11 @@ class JvmServerPlugin : Plugin() {
     private fun rt(): ExtensionRuntime {
         runtime?.let { return it }
         synchronized(this) {
-            return runtime ?: ExtensionRuntime(app).also { runtime = it }
+            return runtime ?: ExtensionRuntime(app).also {
+                dev.local.ostrel.x7q4m2.ext.ExtensionThreadGuard.install { note(it) }
+                if (app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) dev.local.ostrel.x7q4m2.ext.ExtNet.trace = { note(it) }
+                runtime = it
+            }
         }
     }
 
@@ -244,7 +248,7 @@ class JvmServerPlugin : Plugin() {
                 settle { call.reject("the extension took too long", "timeout") }
                 future.cancel(true)
                 // A thread that ignores the interrupt stays behind; once too many have, the app must be reopened.
-                timers.schedule({ if (!future.isDone) abandoned.incrementAndGet() else active.remove(key) }, 5, TimeUnit.SECONDS)
+                abandon(future, key)
             }
         }, timeoutMs, TimeUnit.MILLISECONDS)
     }
@@ -255,10 +259,33 @@ class JvmServerPlugin : Plugin() {
         active[key]?.let { r ->
             if (r.settled.compareAndSet(false, true)) {
                 r.future.cancel(true)
-                timers.schedule({ if (!r.future.isDone) abandoned.incrementAndGet() }, 5, TimeUnit.SECONDS)
+                abandon(r.future, key ?: "")
             }
         }
         call.resolve()
+    }
+
+    /**
+     * A call that ignored the interrupt keeps its thread. It is counted while it runs and forgotten the moment it ends, so a slow
+     * extension that finishes late costs nothing; only threads that really never return add up (and then the app must be reopened).
+     */
+    private fun abandon(future: java.util.concurrent.Future<*>, key: String) {
+        timers.schedule({
+            if (future.isDone) {
+                active.remove(key)
+                return@schedule
+            }
+            abandoned.incrementAndGet()
+            fun watch() {
+                if (future.isDone) {
+                    abandoned.decrementAndGet()
+                    active.remove(key)
+                } else {
+                    timers.schedule({ watch() }, 5, TimeUnit.SECONDS)
+                }
+            }
+            watch()
+        }, 5, TimeUnit.SECONDS)
     }
 
     private fun fetchImage(pkg: String, sourceKey: String?, args: JSONArray): JSONObject {

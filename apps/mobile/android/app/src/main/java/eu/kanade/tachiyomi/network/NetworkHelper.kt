@@ -18,7 +18,11 @@ open class NetworkHelper(@Suppress("unused") private val context: Context) {
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(120, TimeUnit.SECONDS)
+            // First in the client: an error thrown anywhere later in the chain becomes an ordinary I/O failure, never a crash. Some
+            // extensions also check that it is there.
+            .addInterceptor(eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor())
             .addInterceptor(eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor(::defaultUserAgentProvider))
+            .addInterceptor(eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor())
             .build()
     }
 

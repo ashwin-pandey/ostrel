@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.source.model
 
+import kotlinx.serialization.json.JsonObject
 import java.io.Serializable
 
 /** The title of a series as an extension describes it. Part of the extension API: the names and shapes are fixed by the extensions. */
@@ -14,10 +15,11 @@ interface SManga : Serializable {
     var thumbnail_url: String?
     var update_strategy: UpdateStrategy
     var initialized: Boolean
+    var memo: JsonObject
 
     fun getGenres(): List<String>? {
         if (genre.isNullOrBlank()) return null
-        return genre?.split(",")?.map { it.trim() }?.filterNot { it.isBlank() }?.distinct()
+        return genre?.split(", ")?.map { it.trim() }?.filterNot { it.isBlank() }?.distinct()
     }
 
     fun copy() = create().also {
@@ -31,6 +33,7 @@ interface SManga : Serializable {
         it.thumbnail_url = thumbnail_url
         it.update_strategy = update_strategy
         it.initialized = initialized
+        it.memo = memo
     }
 
     companion object {
@@ -57,4 +60,5 @@ class SMangaImpl : SManga {
     override var thumbnail_url: String? = null
     override var update_strategy: UpdateStrategy = UpdateStrategy.ALWAYS_UPDATE
     override var initialized: Boolean = false
+    override var memo: JsonObject = JsonObject(emptyMap())
 }
