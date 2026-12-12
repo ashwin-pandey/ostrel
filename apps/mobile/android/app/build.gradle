@@ -1,9 +1,9 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
-// One version for the app: the name is the repository's package.json version, the code is the commit count (CI sets both explicitly).
-def rootPackage = new groovy.json.JsonSlurper().parse(file('../../../../package.json'))
-def ostrelVersionName = System.getenv('OSTREL_VERSION_NAME') ?: rootPackage.version
+// The Android app has its own version, in android/version.json, independent of iOS. The code is the commit count (CI sets both explicitly).
+def androidVersion = new groovy.json.JsonSlurper().parse(file('../version.json'))
+def ostrelVersionName = System.getenv('OSTREL_VERSION_NAME') ?: androidVersion.version
 def ostrelVersionCode = (System.getenv('OSTREL_VERSION_CODE') ?: ('git rev-list --count HEAD'.execute([], file('.')).text.trim() ?: '1')) as int
 
 android {
@@ -26,7 +26,10 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
-    kotlinOptions { jvmTarget = '21' }
+    kotlinOptions {
+        jvmTarget = '21'
+        freeCompilerArgs += ['-Xjvm-default=all-compatibility', '-Xcontext-parameters']
+    }
     // Release signing comes from the environment, never from a file in the repository. Without it the release build is left unsigned.
     signingConfigs {
         release {
@@ -64,10 +67,20 @@ dependencies {
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
     // Ostrel's own native plugins (app/src/main/java/.../*Plugin.kt)
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.squareup.okhttp3:okhttp:5.1.0'
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
     implementation 'net.zetetic:sqlcipher-android:4.17.0@aar'
     implementation 'androidx.sqlite:sqlite:2.4.0'
+    // The libraries Android extensions are compiled against. They are provided by the app, not bundled in the extension.
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.9.0'
+    implementation 'io.reactivex:rxjava:1.3.8'
+    implementation 'org.jsoup:jsoup:1.21.2'
+    implementation 'androidx.preference:preference-ktx:1.2.1'
+    implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:5.1.0'
+    implementation 'com.squareup.okhttp3:okhttp-brotli:5.1.0'
+    implementation 'uy.kohesive.injekt:injekt-core:1.16.1'
 }
 
 apply from: 'capacitor.build.gradle'

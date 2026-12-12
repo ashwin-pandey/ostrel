@@ -18,11 +18,6 @@
   Latest iOS build <b>0.5.3</b> (build 495), 2026-12-06
 </p>
 <!-- release:end -->
-<!-- release-android:start -->
-<p align="center">
-  Latest Android build <b>0.5.3</b> (build 498), 2026-12-12
-</p>
-<!-- release-android:end -->
 
 <p align="center">
   <a href="#installation">Install</a> &nbsp;&middot;&nbsp;
@@ -95,13 +90,13 @@ Ostrel ships **no sources and no default repository**. You decide what to add, a
 | Android | Works on a real phone as a signed `.apk`, built from the same core and screens as iOS. Early development. | Opening the `.apk` | Sandboxed packages. Android extensions are not available yet |
 | Web app | Not planned until it is approved separately. | | |
 
-Both apps are built from the same code and carry the same version number. They are released separately: iOS releases use tags like `v0.5.3`, Android releases use tags like `android-v0.5.3`.
+The two apps share code but are released and numbered separately. iOS versions come from the root `package.json` (tags like `v0.5.3`); Android versions come from `apps/mobile/android/version.json` (tags like `android-v0.1.0`). Each has its own changelog.
 
 ## Installation
 
 ### Android
 
-Each Android release has a signed `.apk` and a checksum file, on the Releases page under a tag that starts with `android-v`.
+Each Android release has a signed `.apk` and a checksum file, on the Releases page under a tag that starts with `android-v`. No Android release is published yet; until one is, build the app from source (see Building from source).
 
 1. On the phone, open the latest `android-v...` release and download the `.apk` and the `.sha256` file. On a computer you can check the file with `shasum -a 256 -c Ostrel-<version>-android.apk.sha256`.
 2. Open the `.apk`. Android asks you to allow installs from the app you opened it with (your browser or file manager); allow it for this install. Play Protect may warn about an app it has not seen before.
@@ -179,7 +174,7 @@ pnpm --filter @ostrel/mobile android:release
 # apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 ```
 
-Keep your keystore safe and backed up: a phone only accepts an update that is signed with the same key as the installed app. Pushing a tag such as `android-v0.5.3` (it must match the version in `package.json`) runs the `release-android` workflow, which builds and signs the `.apk` and prepares a **draft** release for you to review. It reads the key from four repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them the workflow ends without building.
+Keep your keystore safe and backed up: a phone only accepts an update that is signed with the same key as the installed app. Pushing a tag such as `android-v0.1.0` (it must match `apps/mobile/android/version.json`) runs the `release-android` workflow, which builds and signs the `.apk` and prepares a **draft** release for you to review. It reads the key from four repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them the workflow ends without building.
 
 The app identifier is provisional, like the iOS bundle identifier: it is chosen for good before the first release anyone depends on, because changing it later starts the app with empty data.
 
@@ -258,7 +253,7 @@ pnpm guard
 
 `pnpm guard` fails the build on bundled sources, repository addresses and hard-coded trusted keys. Test data may only use the reserved domain `example.invalid`.
 
-Releases: the version is `x.y.z` in the root `package.json`. A `v<version>` tag builds the iOS release and an `android-v<version>` tag builds the Android release; each prepares a draft for the maintainer to review and publish. The changelog is in [CHANGELOG.md](CHANGELOG.md).
+Releases: iOS and Android have separate versions. The iOS version is `x.y.z` in the root `package.json` and a `v<version>` tag builds the iOS release; the Android version is in `apps/mobile/android/version.json` and an `android-v<version>` tag builds the Android release. Each prepares a draft for the maintainer to review and publish. The changelogs are [CHANGELOG.md](CHANGELOG.md) (iOS) and [CHANGELOG-android.md](CHANGELOG-android.md) (Android).
 
 ## Contributing
 
