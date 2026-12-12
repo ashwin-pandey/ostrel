@@ -9,6 +9,7 @@ describe('updateReadmeRelease', () => {
     const out = updateReadmeRelease(README, info);
     expect(out).toContain('<b>0.5.2</b>');
     expect(out).toContain('build 474');
+    expect(out).toContain('Latest iOS build');
     expect(out).toContain('2026-11-30');
     expect(out).not.toContain('old');
     expect(out.startsWith('# Ostrel')).toBe(true);
